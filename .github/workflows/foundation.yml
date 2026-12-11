@@ -1,0 +1,48 @@
+name: HAVOC foundation
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24.13.0"
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - name: Install stable Rust
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - name: Install frontend dependencies
+        run: npm ci --prefix apps/desktop
+      - name: Frontend type checking
+        run: npm run typecheck --prefix apps/desktop
+      - name: Frontend lint
+        run: npm run lint --prefix apps/desktop
+      - name: Frontend tests
+        run: npm test --prefix apps/desktop
+      - name: Frontend production build
+        run: npm run build --prefix apps/desktop
+      - name: Rust formatting
+        run: cargo +stable fmt --all -- --check
+      - name: Rust compilation check
+        run: cargo +stable check --locked --workspace
+      - name: Rust tests
+        run: cargo +stable test --locked --workspace
+      - name: Clippy
+        run: cargo +stable clippy --locked --workspace --all-targets -- -D warnings
+      - name: Compile native desktop with bundled frontend
+        run: cargo +stable build --locked -p havoc-desktop --features custom-protocol
