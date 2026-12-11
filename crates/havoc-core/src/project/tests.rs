@@ -275,3 +275,95 @@ fn never_reads_oversized_or_hard_linked_manifests_or_sensitive_non_manifests() {
             .contains("private-test-marker")
     );
 }
+
+#[test]
+fn discovers_declared_test_script_and_runtime_frameworks_without_command_strings() {
+    let report = inspect_fixture(&[
+        (
+            "web/package.json",
+            r#"{"dependencies":{"express":"*","vitest":"*"},"scripts":{"test":"ignored-script-payload"},"packageManager":"pnpm@10"}"#,
+        ),
+        ("web/pnpm-lock.yaml", ""),
+        ("web/vitest.config.ts", "throw new Error('not evaluated')"),
+        (
+            "api/pyproject.toml",
+            "[project]\ndependencies=['fastapi', 'flask']\n[tool.fastapi]\nentrypoint='example:app'\n[tool.pytest.ini_options]\ntestpaths=['tests']",
+        ),
+        ("api/tests/test_http.py", "source contents are not read"),
+    ]);
+    let candidates = &report.intelligence.candidates;
+    let script = candidates
+        .iter()
+        .find(|item| item.name == "Package test script")
+        .unwrap();
+    let command = script.command.as_ref().unwrap();
+    assert_eq!(script.working_directory, "web");
+    assert_eq!(script.confidence, Confidence::Declared);
+    assert_eq!(
+        (command.executable, command.args.as_slice()),
+        ("pnpm", &["run", "test"][..])
+    );
+    assert!(
+        candidates
+            .iter()
+            .any(|item| item.name == "pytest" && item.confidence == Confidence::Declared)
+    );
+    assert!(
+        candidates
+            .iter()
+            .any(|item| item.name == "Vitest" && item.evidence.len() == 2)
+    );
+    assert!(candidates.iter().any(|item| item.name == "unittest"
+        && item.confidence == Confidence::Uncertain
+        && item.command.is_none()));
+    for runtime in ["FastAPI", "Flask", "Express"] {
+        assert!(candidates.iter().any(|item| item.name == runtime
+            && item.kind == CandidateKind::Runtime
+            && item.command.is_none()));
+    }
+    assert!(
+        !serde_json::to_string(&report)
+            .unwrap()
+            .contains("ignored-script-payload")
+    );
+}
+
+#[test]
+fn reports_conflicting_managers_and_does_not_invent_missing_scripts() {
+    let report = inspect_fixture(&[
+        ("package.json", r#"{"scripts":{"test":"arbitrary data"}}"#),
+        ("yarn.lock", ""),
+        ("package-lock.json", ""),
+        ("nested/package.json", r#"{"jest":{}}"#),
+    ]);
+    let candidates = report.intelligence.candidates;
+    assert_eq!(
+        candidates
+            .iter()
+            .filter(|item| item.name == "Package test script")
+            .count(),
+        1
+    );
+    assert!(
+        candidates
+            .iter()
+            .any(|item| item.name == "Package test script"
+                && item.confidence == Confidence::Uncertain
+                && item.command.is_none())
+    );
+    assert!(candidates.iter().any(|item| item.name == "Jest"
+        && item.working_directory == "nested"
+        && item.confidence == Confidence::Declared));
+}
+
+#[test]
+fn ignores_malformed_script_metadata() {
+    let report = inspect_fixture(&[("package.json", r#"{"scripts":{"test":["not a script"]}}"#)]);
+    assert!(report.intelligence.candidates.is_empty());
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|warning| warning.code == WarningCode::MalformedManifest)
+    );
+}

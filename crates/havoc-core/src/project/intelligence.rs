@@ -1,4 +1,4 @@
-use super::{Scan, WarningCode, linked_or_offline};
+use super::{Candidate, Scan, WarningCode, linked_or_offline};
 use cap_fs_ext::{FollowSymlinks, MetadataExt, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, OpenOptions};
 use serde::Serialize;
@@ -46,6 +46,12 @@ pub struct Manifest {
     pub name: Option<String>,
     pub version: Option<String>,
     pub dependencies: Vec<String>,
+    #[serde(skip)]
+    pub(super) test_script: bool,
+    #[serde(skip)]
+    pub(super) declared_manager: Option<&'static str>,
+    #[serde(skip)]
+    pub(super) configured: Vec<(&'static str, &'static str)>,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -57,6 +63,7 @@ pub struct Intelligence {
     pub frameworks: Vec<Indicator>,
     pub manifests: Vec<Manifest>,
     pub git: Option<Evidence>,
+    pub candidates: Vec<Candidate>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -90,7 +97,7 @@ fn manifest_kind(name: &str) -> Option<Kind> {
                     ("JavaScript / TypeScript", Some("npm"))
                 }
                 "pnpm-lock.yaml" => ("JavaScript / TypeScript", Some("pnpm")),
-                "yarn.lock" => ("JavaScript / TypeScript", Some("Yarn")),
+                "yarn.lock" => ("JavaScript / TypeScript", Some("yarn")),
                 _ => return None,
             };
             Kind::Marker { ecosystem, manager }
@@ -164,6 +171,9 @@ impl Scan {
             name: None,
             version: None,
             dependencies: Vec::new(),
+            test_script: false,
+            declared_manager: None,
+            configured: Vec::new(),
         };
         let mut manager = None;
         match kind {
@@ -258,7 +268,7 @@ fn record(indicators: &mut Vec<Indicator>, name: &'static str, basis: Basis, evi
     }
 }
 
-fn framework(dependency: &str, ecosystem: &str) -> Option<&'static str> {
+pub(super) fn framework(dependency: &str, ecosystem: &str) -> Option<&'static str> {
     Some(
         match (ecosystem, dependency.to_ascii_lowercase().as_str()) {
             ("Python", "pytest") => "pytest",
@@ -314,7 +324,7 @@ fn package_manager(value: &str) -> Option<&'static str> {
     match value.split('@').next()? {
         "npm" => Some("npm"),
         "pnpm" => Some("pnpm"),
-        "yarn" => Some("Yarn"),
+        "yarn" => Some("yarn"),
         _ => None,
     }
 }
@@ -324,6 +334,20 @@ fn parse(kind: Kind, text: &str, manifest: &mut Manifest) -> Option<Option<&'sta
         Kind::Package => {
             let document = serde_json::from_str::<Json>(text).ok()?;
             let object = document.as_object()?;
+            if let Some(scripts) = object.get("scripts")
+                && let Some(script) = scripts.as_object()?.get("test")
+            {
+                manifest.test_script = !script.as_str()?.trim().is_empty();
+            }
+            manifest.declared_manager = object
+                .get("packageManager")
+                .and_then(Json::as_str)
+                .and_then(package_manager);
+            if object.get("jest").is_some_and(Json::is_object) {
+                manifest
+                    .configured
+                    .push(("Jest", "Declares a jest configuration object"));
+            }
             manifest.name = object
                 .get("name")
                 .and_then(Json::as_str)
@@ -351,6 +375,23 @@ fn parse(kind: Kind, text: &str, manifest: &mut Manifest) -> Option<Option<&'sta
         }
         Kind::Pyproject => {
             let document = toml::from_str::<Toml>(text).ok()?;
+            if let Some(tools) = document.get("tool").and_then(Toml::as_table) {
+                if tools.get("pytest").is_some_and(Toml::is_table) {
+                    manifest
+                        .configured
+                        .push(("pytest", "Declares a tool.pytest table"));
+                }
+                if tools
+                    .get("fastapi")
+                    .and_then(|config| config.get("entrypoint"))
+                    .and_then(Toml::as_str)
+                    .is_some_and(|entry| !entry.trim().is_empty())
+                {
+                    manifest
+                        .configured
+                        .push(("FastAPI", "Declares a FastAPI entry point"));
+                }
+            }
             let project = document.get("project");
             let poetry = document.get("tool").and_then(|tools| tools.get("poetry"));
             let metadata = project.or(poetry);
@@ -399,6 +440,11 @@ fn parse(kind: Kind, text: &str, manifest: &mut Manifest) -> Option<Option<&'sta
         }
         Kind::SetupCfg => {
             parse_setup_cfg(text, manifest);
+            if text.lines().any(|line| line.trim() == "[tool:pytest]") {
+                manifest
+                    .configured
+                    .push(("pytest", "Declares a tool:pytest section"));
+            }
             None
         }
         Kind::Marker { .. } => None,

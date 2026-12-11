@@ -1,9 +1,11 @@
 //! Read-only discovery from an already selected local directory.
 
+mod candidates;
 mod intelligence;
 #[cfg(windows)]
 mod local;
 
+pub use candidates::{Candidate, CandidateKind, CommandSuggestion, Confidence};
 pub use intelligence::{Basis, Evidence, Indicator, Intelligence, Manifest};
 
 use cap_fs_ext::DirExt;
@@ -63,6 +65,7 @@ pub enum WarningCode {
     EntryLimit,
     ManifestLimit,
     MalformedManifest,
+    CandidateLimit,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -131,6 +134,7 @@ impl ProjectRoot {
             manifest_bytes: intelligence::TOTAL_MANIFEST_BYTES,
         };
         scan.walk(&self.directory, ".", depth);
+        scan.finish_candidates();
         scan.report
     }
 }
