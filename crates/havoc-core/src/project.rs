@@ -1,7 +1,10 @@
 //! Read-only discovery from an already selected local directory.
 
+mod intelligence;
 #[cfg(windows)]
 mod local;
+
+pub use intelligence::{Basis, Evidence, Indicator, Intelligence, Manifest};
 
 use cap_fs_ext::DirExt;
 use cap_std::fs::{Dir, Metadata};
@@ -58,6 +61,8 @@ pub enum WarningCode {
     UnsupportedName,
     DepthLimit,
     EntryLimit,
+    ManifestLimit,
+    MalformedManifest,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -73,6 +78,7 @@ pub struct ProjectReport {
     pub entries: Vec<ProjectEntry>,
     pub warnings: Vec<DiscoveryWarning>,
     pub complete: bool,
+    pub intelligence: Intelligence,
 }
 
 #[derive(Debug)]
@@ -119,8 +125,10 @@ impl ProjectRoot {
                 entries: Vec::new(),
                 warnings: Vec::new(),
                 complete: true,
+                intelligence: Intelligence::default(),
             },
             remaining,
+            manifest_bytes: intelligence::TOTAL_MANIFEST_BYTES,
         };
         scan.walk(&self.directory, ".", depth);
         scan.report
@@ -130,6 +138,7 @@ impl ProjectRoot {
 struct Scan {
     report: ProjectReport,
     remaining: usize,
+    manifest_bytes: usize,
 }
 
 impl Scan {
@@ -172,6 +181,14 @@ impl Scan {
             } else {
                 format!("{parent}/{name}")
             };
+            if parent == "."
+                && name.eq_ignore_ascii_case(".git")
+                && let Ok(metadata) = directory.symlink_metadata(&name)
+                && !linked_or_offline(&metadata)
+                && (metadata.is_dir() || metadata.is_file())
+            {
+                self.report.intelligence.git = Some(Evidence::new(&path, "Git marker is present"));
+            }
             if excluded(&name) {
                 continue;
             }
@@ -197,6 +214,7 @@ impl Scan {
                     }
                 }
             } else if metadata.is_file() {
+                self.inspect_file(directory, &name, &path);
                 self.report.entries.push(ProjectEntry {
                     path,
                     kind: EntryKind::File,
