@@ -1,4 +1,4 @@
-﻿# HAVOC
+# HAVOC
 
 ### The IDE for breaking software.
 
@@ -8,7 +8,36 @@ HAVOC is a standalone desktop IDE in development for controlled resilience exper
 - **Runtime Chaos** will exercise authorized development and test targets with controlled dependency errors, latency, malformed responses and managed process interruption.
 - **Desktop and MCP** will expose the same local Rust engine, safety policies and evidence pipeline through a dedicated experimentation workstation and an agent interface.
 
-Phase 00 prepares the repository and defines the proposed architecture. HAVOC 2.0 is under development. The desktop application, execution engine and MCP server are planned.
+Phase 01 is complete. The Windows desktop foundation opens a native Tauri window and displays application metadata returned by the independent Rust core. HAVOC 2.0 remains in development. Project discovery, experiments and MCP are planned. Repository-owner acceptance is pending.
+
+## Development
+
+From the repository root in PowerShell, with stable Rust, Rustfmt, Clippy, Node.js 24 and the Windows prerequisites installed:
+
+```powershell
+npm.cmd ci --prefix apps/desktop
+npm.cmd run tauri --prefix apps/desktop -- dev
+```
+
+The window should show **Connected to Rust**, with application and core versions from Cargo package metadata. The startup terminal shows native build and launch diagnostics. See the [environment audit](docs/development/ENVIRONMENT.md) for Windows prerequisites.
+
+```powershell
+cargo fmt --all -- --check
+cargo check --locked --workspace
+cargo test --locked --workspace
+cargo clippy --locked --workspace --all-targets -- -D warnings
+npm.cmd run typecheck --prefix apps/desktop
+npm.cmd run lint --prefix apps/desktop
+npm.cmd test --prefix apps/desktop
+npm.cmd run build --prefix apps/desktop
+cargo build --locked -p havoc-desktop --features custom-protocol
+```
+
+The seven frontend tests mock Tauri invocation and cover loading, response validation, failure and retry. The native development and standalone builds were separately launched and verified on Windows x64. GitHub Actions is configured to compile the native build and run these gates.
+
+Build a Windows installer with `npm.cmd run tauri --prefix apps/desktop -- build`. A debug NSIS installer was generated. Installation remains untested. If the workspace drive is short on disk space, set `$env:CARGO_TARGET_DIR = Join-Path $env:TEMP 'havoc-cargo-target'` before running Cargo or Tauri, with TEMP on a drive that has space.
+
+The tested toolchain was Rust 1.99.0 with Node.js 24.13.0 and npm 11.6.2. The lockfiles pin Serde 1.0.229, Tauri 2.12.4 (build crate 2.7.3), Tauri API 2.12.5, Tauri CLI 2.13.0, React 19.3.1, TypeScript 5.9.3 and Vite 7.3.8. The Rust runtime and JavaScript API share the 2.12 minor version. Vitest 4.1.12, React Testing Library 16.3.3, user-event 14.6.1 and jsdom 27.4.0 cover component behavior. ESLint 10.0.0 runs with typescript-eslint 8.75.0.
 
 ## Documentation
 

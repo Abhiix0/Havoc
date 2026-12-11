@@ -2,10 +2,12 @@
 
 **Phase 00 status:** Complete. See the [Phase 00 completion report](migration/PHASE_00_REPORT.md).
 
+**Phase 01 status:** Complete on Windows x64. Native launch, Rust IPC and local quality gates verified. Repository-owner acceptance is pending.
+
 | Phase | Name | Objective | Major deliverables | Dependencies | Exit criteria |
 |---|---|---|---|---|---|
 | 00 | Rebirth | Preserve v1 and establish product direction | Recovery tag, migration commits, historical archive, fixture and canonical docs | Existing Git repository | Original history retrievable, integrity checks pass and tree is clean |
-| 01 | Foundation | Make the selected stack buildable | Minimal core and desktop entry points, development checks | 00 | Reproducible build and basic local checks |
+| 01 | Foundation | Make the selected stack buildable | Minimal core and desktop entry points, development checks | 00 | Reproducible build, passing quality gates and verified native Rust IPC |
 | 02 | Project Intelligence | Inspect projects without execution | Manifest discovery, ecosystem and test-command candidates | 01 | Supported projects recognized and unsupported input reported |
 | 03 | Execution Engine | Manage authorized project commands | Async command supervision, captured output, timeouts and cancellation | 01, 02 | Managed runs demonstrate correct termination and bounded output in controlled tests |
 | 04 | Isolation and Safety | Enforce experiment boundaries | Snapshot protection, authorization, network and resource policies, cleanup | 03 | Safety tests demonstrate original files are preserved and out-of-scope operations are blocked |
