@@ -1,6 +1,6 @@
-﻿# Development roadmap
+# Development roadmap
 
-**Phase 00 status:** In progress. Completion requires final migration and integrity verification.
+**Phase 00 status:** Complete. See the [Phase 00 completion report](migration/PHASE_00_REPORT.md).
 
 | Phase | Name | Objective | Major deliverables | Dependencies | Exit criteria |
 |---|---|---|---|---|---|
