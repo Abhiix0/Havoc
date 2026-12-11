@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "Read application metadata from the main window.",
+  "description": "Read application metadata and manage a project chosen in the native folder picker.",
   "windows": ["main"],
-  "permissions": ["allow-get-app-info"]
+  "permissions": ["allow-get-app-info", "allow-open-project", "allow-refresh-project", "allow-close-project"]
 }

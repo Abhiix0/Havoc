@@ -9,6 +9,8 @@ tauri-build = { version = "2.7.3", features = [] }
 
 [dependencies]
 havoc-core.workspace = true
+serde.workspace = true
+tauri-plugin-dialog = "2"
 tauri = { version = "2.12.4", features = [] }
 
 [features]

@@ -1,0 +1,182 @@
+use havoc_core::project::{DiscoveryError, ProjectReport, ProjectRoot};
+use serde::Serialize;
+use std::sync::{Arc, Mutex, MutexGuard};
+use tauri::{State, WebviewWindow, async_runtime};
+use tauri_plugin_dialog::DialogExt;
+
+#[derive(Clone, Default)]
+pub struct ProjectState(Arc<Mutex<Session>>);
+
+#[derive(Default)]
+struct Session {
+    selection: Option<Arc<ProjectRoot>>,
+    generation: u64,
+    busy: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProjectError {
+    Busy,
+    NoProject,
+    NonLocalRoot,
+    MissingRoot,
+    NotDirectory,
+    LinkedRoot,
+    InaccessibleRoot,
+    InspectionFailed,
+}
+
+impl From<DiscoveryError> for ProjectError {
+    fn from(error: DiscoveryError) -> Self {
+        match error {
+            DiscoveryError::NonLocalRoot => Self::NonLocalRoot,
+            DiscoveryError::MissingRoot => Self::MissingRoot,
+            DiscoveryError::NotDirectory => Self::NotDirectory,
+            DiscoveryError::LinkedRoot => Self::LinkedRoot,
+            DiscoveryError::InaccessibleRoot => Self::InaccessibleRoot,
+        }
+    }
+}
+
+impl ProjectState {
+    fn lock(&self) -> Result<MutexGuard<'_, Session>, ProjectError> {
+        self.0.lock().map_err(|_| ProjectError::InspectionFailed)
+    }
+
+    fn begin(&self) -> Result<Operation, ProjectError> {
+        let mut session = self.lock()?;
+        if session.busy {
+            return Err(ProjectError::Busy);
+        }
+        session.busy = true;
+        Ok(Operation {
+            state: self.clone(),
+            generation: session.generation,
+        })
+    }
+
+    fn close(&self) -> Result<(), ProjectError> {
+        let mut session = self.lock()?;
+        session.generation = session.generation.wrapping_add(1);
+        session.selection = None;
+        Ok(())
+    }
+}
+
+struct Operation {
+    state: ProjectState,
+    generation: u64,
+}
+
+impl Operation {
+    fn is_current(&self) -> Result<bool, ProjectError> {
+        Ok(self.state.lock()?.generation == self.generation)
+    }
+
+    fn set_selection(&self, selection: Option<Arc<ProjectRoot>>) -> Result<bool, ProjectError> {
+        let mut session = self.state.lock()?;
+        if session.generation != self.generation {
+            return Ok(false);
+        }
+        session.selection = selection;
+        Ok(true)
+    }
+
+    fn selected(&self) -> Result<Arc<ProjectRoot>, ProjectError> {
+        let session = self.state.lock()?;
+        if session.generation != self.generation {
+            return Err(ProjectError::NoProject);
+        }
+        session.selection.clone().ok_or(ProjectError::NoProject)
+    }
+}
+
+impl Drop for Operation {
+    fn drop(&mut self) {
+        if let Ok(mut session) = self.state.lock() {
+            session.busy = false;
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn open_project(
+    window: WebviewWindow,
+    state: State<'_, ProjectState>,
+) -> Result<Option<ProjectReport>, ProjectError> {
+    let operation = state.begin()?;
+    async_runtime::spawn_blocking(move || {
+        let selection = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Open Project")
+            .blocking_pick_folder();
+        let Some(selection) = selection else {
+            return Ok(None);
+        };
+
+        if !operation.set_selection(None)? {
+            return Ok(None);
+        }
+        let path = selection
+            .into_path()
+            .map_err(|_| ProjectError::NonLocalRoot)?;
+        let project = Arc::new(ProjectRoot::open(&path)?);
+        let report = project.inspect();
+        if operation.set_selection(Some(project))? {
+            Ok(Some(report))
+        } else {
+            Ok(None)
+        }
+    })
+    .await
+    .map_err(|_| ProjectError::InspectionFailed)?
+}
+
+#[tauri::command]
+pub async fn refresh_project(
+    state: State<'_, ProjectState>,
+) -> Result<Option<ProjectReport>, ProjectError> {
+    let operation = state.begin()?;
+    let selected = operation.selected()?;
+    async_runtime::spawn_blocking(move || {
+        let report = selected.inspect();
+        Ok(operation.is_current()?.then_some(report))
+    })
+    .await
+    .map_err(|_| ProjectError::InspectionFailed)?
+}
+
+#[tauri::command]
+pub fn close_project(state: State<'_, ProjectState>) -> Result<(), ProjectError> {
+    state.close()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refresh_requires_a_native_selection_and_reservation_releases() {
+        let state = ProjectState::default();
+        let operation = state.begin().unwrap();
+        assert_eq!(operation.selected().unwrap_err(), ProjectError::NoProject);
+        assert_eq!(state.begin().err(), Some(ProjectError::Busy));
+        drop(operation);
+        assert!(state.begin().is_ok());
+    }
+
+    #[test]
+    fn closing_invalidates_a_pending_native_operation() {
+        let state = ProjectState::default();
+        let operation = state.begin().unwrap();
+        state.close().unwrap();
+        assert!(!operation.is_current().unwrap());
+        assert!(!operation.set_selection(None).unwrap());
+        assert_eq!(operation.selected().unwrap_err(), ProjectError::NoProject);
+        drop(operation);
+        assert!(state.begin().unwrap().is_current().unwrap());
+    }
+}
