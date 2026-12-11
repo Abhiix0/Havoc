@@ -8,7 +8,7 @@ HAVOC is a standalone desktop IDE in development for controlled resilience exper
 - **Runtime Chaos** will exercise authorized development and test targets with controlled dependency errors, latency, malformed responses and managed process interruption.
 - **Desktop and MCP** will expose the same local Rust engine, safety policies and evidence pipeline through a dedicated experimentation workstation and an agent interface.
 
-Phase 01 is complete. The Windows desktop foundation opens a native Tauri window and displays application metadata returned by the independent Rust core. HAVOC 2.0 remains in development. Project discovery, experiments and MCP are planned. Repository-owner acceptance is pending.
+Phase 02 adds read-only project discovery to the Windows desktop foundation. Open a local directory to browse its structure and review evidence for Python and JavaScript/TypeScript ecosystems, declared dependencies and test or runtime candidates. Suggested commands stay unexecuted. Experiments and MCP remain planned.
 
 ## Development
 
@@ -19,7 +19,7 @@ npm.cmd ci --prefix apps/desktop
 npm.cmd run tauri --prefix apps/desktop -- dev
 ```
 
-The window should show **Connected to Rust**, with application and core versions from Cargo package metadata. The startup terminal shows native build and launch diagnostics. See the [environment audit](docs/development/ENVIRONMENT.md) for Windows prerequisites.
+The window should show **Connected to Rust** and both Cargo versions. Choose **Open Project** and select `fixtures/legacy-demo-app` to see the directory tree, package metadata and declared test candidate. **Refresh** rescans the selected folder, and **Close Project** clears the workspace. The startup terminal shows native build and launch diagnostics. See the [environment audit](docs/development/ENVIRONMENT.md) for Windows prerequisites.
 
 ```powershell
 cargo fmt --all -- --check
@@ -33,7 +33,7 @@ npm.cmd run build --prefix apps/desktop
 cargo build --locked -p havoc-desktop --features custom-protocol
 ```
 
-The seven frontend tests mock Tauri invocation and cover loading, response validation, failure and retry. The native development and standalone builds were separately launched and verified on Windows x64. GitHub Actions is configured to compile the native build and run these gates.
+Frontend tests mock Tauri invocation. The standalone Windows x64 build was also verified through the native picker with the demo, Python, TypeScript, unsupported and malformed fixtures. Discovery skips linked and generated directories and reports limits or skipped entries. GitHub Actions is configured to compile the native build and run the quality gates.
 
 Build a Windows installer with `npm.cmd run tauri --prefix apps/desktop -- build`. A debug NSIS installer was generated. Installation remains untested. If the workspace drive is short on disk space, set `$env:CARGO_TARGET_DIR = Join-Path $env:TEMP 'havoc-cargo-target'` before running Cargo or Tauri, with TEMP on a drive that has space.
 

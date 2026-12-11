@@ -113,6 +113,15 @@ fn basename(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
+fn lock_manager(path: &str) -> Option<&'static str> {
+    match basename(path).to_ascii_lowercase().as_str() {
+        "package-lock.json" | "npm-shrinkwrap.json" => Some("npm"),
+        "pnpm-lock.yaml" => Some("pnpm"),
+        "yarn.lock" => Some("yarn"),
+        _ => None,
+    }
+}
+
 fn package_script_manager(
     report: &ProjectReport,
     directory: &str,
@@ -123,14 +132,7 @@ fn package_script_manager(
         .manifests
         .iter()
         .filter(|manifest| parent(&manifest.path) == directory)
-        .filter_map(
-            |manifest| match basename(&manifest.path).to_ascii_lowercase().as_str() {
-                "package-lock.json" | "npm-shrinkwrap.json" => Some("npm"),
-                "pnpm-lock.yaml" => Some("pnpm"),
-                "yarn.lock" => Some("yarn"),
-                _ => None,
-            },
-        );
+        .filter_map(|manifest| lock_manager(&manifest.path));
     let manager = declared.or_else(|| managers.next());
     match manager {
         Some(manager) if managers.any(|other| other != manager) => (None, Confidence::Uncertain),
@@ -170,13 +172,19 @@ impl Scan {
                 );
             }
             if manifest.test_script {
-                let (manager, confidence) =
-                    package_script_manager(&self.report, directory, manifest.declared_manager);
+                let (manager, confidence) = if manifest.unsupported_manager {
+                    (None, Confidence::Uncertain)
+                } else {
+                    package_script_manager(&self.report, directory, manifest.declared_manager)
+                };
                 let detail = match confidence {
                     Confidence::Declared => {
                         "Declares scripts.test with a package-manager indicator"
                     }
                     Confidence::Inferred => "Declares scripts.test. npm is suggested by convention",
+                    Confidence::Uncertain if manifest.unsupported_manager => {
+                        "Declares scripts.test with an unsupported package-manager declaration"
+                    }
                     Confidence::Uncertain => {
                         "Declares scripts.test. Package-manager indicators conflict"
                     }
@@ -188,6 +196,17 @@ impl Scan {
                     confidence,
                     manager,
                 );
+                for lock in self.report.intelligence.manifests.iter().filter(|item| {
+                    parent(&item.path) == directory && lock_manager(&item.path).is_some()
+                }) {
+                    result.add(
+                        "Package test script",
+                        directory,
+                        Evidence::new(&lock.path, "Package manager lockfile is present"),
+                        confidence,
+                        manager,
+                    );
+                }
             }
         }
 

@@ -367,3 +367,73 @@ fn ignores_malformed_script_metadata() {
             .any(|warning| warning.code == WarningCode::MalformedManifest)
     );
 }
+
+#[test]
+fn an_unsupported_declared_manager_does_not_fall_back_to_npm() {
+    let report = inspect_fixture(&[
+        (
+            "package.json",
+            r#"{"packageManager":"unsupported@1", "scripts":{"test":"example"}}"#,
+        ),
+        ("package-lock.json", ""),
+    ]);
+    let script = report
+        .intelligence
+        .candidates
+        .iter()
+        .find(|item| item.name == "Package test script")
+        .unwrap();
+    assert!(script.command.is_none());
+    assert_eq!(script.confidence, Confidence::Uncertain);
+    assert!(
+        script
+            .evidence
+            .iter()
+            .any(|evidence| evidence.path == "package-lock.json")
+    );
+}
+
+#[test]
+fn inspects_the_legacy_demo_without_executing_or_rewriting_its_manifest() {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .unwrap();
+    let fixture = workspace.join("fixtures/legacy-demo-app");
+    let manifest_path = fixture.join("package.json");
+    let before = fs::read(&manifest_path).unwrap();
+    let root = ProjectRoot::open(&fixture).unwrap();
+    let report = root.inspect();
+    assert_eq!(report.name, "legacy-demo-app");
+    assert!(report.complete);
+    assert!(
+        report
+            .entries
+            .iter()
+            .any(|entry| entry.path == "public/app.js")
+    );
+    assert!(
+        report
+            .entries
+            .iter()
+            .any(|entry| entry.path == "test/smoke.test.js")
+    );
+    assert!(report.intelligence.manifests.iter().any(|manifest| {
+        manifest.name.as_deref() == Some("havoc-demo-app")
+            && manifest.version.as_deref() == Some("1.0.0")
+    }));
+    let script = report
+        .intelligence
+        .candidates
+        .iter()
+        .find(|candidate| candidate.name == "Package test script")
+        .unwrap();
+    assert_eq!(
+        script
+            .command
+            .as_ref()
+            .map(|command| (command.executable, command.args.as_slice())),
+        Some(("npm", &["run", "test"][..]))
+    );
+    assert_eq!(fs::read(manifest_path).unwrap(), before);
+}

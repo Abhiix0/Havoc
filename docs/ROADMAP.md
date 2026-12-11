@@ -2,7 +2,9 @@
 
 **Phase 00 status:** Complete. See the [Phase 00 completion report](migration/PHASE_00_REPORT.md).
 
-**Phase 01 status:** Complete on Windows x64. Native launch, Rust IPC and local quality gates verified. Repository-owner acceptance is pending.
+**Phase 01 status:** Complete on Windows x64. Repository-owner native-launch verification passed.
+
+**Phase 02 status:** Complete on Windows x64. Native directory selection, read-only discovery, project switching and the Rust and frontend quality gates passed.
 
 | Phase | Name | Objective | Major deliverables | Dependencies | Exit criteria |
 |---|---|---|---|---|---|

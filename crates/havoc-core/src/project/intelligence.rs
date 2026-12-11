@@ -51,6 +51,8 @@ pub struct Manifest {
     #[serde(skip)]
     pub(super) declared_manager: Option<&'static str>,
     #[serde(skip)]
+    pub(super) unsupported_manager: bool,
+    #[serde(skip)]
     pub(super) configured: Vec<(&'static str, &'static str)>,
 }
 
@@ -157,6 +159,14 @@ impl Scan {
             Basis::Inferred,
             &evidence,
         );
+        if ecosystem == "Python" {
+            record(
+                &mut self.report.intelligence.languages,
+                "Python",
+                Basis::Inferred,
+                &evidence,
+            );
+        }
         if name_lower == "tsconfig.json" {
             record(
                 &mut self.report.intelligence.languages,
@@ -173,6 +183,7 @@ impl Scan {
             dependencies: Vec::new(),
             test_script: false,
             declared_manager: None,
+            unsupported_manager: false,
             configured: Vec::new(),
         };
         let mut manager = None;
@@ -339,10 +350,10 @@ fn parse(kind: Kind, text: &str, manifest: &mut Manifest) -> Option<Option<&'sta
             {
                 manifest.test_script = !script.as_str()?.trim().is_empty();
             }
-            manifest.declared_manager = object
-                .get("packageManager")
-                .and_then(Json::as_str)
-                .and_then(package_manager);
+            if let Some(manager) = object.get("packageManager") {
+                manifest.declared_manager = manager.as_str().and_then(package_manager);
+                manifest.unsupported_manager = manifest.declared_manager.is_none();
+            }
             if object.get("jest").is_some_and(Json::is_object) {
                 manifest
                     .configured
@@ -368,10 +379,7 @@ fn parse(kind: Kind, text: &str, manifest: &mut Manifest) -> Option<Option<&'sta
                         .extend(dependencies.keys().filter_map(|name| identifier(name)));
                 }
             }
-            object
-                .get("packageManager")
-                .and_then(Json::as_str)
-                .and_then(package_manager)
+            manifest.declared_manager
         }
         Kind::Pyproject => {
             let document = toml::from_str::<Toml>(text).ok()?;
