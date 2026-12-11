@@ -89,6 +89,8 @@ test("can reach and activate retry with only the keyboard", async () => {
   await user.tab();
   expect(document.activeElement).toBe(screen.getByRole("link", { name: "Welcome" }));
   await user.tab();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Open Project" }));
+  await user.tab();
   expect(document.activeElement).toBe(retry);
   await user.keyboard("{Enter}");
 

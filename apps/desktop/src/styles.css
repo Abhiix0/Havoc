@@ -125,3 +125,78 @@ button { font: inherit; }
 @media (max-width: 420px) {
   .versions { grid-template-columns: minmax(0, 1fr); }
 }
+
+.project-explorer { margin-bottom: 1.75rem; }
+
+.project-toolbar,
+.project-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.625rem;
+}
+
+.project-toolbar { justify-content: space-between; }
+.project-toolbar h2 { margin: 0; overflow-wrap: anywhere; }
+
+.project-actions button:not(.retry) {
+  padding: 0.55rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 0.375rem;
+  color: inherit;
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.project-actions button:hover:not(:disabled) { border-color: var(--accent); }
+.project-actions button:disabled { opacity: 0.6; cursor: default; }
+.project-root { color: var(--muted); overflow-wrap: anywhere; }
+.project-error { color: var(--offline); }
+
+.project-panels {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr);
+  align-items: start;
+  gap: 1rem;
+}
+
+.project-card {
+  min-width: 0;
+  padding: 1.125rem;
+  border: 1px solid var(--line);
+  border-radius: 0.625rem;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+
+.project-card h3,
+.project-card h4 { margin: 0; }
+
+.project-card details,
+.project-candidates { margin-top: 0.85rem; }
+
+.project-card summary { cursor: pointer; }
+.project-card summary:hover { color: var(--accent); }
+.project-card p { margin: 0.5rem 0; }
+
+.directory-list {
+  margin: 0.4rem 0;
+  padding-inline-start: 1rem;
+  list-style: none;
+  line-height: 1.55;
+}
+
+.directory-list details { margin-top: 0; }
+.directory-list .tree-empty { color: var(--muted); padding-inline-start: 1rem; }
+
+.evidence-list {
+  margin: 0.4rem 0;
+  padding-inline-start: 1.25rem;
+}
+
+.evidence-list li { margin: 0.3rem 0; }
+.evidence-list .evidence-list { color: var(--muted); font-size: 0.875rem; }
+
+@media (max-width: 850px) {
+  .project-panels { grid-template-columns: minmax(0, 1fr); }
+}

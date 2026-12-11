@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { getAppInfo, type AppInfo } from "./ipc";
+import { ProjectExplorer } from "./ProjectExplorer";
 
 type Connection =
   | { status: "loading" }
@@ -53,7 +54,9 @@ export function App() {
       </nav>
       <main className="workspace" id="workspace" tabIndex={-1}>
         <h1>Welcome to HAVOC</h1>
-        <p>Phase 01 · Desktop foundation. Project discovery and experiments are planned for later phases.</p>
+        <p>Inspect a local project and see where its test and runtime candidates come from.</p>
+
+        <ProjectExplorer />
 
         <section className="backend" aria-labelledby="backend-heading">
           <h2 id="backend-heading">Backend information</h2>
