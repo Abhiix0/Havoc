@@ -1,0 +1,25 @@
+﻿# Architecture decisions
+
+## Established
+
+- Retain the existing repository and Git history.
+- Retire the Chrome extension architecture and remote Go/PostgreSQL backend.
+- Adopt a desktop-first product with a shared Rust engine.
+- Use Tauri, React and TypeScript for the desktop interface.
+- Provide MCP integration through the same engine.
+- Support both Source Code Chaos and Runtime Chaos.
+- Preserve deterministic, evidence-backed analysis.
+- Prefer local-first execution and storage.
+
+## Proposed
+
+- Windows-first distribution.
+- Python and JavaScript/TypeScript as the initial supported project ecosystems.
+
+## Unresolved
+
+- Exact Rust crate boundaries and desktop-to-MCP coordination model.
+- Isolation implementation details, including how each supported platform enforces the safety requirements.
+- Exact dependency versions.
+- Experiment schema.
+- Supported mutation operators and runtime fault mechanisms.

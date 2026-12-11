@@ -1,0 +1,19 @@
+﻿# Development roadmap
+
+**Phase 00 status:** In progress. Completion requires final migration and integrity verification.
+
+| Phase | Name | Objective | Major deliverables | Dependencies | Exit criteria |
+|---|---|---|---|---|---|
+| 00 | Rebirth | Preserve v1 and establish product direction | Recovery tag, migration commits, historical archive, fixture and canonical docs | Existing Git repository | Original history retrievable, integrity checks pass and tree is clean |
+| 01 | Foundation | Make the selected stack buildable | Minimal core and desktop entry points, development checks | 00 | Reproducible build and basic local checks |
+| 02 | Project Intelligence | Inspect projects without execution | Manifest discovery, ecosystem and test-command candidates | 01 | Supported projects recognized and unsupported input reported |
+| 03 | Execution Engine | Manage authorized project commands | Async command supervision, captured output, timeouts and cancellation | 01, 02 | Managed runs demonstrate correct termination and bounded output in controlled tests |
+| 04 | Isolation and Safety | Enforce experiment boundaries | Snapshot protection, authorization, network and resource policies, cleanup | 03 | Safety tests demonstrate original files are preserved and out-of-scope operations are blocked |
+| 05 | Source Code Chaos | Evaluate resilience to source changes | Syntax-aware operators, snapshot diffs and baseline/mutated test results | 02, 04 | Supported operators produce traceable results on authorized fixture runs |
+| 06 | Runtime Chaos | Observe behavior under bounded failures | Dependency fault and managed-process adapters, restoration evidence | 04 | Fault activation, cancellation and cleanup are verified |
+| 07 | Experiment Engine | Unify source and runtime lifecycles | Shared planning, orchestration, state and local records | 05, 06 | Both experiment families use a common lifecycle with traceable terminal states |
+| 08 | Failure Intelligence | Explain observed failures | Signals, evidence-backed findings, deterministic remediation and uncertainty | 07 | Findings link to observations and inconclusive cases remain explicit |
+| 09 | IDE Experience | Provide an end-to-end desktop workflow | Planning, authorization, output and report views | 07, 08 | Users can complete and review an authorized experiment from the desktop |
+| 10 | MCP Integration | Enable agent access through shared policy | MCP tools and authorization parity tests | 07, 08, 09 | Agent workflows obey the same controls and report model |
+| 11 | Validation and Hardening | Verify release behavior and safety | Benchmark runs, regression coverage, platform and failure-path validation | 09, 10 | Release checks pass on supported platforms and known limitations are recorded |
+| 12 | Public Release | Publish the validated initial product | Release packages, user guides and changelog | 11 | Distributed artifacts and documented setup verified |

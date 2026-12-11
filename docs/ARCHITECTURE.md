@@ -1,0 +1,33 @@
+﻿# Proposed architecture
+
+This design is proposed. Phase 00 introduces no implementation.
+
+```mermaid
+flowchart TD
+    Desktop[Desktop IDE] --> Core[Shared Rust core]
+    MCP[MCP server] --> Core
+    Core --> Discovery[Project discovery]
+    Core --> Orchestration[Experiment orchestration]
+    Orchestration --> Source[Source mutation]
+    Orchestration --> Runtime[Runtime fault injection]
+    Source --> Execution[Execution and isolation]
+    Runtime --> Execution
+    Execution --> Project[Authorized project snapshot]
+    Execution --> Analysis[Evidence and findings]
+    Analysis --> Storage[Local persistence]
+    Orchestration --> Storage
+```
+
+| Boundary | Responsibility |
+|---|---|
+| Desktop presentation | Tauri 2 with React, TypeScript and Vite. Monaco and xterm.js are selected for source/diff and terminal views. The UI presents authorization, run status and reports. |
+| MCP interface | Rust rmcp SDK exposes experiment planning, execution and read operations through shared core policy. Agent requests require the same authority as desktop actions. |
+| Core and discovery | Rust owns execution policy and domain behavior. Inspect project structure, manifests and test conventions without running project commands. |
+| Orchestration | Plan, authorize, prepare, activate, observe, stop, clean and evaluate. Preserve outcome and cancellation state across interfaces. |
+| Execution and isolation | Tokio supports managed asynchronous work. Execution enforces target scope, snapshots, process ownership, budgets and cleanup. The [safety requirements](SAFETY.md) govern both interfaces. |
+| Source mutation | Tree-sitter supports syntax-aware candidate selection. Apply changes to the snapshot and capture diffs and test evidence. |
+| Runtime fault injection | Apply bounded fault profiles to authorized development dependencies and managed processes. Observe fault activation and recovery. |
+| Evidence and findings | Link raw observations to signals, findings and deterministic remediation. Preserve provenance and report incomplete evidence. |
+| Local persistence | SQLite is the selected local store for experiment records and evidence. Redact before storage and restrict report disclosure. |
+
+The [decision record](DECISIONS.md) keeps crate boundaries, interface coordination, isolation details and experiment schemas open.
