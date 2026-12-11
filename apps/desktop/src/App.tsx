@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { getAppInfo, type AppInfo } from "./ipc";
 import { ProjectExplorer } from "./ProjectExplorer";
+import { ExecutionLab } from "./ExecutionLab";
 
 type Connection =
   | { status: "loading" }
@@ -57,6 +58,7 @@ export function App() {
         <p>Inspect a local project and see where its test and runtime candidates come from.</p>
 
         <ProjectExplorer />
+        <ExecutionLab />
 
         <section className="backend" aria-labelledby="backend-heading">
           <h2 id="backend-heading">Backend information</h2>

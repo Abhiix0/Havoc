@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
 
+vi.mock("./ExecutionLab", () => ({ ExecutionLab: () => null }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const invokeMock = vi.mocked(invoke);
 const response = { productName: "HAVOC Test Build", appVersion: "1.2.3", coreVersion: "4.5.6" };
