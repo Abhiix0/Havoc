@@ -2,6 +2,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
 
@@ -66,4 +67,31 @@ test("reports malformed native data as a failed connection", async () => {
 
   expect(await screen.findByRole("alert")).toBeTruthy();
   expect(screen.queryByText("Connected to Rust")).toBeNull();
+});
+
+test("shows the workspace landmarks while the backend connects", () => {
+  invokeMock.mockImplementation(() => new Promise(() => {}));
+  render(<App />);
+
+  const nav = screen.getByRole("navigation", { name: "Workspace" });
+  expect(nav.querySelector("a")?.getAttribute("href")).toBe("#workspace");
+  expect(screen.getByRole("main").id).toBe("workspace");
+  expect(screen.getByRole("heading", { name: "Welcome to HAVOC" })).toBeTruthy();
+  expect(screen.getByRole("region", { name: "Backend information" })).toBeTruthy();
+});
+
+test("can reach and activate retry with only the keyboard", async () => {
+  const user = userEvent.setup();
+  invokeMock.mockRejectedValueOnce("bridge unavailable").mockResolvedValueOnce(response);
+  render(<App />);
+  const retry = await screen.findByRole("button", { name: "Retry connection" });
+
+  await user.tab();
+  expect(document.activeElement).toBe(screen.getByRole("link", { name: "Welcome" }));
+  await user.tab();
+  expect(document.activeElement).toBe(retry);
+  await user.keyboard("{Enter}");
+
+  expect(await screen.findByText("Connected to Rust")).toBeTruthy();
+  expect(invokeMock).toHaveBeenCalledTimes(2);
 });
