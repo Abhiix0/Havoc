@@ -13,6 +13,7 @@
       { "label": "main", "title": "HAVOC", "width": 1040, "height": 720, "minWidth": 600, "minHeight": 460 }
     ],
     "security": {
+      "capabilities": ["main"],
       "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
       "devCsp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost ws://127.0.0.1:1420; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'"
     }
