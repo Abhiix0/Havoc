@@ -1,3 +1,4 @@
+import { isFixtureOptions, isLabSnapshot, type FixtureOption, type LabSnapshot, type Scenario } from "./executionContract";
 import { invoke } from "@tauri-apps/api/core";
 import { isProjectReport, type ProjectReport } from "./projectContract";
 
@@ -70,4 +71,48 @@ export function refreshProject(): Promise<ProjectReport | null> {
 export async function closeProject(): Promise<void> {
   const result = await invokeProject("close_project");
   if (result !== null && result !== undefined) throw new Error("The project inspector returned invalid data.");
+}
+
+async function invokeLab(command: string, request?: { scenario: Scenario } | { id: number }): Promise<unknown> {
+  try {
+    return await invoke<unknown>(command, request ? { request } : undefined);
+  } catch (error) {
+    const messages: Record<string, string> = {
+      busy: "A fixture is already running.",
+      unknownRun: "That fixture run is no longer available.",
+      finished: "This fixture run has already finished.",
+      shuttingDown: "HAVOC is shutting down.",
+      unavailable: "The Execution Lab is unavailable.",
+    };
+    const message = typeof error === "string" && Object.hasOwn(messages, error)
+      ? messages[error]
+      : "Could not complete the fixture request.";
+    throw new Error(message);
+  }
+}
+
+export async function listLabFixtures(): Promise<FixtureOption[]> {
+  const result = await invokeLab("list_lab_fixtures");
+  if (!isFixtureOptions(result)) throw new Error("The fixture list is invalid.");
+  return result;
+}
+
+export async function startLabFixture(scenario: Scenario): Promise<LabSnapshot> {
+  const result = await invokeLab("start_lab_fixture", { scenario });
+  if (!isLabSnapshot(result) || result.scenario !== scenario) throw new Error("The fixture start response is invalid.");
+  return result;
+}
+
+async function readLabRun(command: "get_lab_run" | "cancel_lab_run", id: number): Promise<LabSnapshot> {
+  const result = await invokeLab(command, { id });
+  if (!isLabSnapshot(result) || result.run.id !== id) throw new Error("The fixture run response is invalid.");
+  return result;
+}
+
+export function getLabRun(id: number): Promise<LabSnapshot> {
+  return readLabRun("get_lab_run", id);
+}
+
+export function cancelLabRun(id: number): Promise<LabSnapshot> {
+  return readLabRun("cancel_lab_run", id);
 }

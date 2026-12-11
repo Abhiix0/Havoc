@@ -1,7 +1,16 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main",
-  "description": "Read application metadata and manage a project chosen in the native folder picker.",
+  "description": "Read app metadata, inspect a chosen local directory and control HAVOC-owned fixture runs.",
   "windows": ["main"],
-  "permissions": ["allow-get-app-info", "allow-open-project", "allow-refresh-project", "allow-close-project"]
+  "permissions": [
+    "allow-get-app-info",
+    "allow-open-project",
+    "allow-refresh-project",
+    "allow-close-project",
+    "allow-list-lab-fixtures",
+    "allow-start-lab-fixture",
+    "allow-get-lab-run",
+    "allow-cancel-lab-run"
+  ]
 }

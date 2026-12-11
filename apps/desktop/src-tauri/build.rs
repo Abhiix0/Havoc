@@ -5,6 +5,10 @@ fn main() {
             "open_project",
             "refresh_project",
             "close_project",
+            "list_lab_fixtures",
+            "start_lab_fixture",
+            "get_lab_run",
+            "cancel_lab_run",
         ]),
     ))
     .expect("failed to configure the HAVOC Tauri build");

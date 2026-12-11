@@ -1,3 +1,5 @@
+import { array, boolean, nullable, oneOf, record, text, type Check } from "./ipcValidation";
+
 export interface Evidence {
   path: string;
   detail: string;
@@ -47,33 +49,6 @@ export interface ProjectReport {
     git: Evidence | null;
     candidates: Candidate[];
   };
-}
-
-type Check<T> = (value: unknown) => value is T;
-
-const text: Check<string> = (value): value is string => typeof value === "string";
-const boolean: Check<boolean> = (value): value is boolean => typeof value === "boolean";
-
-function record<T extends object>(fields: { [K in keyof T]: Check<T[K]> }): Check<T> {
-  return (value): value is T => {
-    if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-    const data = value as Record<string, unknown>;
-    return (Object.keys(fields) as (keyof T & string)[]).every(
-      (key) => Object.hasOwn(data, key) && fields[key](data[key]),
-    );
-  };
-}
-
-function array<T>(check: Check<T>, limit: number): Check<T[]> {
-  return (value): value is T[] => Array.isArray(value) && value.length <= limit && value.every(check);
-}
-
-function nullable<T>(check: Check<T>): Check<T | null> {
-  return (value): value is T | null => value === null || check(value);
-}
-
-function oneOf<const T extends string>(...values: T[]): Check<T> {
-  return (value): value is T => values.some((item) => item === value);
 }
 
 const relative: Check<string> = (value): value is string =>
