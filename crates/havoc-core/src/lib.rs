@@ -1,3 +1,5 @@
+pub mod project;
+
 use serde::Serialize;
 
 #[derive(Debug, PartialEq, Eq, Serialize)]

@@ -1,0 +1,233 @@
+//! Read-only discovery from an already selected local directory.
+
+#[cfg(windows)]
+mod local;
+
+use cap_fs_ext::DirExt;
+use cap_std::fs::{Dir, Metadata};
+use serde::Serialize;
+use std::{io, path::Path};
+use thiserror::Error;
+
+const MAX_DEPTH: usize = 8;
+const MAX_ENTRIES: usize = 4096;
+const MAX_WARNINGS: usize = 64;
+
+#[derive(Debug, Error)]
+pub enum DiscoveryError {
+    #[error("Select an existing directory on a local Windows drive.")]
+    NonLocalRoot,
+    #[error("The selected directory no longer exists.")]
+    MissingRoot,
+    #[error("The selected path is not a directory.")]
+    NotDirectory,
+    #[error("The selected path contains a link or an unavailable filesystem entry.")]
+    LinkedRoot,
+    #[error("HAVOC could not access the selected directory.")]
+    InaccessibleRoot,
+}
+
+impl From<io::Error> for DiscoveryError {
+    fn from(error: io::Error) -> Self {
+        match error.kind() {
+            io::ErrorKind::NotFound => Self::MissingRoot,
+            io::ErrorKind::NotADirectory => Self::NotDirectory,
+            _ => Self::InaccessibleRoot,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EntryKind {
+    File,
+    Directory,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct ProjectEntry {
+    pub path: String,
+    pub kind: EntryKind,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WarningCode {
+    Inaccessible,
+    LinkSkipped,
+    UnsupportedName,
+    DepthLimit,
+    EntryLimit,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+pub struct DiscoveryWarning {
+    pub path: String,
+    pub code: WarningCode,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ProjectReport {
+    pub root: String,
+    pub name: String,
+    pub entries: Vec<ProjectEntry>,
+    pub warnings: Vec<DiscoveryWarning>,
+    pub complete: bool,
+}
+
+#[derive(Debug)]
+pub struct ProjectRoot {
+    directory: Dir,
+    root: String,
+    name: String,
+}
+
+impl ProjectRoot {
+    pub fn open(path: &Path) -> Result<Self, DiscoveryError> {
+        #[cfg(windows)]
+        {
+            let (directory, canonical) = local::open(path)?;
+            let root = canonical.to_str().ok_or(DiscoveryError::InaccessibleRoot)?;
+            let name = canonical
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or(root);
+            // Fail early when the handle cannot be used to list the root.
+            directory.entries()?;
+            Ok(Self {
+                directory,
+                root: root.to_owned(),
+                name: name.to_owned(),
+            })
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = path;
+            Err(DiscoveryError::NonLocalRoot)
+        }
+    }
+
+    pub fn inspect(&self) -> ProjectReport {
+        self.inspect_with_limits(MAX_DEPTH, MAX_ENTRIES)
+    }
+
+    fn inspect_with_limits(&self, depth: usize, remaining: usize) -> ProjectReport {
+        let mut scan = Scan {
+            report: ProjectReport {
+                root: self.root.clone(),
+                name: self.name.clone(),
+                entries: Vec::new(),
+                warnings: Vec::new(),
+                complete: true,
+            },
+            remaining,
+        };
+        scan.walk(&self.directory, ".", depth);
+        scan.report
+    }
+}
+
+struct Scan {
+    report: ProjectReport,
+    remaining: usize,
+}
+
+impl Scan {
+    fn warn(&mut self, path: &str, code: WarningCode) {
+        self.report.complete = false;
+        if self.report.warnings.len() < MAX_WARNINGS {
+            self.report.warnings.push(DiscoveryWarning {
+                path: path.to_owned(),
+                code,
+            });
+        }
+    }
+
+    fn walk(&mut self, directory: &Dir, parent: &str, depth: usize) {
+        let Ok(entries) = directory.entries() else {
+            self.warn(parent, WarningCode::Inaccessible);
+            return;
+        };
+        let mut names = Vec::new();
+        for entry in entries {
+            if self.remaining == 0 {
+                self.warn(parent, WarningCode::EntryLimit);
+                break;
+            }
+            self.remaining -= 1;
+            let Ok(entry) = entry else {
+                self.warn(parent, WarningCode::Inaccessible);
+                continue;
+            };
+            let Ok(name) = entry.file_name().into_string() else {
+                self.warn(parent, WarningCode::UnsupportedName);
+                continue;
+            };
+            names.push(name);
+        }
+        names.sort_unstable();
+        for name in names {
+            let path = if parent == "." {
+                name.clone()
+            } else {
+                format!("{parent}/{name}")
+            };
+            if excluded(&name) {
+                continue;
+            }
+            let Ok(metadata) = directory.symlink_metadata(&name) else {
+                self.warn(&path, WarningCode::Inaccessible);
+                continue;
+            };
+            if linked_or_offline(&metadata) {
+                self.warn(&path, WarningCode::LinkSkipped);
+            } else if metadata.is_dir() {
+                self.report.entries.push(ProjectEntry {
+                    path: path.clone(),
+                    kind: EntryKind::Directory,
+                });
+                if depth <= 1 {
+                    self.warn(&path, WarningCode::DepthLimit);
+                } else if self.remaining == 0 {
+                    self.warn(&path, WarningCode::EntryLimit);
+                } else {
+                    match open_child(directory, &name) {
+                        Ok(child) => self.walk(&child, &path, depth - 1),
+                        Err(_) => self.warn(&path, WarningCode::Inaccessible),
+                    }
+                }
+            } else if metadata.is_file() {
+                self.report.entries.push(ProjectEntry {
+                    path,
+                    kind: EntryKind::File,
+                });
+            }
+        }
+    }
+}
+
+fn excluded(name: &str) -> bool {
+    matches!(
+        name.to_ascii_lowercase().as_str(),
+        ".git" | "node_modules" | "target" | ".venv" | "__pycache__" | "dist" | "build"
+    )
+}
+
+fn open_child(directory: &Dir, name: &str) -> Result<Dir, DiscoveryError> {
+    let child = directory.open_dir_nofollow(name)?;
+    if linked_or_offline(&child.dir_metadata()?) {
+        return Err(DiscoveryError::LinkedRoot);
+    }
+    Ok(child)
+}
+
+fn linked_or_offline(metadata: &Metadata) -> bool {
+    #[cfg(windows)]
+    if local::has_reparse_or_remote_attributes(metadata) {
+        return true;
+    }
+    metadata.is_symlink()
+}
+
+#[cfg(all(test, windows))]
+mod tests;
