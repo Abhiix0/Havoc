@@ -1,61 +1,28 @@
-# Python
-__pycache__/
-*.py[cod]
-*.pyo
-*.pyd
-*.pyc
-
-# Virtual environments
-.venv/
-venv/
-env/
-
-# Distribution / packaging
-dist/
-build/
-*.egg-info/
-*.egg
-
-# uv
-.uv/
-
-# Environment variables
+﻿# Local configuration
 .env
 .env.*
 !.env.example
+*.local
 
-# IDEs
-.vscode/
-.idea/
-*.iml
-
-# OS
-.DS_Store
-Thumbs.db
-
-# Testing
-.pytest_cache/
-.coverage
-htmlcov/
-
-# Mypy
-.mypy_cache/
-
-# Ruff
-.ruff_cache/
-
-# Spawn metadata
-.spawn/
-
-# Logs
-logs/*.log
-
-# ChromaDB vector store (regenerate with: delete chroma_db/ and re-run)
-chroma_db/
-!chroma_db/.gitkeep
-
-# Node / Vite
+# Generated artifacts
+/target/
 node_modules/
 dist/
 .vite/
-*.local
+coverage/
+*.log
+
+# Editor and OS files
+.vscode/
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+
+# Local tooling
+.spawn/
+.venv/
+__pycache__/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
