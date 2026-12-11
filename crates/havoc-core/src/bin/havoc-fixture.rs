@@ -6,6 +6,29 @@ use std::{
 };
 
 fn main() -> ExitCode {
+    use havoc_core::baseline::{Scenario, dispatch_fixture, start_fixture};
+    if let Some(exit) = dispatch_fixture() {
+        return exit;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--baseline-probe") {
+        let input = std::env::args().nth(2).unwrap();
+        let scenario = Scenario::ALL
+            .into_iter()
+            .find(|scenario| scenario.key() == input)
+            .unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let report = runtime.block_on(async {
+            start_fixture(havoc_core::execution::RunId(1), scenario)
+                .unwrap()
+                .wait()
+                .await
+        });
+        println!("{}", serde_json::to_string(&report).unwrap());
+        return ExitCode::SUCCESS;
+    }
     match std::env::args().nth(1).as_deref() {
         Some("success") => {
             println!("Fixture completed.");

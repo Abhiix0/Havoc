@@ -116,6 +116,10 @@ impl ProjectRoot {
         }
     }
 
+    pub(crate) fn canonical_path(&self) -> &Path {
+        Path::new(&self.root)
+    }
+
     pub fn inspect(&self) -> ProjectReport {
         self.inspect_with_limits(MAX_DEPTH, MAX_ENTRIES)
     }

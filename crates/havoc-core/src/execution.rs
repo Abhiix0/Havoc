@@ -119,6 +119,10 @@ pub enum ExecutionError {
     InvalidLimits,
     #[error("Execution requires an active asynchronous runtime.")]
     RuntimeUnavailable,
+    #[error("A disposable fixture workspace could not be created.")]
+    WorkspaceUnavailable,
+    #[error("The disposable fixture workspace could not be removed.")]
+    WorkspaceCleanupFailed,
     #[error("Required process-tree supervision is unavailable.")]
     SupervisionUnavailable,
     #[error("The supervised process could not be started.")]
@@ -237,6 +241,10 @@ impl Run {
         }
     }
 
+    pub fn is_finished(&self) -> bool {
+        *self.done.borrow()
+    }
+
     pub fn cancel(&self) {
         self.cancel.send_replace(true);
     }
@@ -259,6 +267,15 @@ pub fn start(
     spec: ExecutionSpec,
     limits: ExecutionLimits,
 ) -> Result<Run, ExecutionError> {
+    start_with_workspace(id, spec, limits, None)
+}
+
+pub(crate) fn start_with_workspace(
+    id: RunId,
+    spec: ExecutionSpec,
+    limits: ExecutionLimits,
+    workspace: Option<tempfile::TempDir>,
+) -> Result<Run, ExecutionError> {
     if !spec.executable.is_absolute() {
         return Err(ExecutionError::InvalidExecutable);
     }
@@ -280,7 +297,7 @@ pub fn start(
         done: complete,
     };
     runtime.spawn(async move {
-        let result = supervise(
+        let mut result = supervise(
             spec,
             limits,
             begin,
@@ -288,6 +305,12 @@ pub fn start(
             Arc::clone(&completion.capture),
         )
         .await;
+        if let Some(workspace) = workspace
+            && workspace.close().is_err()
+            && result.error.is_none()
+        {
+            result.error = Some(ExecutionError::WorkspaceCleanupFailed);
+        }
         completion.publish(result);
     });
     Ok(Run {
