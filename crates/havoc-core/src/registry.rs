@@ -308,6 +308,22 @@ impl Registry {
         Ok(record)
     }
 
+    // Only call after the provider has inspected and matched the container to the durable record.
+    pub(crate) fn identify_for_cleanup(
+        &self,
+        id: ResourceId,
+        container: &str,
+    ) -> Result<(), RegistryError> {
+        if !valid_digest(container) {
+            return Err(RegistryError::Corrupt);
+        }
+        require_one(self.db()?.execute(
+            "UPDATE records SET container_id=?2 WHERE id=?1 AND stage='cleaning'
+             AND runtime_intent=1 AND (container_id IS NULL OR container_id=?2)",
+            params![id.to_string(), container],
+        )?)
+    }
+
     // The isolation provider calls this after checking runtime ownership and absence.
     pub(crate) fn conclude_cleanup(
         &self,
@@ -321,7 +337,7 @@ impl Registry {
         if record.stage != Stage::Cleaning {
             return Err(RegistryError::Transition);
         }
-        if (record.runtime_intent && !runtime_absent)
+        if (record.runtime_intent && (!runtime_absent || record.container_id.is_none()))
             || self
                 .snapshots
                 .cleanup(record.snapshot, record.owner)
@@ -502,6 +518,18 @@ mod tests {
         assert!(recovered.runtime_intent);
         assert!(recovered.container_id.is_none());
         registry.begin_cleanup(record.id).unwrap();
+        assert_eq!(
+            registry.conclude_cleanup(record.id, true),
+            Err(RegistryError::Cleanup)
+        );
+        registry.begin_cleanup(record.id).unwrap();
+        registry
+            .identify_for_cleanup(record.id, &"a".repeat(64))
+            .unwrap();
+        assert_eq!(
+            registry.identify_for_cleanup(record.id, &"b".repeat(64)),
+            Err(RegistryError::Transition)
+        );
         registry.conclude_cleanup(record.id, true).unwrap();
     }
 

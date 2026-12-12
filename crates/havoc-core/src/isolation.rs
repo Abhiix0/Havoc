@@ -52,6 +52,10 @@ pub enum IsolationError {
     Control,
     #[error("Runtime ownership could not be verified. The container was left untouched.")]
     Ownership,
+    #[error(
+        "The daemon has not confirmed the result of container creation. Recovery is still pending."
+    )]
+    AmbiguousCreate,
     #[error("Fixture cleanup is pending. Retry recovery with Docker running.")]
     Cleanup,
     #[error(transparent)]
@@ -284,7 +288,8 @@ impl Docker {
         )?;
         let frame = run.wait().await;
         if !frame.result.is_some_and(|result| {
-            result.exit_code == Some(0)
+            result.reason == TerminationReason::Exited
+                && result.exit_code == Some(0)
                 && result.error.is_none()
                 && result.cleanup == ProcessCleanup::Verified
         }) || frame.output.iter().any(|output| output.truncated)
@@ -325,12 +330,15 @@ impl Docker {
                 rejected
             }
         };
-        result.cleanup_verified = self.recover(registry, record).await.is_ok();
-        if !result.cleanup_verified {
-            result.error = Some(match result.error {
-                Some(error) => format!("{error} {}", IsolationError::Cleanup),
-                None => IsolationError::Cleanup.to_string(),
-            });
+        match self.recover(registry, record).await {
+            Ok(()) => result.cleanup_verified = true,
+            Err(cleanup) => {
+                let message = format!("{} {cleanup}", IsolationError::Cleanup);
+                result.error = Some(match result.error {
+                    Some(error) => format!("{error} {message}"),
+                    None => message,
+                });
+            }
         }
         result
     }
@@ -455,9 +463,13 @@ impl Docker {
         registry.creating_image(target.id, &target.spec.image.id)?;
         let refs = arguments.iter().map(String::as_str).collect::<Vec<_>>();
         let container_id = self.checked(&refs).await?.trim().to_owned();
+        let intent = registry.get(target.id)?;
+        let config = self.inspect_owned(&intent, &container_id).await?;
         registry.registered(target.id, &container_id)?;
         let record = registry.get(target.id)?;
-        let config = self.inspect_owned(&record, &container_id).await?;
+        if let Some(reason) = stopped(cancel, target.deadline) {
+            return Ok(FixtureResult::outcome(reason));
+        }
         verify_config(&config, &target.spec, &payload, &image)?;
         if verify()? != payload {
             return Err(IsolationError::Ownership);
@@ -549,6 +561,7 @@ impl Docker {
         if found["Id"] != id
             || found["Name"] != format!("/{}", record.container_name())
             || found["Image"] != record.image.as_deref().unwrap_or(FIXTURE_IMAGE_ID)
+            || found["Config"]["Labels"][APP] != ""
             || found["Config"]["Labels"][LABEL_RUN] != record.id.to_string()
             || found["Config"]["Labels"][LABEL_OWNER] != record.owner.to_string()
             || found["Config"]["Labels"][LABEL_SNAPSHOT] != record.snapshot.to_string()
@@ -559,10 +572,15 @@ impl Docker {
     }
 
     async fn locate(&self, record: &Record) -> Result<Option<String>, IsolationError> {
-        let by_name = format!("name=^/{}$", record.container_name());
-        let by_run = format!("label={LABEL_RUN}={}", record.id);
+        let filters = match &record.container_id {
+            Some(id) => vec![format!("id={id}")],
+            None => vec![
+                format!("name=^/{}$", record.container_name()),
+                format!("label={LABEL_RUN}={}", record.id),
+            ],
+        };
         let mut matches = std::collections::BTreeSet::new();
-        for filter in [by_name, by_run] {
+        for filter in filters {
             let listing = self
                 .checked(&[
                     "container",
@@ -576,7 +594,9 @@ impl Docker {
                 ])
                 .await?;
             for line in listing.lines().filter(|line| !line.is_empty()) {
-                if !valid_digest(line) {
+                if !valid_digest(line)
+                    || record.container_id.as_deref().is_some_and(|id| id != line)
+                {
                     return Err(IsolationError::Ownership);
                 }
                 matches.insert(line.to_owned());
@@ -588,38 +608,44 @@ impl Docker {
         Ok(matches.pop_first())
     }
 
-    async fn remove_owned(&self, record: &Record) -> Result<(), IsolationError> {
-        if let Some(id) = self.locate(record).await? {
-            let config = self.inspect_owned(record, &id).await?;
-            if config["State"]["Running"] == true {
-                let _ = self
-                    .checked(&["container", "stop", "--time", "1", &id])
-                    .await;
-                if self.locate(record).await?.is_none() {
-                    return Ok(());
-                }
-                if self.inspect_owned(record, &id).await?["State"]["Running"] == true {
-                    self.checked(&["container", "kill", &id]).await?;
-                }
+    async fn remove_owned(
+        &self,
+        registry: &Registry,
+        record: &Record,
+    ) -> Result<(), IsolationError> {
+        let Some(id) = self.locate(record).await? else {
+            // A lost CLI response does not fence a submitted daemon operation.
+            return if record.container_id.is_some() {
+                Ok(())
+            } else {
+                Err(IsolationError::AmbiguousCreate)
+            };
+        };
+
+        self.inspect_owned(record, &id).await?;
+        // Persist the identified object before removal so a crash or lost rm reply remains
+        // distinguishable from an unseen late create on the next recovery attempt.
+        registry.identify_for_cleanup(record.id, &id)?;
+        let identified = registry.get(record.id)?;
+        let removal = self.checked(&["container", "rm", "--force", &id]).await;
+        match self.locate(&identified).await? {
+            None => Ok(()),
+            Some(_) => {
+                removal?;
+                Err(IsolationError::Cleanup)
             }
-            let config = self.inspect_owned(record, &id).await?;
-            if config["State"]["Running"] != false {
-                return Err(IsolationError::Cleanup);
-            }
-            self.checked(&["container", "rm", &id]).await?;
         }
-        if self.locate(record).await?.is_some() {
-            return Err(IsolationError::Cleanup);
-        }
-        Ok(())
     }
 
     pub async fn recover(&self, registry: &Registry, id: ResourceId) -> Result<(), IsolationError> {
         let record = registry.begin_cleanup(id)?;
+        if record.stage == crate::registry::Stage::Cleaned {
+            return Ok(());
+        }
         if !record.runtime_intent {
             return Ok(registry.conclude_cleanup(id, false)?);
         }
-        let runtime = self.remove_owned(&record).await;
+        let runtime = self.remove_owned(registry, &record).await;
         let stored = registry.conclude_cleanup(id, runtime.is_ok());
         runtime?;
         Ok(stored?)
@@ -896,6 +922,83 @@ mod tests {
         docker.recover(&registry, record.id).await.unwrap();
         assert!(registry.pending().unwrap().is_empty());
         assert!(!payload.exists());
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "requires the local Docker Desktop Linux engine and pinned Python image"]
+    async fn registered_created_containers_are_recovered_at_startup_boundaries() {
+        use crate::safety::FixtureScenario;
+
+        for scenario in [
+            "cancel_after_registration",
+            "failed_start",
+            "lost_remove_reply",
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let registry = Registry::open(temp.path()).unwrap();
+            let docker = Docker::open(&registry).unwrap();
+            let record = registry.reserve().unwrap();
+            let snapshot = registry
+                .snapshots()
+                .create_fixture(record.snapshot, record.owner)
+                .unwrap();
+            registry.prepared(record.id).unwrap();
+            let plan =
+                ExecutionPlan::fixture(snapshot.scope, snapshot.identity, FixtureScenario::Verify);
+            let (_, payload) = registry
+                .snapshots()
+                .fixture_payload(record.snapshot, record.owner)
+                .unwrap();
+            let mut spec = ContainerSpec::from(&plan);
+            if scenario == "failed_start" {
+                spec.executable = "/havoc-fixture-missing-entrypoint";
+            }
+            let args = create_arguments(&record, &spec, &payload).unwrap();
+            let operation = async {
+                registry.creating(record.id)?;
+                let id = docker
+                    .checked(&args.iter().map(String::as_str).collect::<Vec<_>>())
+                    .await?
+                    .trim()
+                    .to_owned();
+                let current = registry.get(record.id)?;
+                let config = docker.inspect_owned(&current, &id).await?;
+                if config["State"]["Status"] != "created" {
+                    return Err(IsolationError::Control);
+                }
+                registry.registered(record.id, &id)?;
+                match scenario {
+                    "cancel_after_registration" => {
+                        let (_cancel, requests) = watch::channel(true);
+                        if stopped(&requests, None) != Some(Outcome::Cancelled) {
+                            return Err(IsolationError::Control);
+                        }
+                    }
+                    "failed_start" => {
+                        if docker.checked(&["container", "start", &id]).await.is_ok() {
+                            return Err(IsolationError::Control);
+                        }
+                    }
+                    _ => {
+                        // A successful daemon-side remove whose response was lost by the caller.
+                        docker.checked(&["container", "rm", "--force", &id]).await?;
+                    }
+                }
+                Ok::<_, IsolationError>(())
+            }
+            .await;
+            if let Err(error) = docker.recover(&registry, record.id).await {
+                let path = temp.keep();
+                panic!(
+                    "{scenario}: {error}; retained recovery registry at {}",
+                    path.display()
+                );
+            }
+            assert!(operation.is_ok(), "{scenario}: {operation:?}");
+            docker.recover(&registry, record.id).await.unwrap();
+            assert!(registry.pending().unwrap().is_empty());
+        }
     }
 
     #[test]

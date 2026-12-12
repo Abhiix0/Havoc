@@ -172,26 +172,31 @@ impl Lab {
         self.engine = None;
         let pending = registry.pending().map_err(|e| e.to_string())?;
         let mut docker = None;
+        let mut recovery_error = None;
         for record in pending {
-            if record.runtime_intent {
-                if docker.is_none() {
-                    docker = Some(Docker::open(&registry).map_err(|e| e.to_string())?);
-                }
-                if let Some(provider) = &docker {
-                    provider
+            let result = if record.runtime_intent {
+                match docker.get_or_insert_with(|| Docker::open(&registry)) {
+                    Ok(provider) => provider
                         .recover(&registry, record.id)
                         .await
-                        .map_err(|e| e.to_string())?;
+                        .map_err(|e| e.to_string()),
+                    Err(error) => Err(error.to_string()),
                 }
             } else {
                 registry
                     .cleanup_prepared(record.id)
-                    .map_err(|e| e.to_string())?;
+                    .map_err(|e| e.to_string())
+            };
+            if let Err(error) = result {
+                recovery_error.get_or_insert(error);
             }
+        }
+        if let Some(error) = recovery_error {
+            return Err(error);
         }
         self.recovery_pending = false;
         let provider = match docker {
-            Some(provider) => provider,
+            Some(provider) => provider.map_err(|e| e.to_string())?,
             None => Docker::open(&registry).map_err(|e| e.to_string())?,
         };
         self.engine = Some(provider.status().await.map_err(|e| e.to_string())?);

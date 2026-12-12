@@ -1,5 +1,7 @@
 #![cfg(windows)]
 
+mod support;
+
 use havoc_core::{
     isolation::{Docker, Outcome},
     registry::{Registry, Stage},
@@ -11,7 +13,7 @@ use tokio::sync::watch;
 #[tokio::test]
 #[ignore = "requires Docker Desktop Linux engine and the pinned Python image"]
 async fn real_runtime_faults_activate_and_clean_up() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = support::TestStore::new();
     let registry = Registry::open(temp.path()).unwrap();
     let docker = Docker::open(&registry).unwrap();
     docker.status().await.unwrap();
@@ -30,7 +32,6 @@ async fn real_runtime_faults_activate_and_clean_up() {
             .await
             .unwrap();
         if !evidence.cleanup_verified {
-            let _recovery_root = temp.keep();
             panic!("{fault:?}: cleanup could not be verified; durable recovery records retained");
         }
         let baseline = evidence.baseline.as_ref().unwrap();
@@ -91,7 +92,7 @@ async fn real_runtime_faults_activate_and_clean_up() {
 #[tokio::test]
 #[ignore = "requires Docker Desktop Linux engine and the pinned Python image"]
 async fn fragile_application_fails_then_recovers_after_havoc_restoration() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = support::TestStore::new();
     let registry = Registry::open(temp.path()).unwrap();
     let docker = Docker::open(&registry).unwrap();
     let plan =
@@ -120,7 +121,7 @@ async fn fragile_application_fails_then_recovers_after_havoc_restoration() {
 #[tokio::test]
 #[ignore = "requires Docker Desktop Linux engine and the pinned Python image"]
 async fn cancellation_and_interruption_reconcile_owned_resources() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = support::TestStore::new();
     let registry = Registry::open(temp.path()).unwrap();
     let docker = Docker::open(&registry).unwrap();
     let approval = RuntimeAuthorizations::default();
@@ -171,7 +172,7 @@ async fn cancellation_and_interruption_reconcile_owned_resources() {
 #[tokio::test]
 #[ignore = "requires Docker Desktop Linux engine and the pinned Python image"]
 async fn cancellation_before_or_between_stages_never_starts_unapproved_work() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = support::TestStore::new();
     let registry = Registry::open(temp.path()).unwrap();
     let docker = Docker::open(&registry).unwrap();
     let approvals = RuntimeAuthorizations::default();

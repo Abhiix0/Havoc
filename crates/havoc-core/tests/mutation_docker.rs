@@ -1,5 +1,7 @@
 #![cfg(windows)]
 
+mod support;
+
 use havoc_core::{
     isolation::{Docker, Outcome},
     mutation_plan::{Fixture, Plan},
@@ -12,7 +14,7 @@ use tokio::sync::watch;
 #[tokio::test]
 #[ignore = "requires Docker Desktop Linux engine and the pinned local fixture images"]
 async fn runs_owned_python_javascript_and_typescript_mutation_fixtures() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = support::TestStore::new();
     let registry = Registry::open(dir.path()).unwrap();
     let docker = Docker::open(&registry).unwrap();
     for fixture in Fixture::ALL {
@@ -59,7 +61,7 @@ async fn runs_owned_python_javascript_and_typescript_mutation_fixtures() {
 #[tokio::test]
 #[ignore = "requires Docker Desktop installed on Windows"]
 async fn cancellation_skips_pending_mutants_and_cleans_all_reserved_snapshots() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = support::TestStore::new();
     let registry = Registry::open(dir.path()).unwrap();
     let docker = Docker::open(&registry).unwrap();
     let plan = Plan::prepare(&registry, Fixture::Python, &[]).unwrap();
@@ -126,7 +128,7 @@ async fn cancellation_skips_pending_mutants_and_cleans_all_reserved_snapshots() 
 #[test]
 fn repeated_imported_discovery_reads_only_the_authorized_sources() {
     use havoc_core::{mutation, project::ProjectRoot};
-    let dir = tempfile::tempdir().unwrap();
+    let dir = support::TestStore::new();
     let source = dir.path().join("main.ts");
     let original = "function threshold(café: number) { return café >= 9; }";
     std::fs::write(&source, original).unwrap();
@@ -144,7 +146,7 @@ fn repeated_imported_discovery_reads_only_the_authorized_sources() {
 #[tokio::test]
 #[ignore = "requires Docker Desktop Linux engine and the pinned fixture images"]
 async fn recovers_a_real_interrupted_mutation_batch_from_durable_records() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = support::TestStore::new();
     let registry = Registry::open(dir.path()).unwrap();
     let docker = Docker::open(&registry).unwrap();
     let plan = Plan::prepare(&registry, Fixture::TypeScript, &[]).unwrap();

@@ -1,5 +1,7 @@
 #![cfg(windows)]
 
+mod support;
+
 use std::{path::Path, time::Duration};
 
 use havoc_core::{
@@ -42,7 +44,7 @@ async fn wait_for_running(registry: &Registry, record: &Record) {
 #[tokio::test]
 #[ignore = "requires the Windows Docker Desktop Linux engine and the pinned fixture image"]
 async fn runs_a_real_restricted_fixture_and_verifies_cleanup() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = support::TestStore::new();
     let registry = Registry::open(temp.path()).unwrap();
     let docker = Docker::open(&registry).unwrap();
     assert!(!docker.status().await.unwrap().version.is_empty());
@@ -69,7 +71,7 @@ async fn runs_a_real_restricted_fixture_and_verifies_cleanup() {
 #[tokio::test]
 #[ignore = "requires the Windows Docker Desktop Linux engine and the pinned fixture image"]
 async fn timeout_and_cancel_remove_real_containers() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = support::TestStore::new();
     let registry = Registry::open(temp.path()).unwrap();
     let docker = Docker::open(&registry).unwrap();
     let (record, plan) = fixture(&registry, FixtureScenario::Timeout);
@@ -92,7 +94,7 @@ async fn timeout_and_cancel_remove_real_containers() {
 #[tokio::test]
 #[ignore = "requires the Windows Docker Desktop Linux engine and the pinned fixture image"]
 async fn reopens_registry_and_recovers_interrupted_runtime_idempotently() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = support::TestStore::new();
     let registry = Registry::open(temp.path()).unwrap();
     let docker = Docker::open(&registry).unwrap();
     let (record, plan) = fixture(&registry, FixtureScenario::Wait);
@@ -122,7 +124,7 @@ async fn a_same_name_container_without_ownership_labels_blocks_cleanup() {
     use havoc_core::safety::FIXTURE_IMAGE;
     use std::process::Command;
 
-    let temp = tempfile::tempdir().unwrap();
+    let temp = support::TestStore::new();
     let registry = Registry::open(temp.path()).unwrap();
     let provider = Docker::open(&registry).unwrap();
     let (record, _) = fixture(&registry, FixtureScenario::Verify);
@@ -158,6 +160,40 @@ async fn a_same_name_container_without_ownership_labels_blocks_cleanup() {
     assert!(cleanup.is_err());
     assert_eq!(after.stage, Stage::RecoveryRequired);
     assert!(observed.status.success());
+    assert!(provider.recover(&registry, record.id).await.is_err());
+    assert!(registry.reserve().is_err());
+
+    // Resolve the synthetic lost-create intent with the exact owned identity.
+    // The container is never started.
+    let labels = [
+        "com.abhiix0.havoc".to_owned(),
+        format!("com.abhiix0.havoc.run={}", record.id),
+        format!("com.abhiix0.havoc.owner={}", record.owner),
+        format!("com.abhiix0.havoc.snapshot={}", record.snapshot),
+    ];
+    let name = record.container_name();
+    let mut args = vec![
+        "container",
+        "create",
+        "--pull",
+        "never",
+        "--network",
+        "none",
+        "--read-only",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges=true",
+        "--user",
+        "65534:65534",
+        "--name",
+        &name,
+    ];
+    for label in &labels {
+        args.extend(["--label", label]);
+    }
+    args.push(FIXTURE_IMAGE);
+    assert!(command(&args).status.success());
     provider.recover(&registry, record.id).await.unwrap();
     assert!(registry.pending().unwrap().is_empty());
 }
