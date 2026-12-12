@@ -1,4 +1,5 @@
 pub mod mutations;
+pub mod runtime_lab;
 
 use std::sync::{
     Arc,
@@ -14,6 +15,19 @@ use havoc_core::{
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, RunEvent, State, WebviewWindow, async_runtime};
 use tokio::sync::{Mutex, watch};
+
+impl IsolationState {
+    pub(crate) fn start_host<T>(
+        &self,
+        start: impl FnOnce() -> Result<T, crate::lab::LabError>,
+    ) -> Result<T, crate::lab::LabError> {
+        let isolation = self.inner.blocking_lock();
+        if isolation.active.is_some() || self.exiting.load(Ordering::Acquire) {
+            return Err(crate::lab::LabError::Busy);
+        }
+        start()
+    }
+}
 
 const BUSY: &str = "Another isolation operation is in progress.";
 const STALE: &str = "This isolation plan is no longer current.";
@@ -36,6 +50,7 @@ struct Lab {
     approvals: Authorizations,
     recovery_pending: bool,
     mutations: mutations::MutationLab,
+    runtime: runtime_lab::RuntimeLab,
 }
 
 struct Prepared {
@@ -47,6 +62,7 @@ struct Prepared {
 enum ActiveKind {
     Isolation,
     Mutation,
+    Runtime,
 }
 
 struct Active {
@@ -111,7 +127,10 @@ impl Lab {
     }
 
     async fn reconcile(&mut self, app: &AppHandle) -> Result<(), String> {
-        if self.active.is_some() || self.mutations.prepared.is_some() {
+        if self.active.is_some()
+            || self.mutations.prepared.is_some()
+            || self.runtime.prepared.is_some()
+        {
             return Err(BUSY.into());
         }
         self.recovery_pending = true;
@@ -194,7 +213,7 @@ pub async fn recover_isolation(
         return Err(BUSY.into());
     }
     let mut lab = state.inner.lock().await;
-    if lab.active.is_some() || lab.mutations.prepared.is_some() {
+    if lab.active.is_some() || lab.mutations.prepared.is_some() || lab.runtime.prepared.is_some() {
         return Err(BUSY.into());
     }
     lab.issue = lab.reconcile(&app).await.err();
@@ -210,7 +229,7 @@ pub async fn prepare_isolation(
     if state.exiting.load(Ordering::Acquire) || lab.active.is_some() {
         return Err(BUSY.into());
     }
-    if lab.mutations.prepared.is_some() {
+    if lab.mutations.prepared.is_some() || lab.runtime.prepared.is_some() {
         return Err(BUSY.into());
     }
     if lab.engine.is_none() || lab.recovery_pending {
@@ -345,9 +364,13 @@ async fn confirm_plan(
 pub async fn start_isolation(
     request: PlanRequest,
     state: State<'_, IsolationState>,
+    host: State<'_, crate::lab::LabState>,
 ) -> Result<View, String> {
     let mut lab = state.inner.lock().await;
-    if state.exiting.load(Ordering::Acquire) || lab.active.is_some() {
+    if state.exiting.load(Ordering::Acquire)
+        || lab.active.is_some()
+        || host.has_active().map_err(|_| BUSY)?
+    {
         return Err(BUSY.into());
     }
     let prepared = lab.current(request.id)?;
@@ -437,11 +460,15 @@ pub fn intercept_exit(app: &AppHandle, event: &RunEvent) -> bool {
             } else {
                 let prepared = lab.prepared.take();
                 let mutation = lab.mutations.prepared.take();
+                let runtime = lab.runtime.prepared.take();
                 if let Some(registry) = &lab.registry {
                     if let Some(prepared) = prepared {
                         let _ = registry.cleanup_prepared(prepared.record);
                     }
                     if let Some(plan) = mutation {
+                        let _ = plan.discard(registry);
+                    }
+                    if let Some(plan) = runtime {
                         let _ = plan.discard(registry);
                     }
                 }

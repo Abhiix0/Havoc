@@ -75,14 +75,15 @@ test("shows an unsupported project and drops a stale scan after project switchin
 test("requires native approval and renders cancellation results without inventing a score", async () => {
   const user = userEvent.setup();
   let approval = 0;
+  let current = empty;
   const running: MutationView = { ...prepared, authorization: "consumed", progress: { baselineFinished: true, finished: 0, total: 1 } };
   bridge.mockImplementation(async (command) => {
     switch (command) {
       case "list_mutation_fixtures": return options;
       case "prepare_mutation": return prepared;
       case "authorize_mutation": return ++approval === 1 ? prepared : { ...prepared, authorization: "approved" };
-      case "start_mutation": return running;
-      case "cancel_mutation": return {
+      case "start_mutation": current = running; return current;
+      case "cancel_mutation": current = {
         ...empty,
         result: {
           id, fixture: "python", baseline: observation,
@@ -90,8 +91,8 @@ test("requires native approval and renders cancellation results without inventin
           score: { percent: null, denominator: 0, counts: { killed: 0, survived: 0, invalid: 0, timedOut: 0, cancelled: 0, inconclusive: 0, notRun: 1 } },
           stop: "cancelled", cleanupVerified: true,
         },
-      };
-      default: return empty;
+      }; return current;
+      default: return current;
     }
   });
   render(<MutationLab project={null} />);

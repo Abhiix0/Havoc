@@ -48,6 +48,13 @@ fn main() -> ExitCode {
             isolation::mutations::authorize_mutation,
             isolation::mutations::start_mutation,
             isolation::mutations::cancel_mutation,
+            isolation::runtime_lab::list_runtime_fixtures,
+            isolation::runtime_lab::runtime_status,
+            isolation::runtime_lab::prepare_runtime,
+            isolation::runtime_lab::discard_runtime,
+            isolation::runtime_lab::authorize_runtime,
+            isolation::runtime_lab::start_runtime,
+            isolation::runtime_lab::cancel_runtime,
         ])
         .build(tauri::generate_context!());
 

@@ -74,6 +74,14 @@ impl LabState {
         Ok(run)
     }
 
+    pub(crate) fn has_active(&self) -> Result<bool, LabError> {
+        Ok(self
+            .lock()?
+            .current
+            .as_ref()
+            .is_some_and(|(_, run)| !run.is_finished()))
+    }
+
     fn run(&self, id: RunId) -> Result<Arc<Baseline>, LabError> {
         self.lock()?
             .current
@@ -124,11 +132,15 @@ pub fn list_lab_fixtures() -> [FixtureOption; 7] {
 pub async fn start_lab_fixture(
     request: StartRequest,
     state: State<'_, LabState>,
+    app: AppHandle,
 ) -> Result<BaselineSnapshot, LabError> {
     let state = state.inner().clone();
-    let run = async_runtime::spawn_blocking(move || state.start(request.scenario))
-        .await
-        .map_err(|_| LabError::Unavailable)??;
+    let run = async_runtime::spawn_blocking(move || {
+        app.state::<crate::isolation::IsolationState>()
+            .start_host(|| state.start(request.scenario))
+    })
+    .await
+    .map_err(|_| LabError::Unavailable)??;
     Ok(run.snapshot())
 }
 

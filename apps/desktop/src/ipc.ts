@@ -1,5 +1,6 @@
 import { isFixtureOptions, isLabSnapshot, type FixtureOption, type LabSnapshot, type Scenario } from "./executionContract";
 import { invoke } from "@tauri-apps/api/core";
+import { isRuntimeOptions, isRuntimeView, type Fault, type Fixture as RuntimeFixture, type RuntimeOptions, type RuntimeView } from "./runtimeContract";
 import { isFixtureOptions as isMutationFixtureOptions, isMutationDiscovery, isMutationView, type Discovery, type Fixture, type FixtureOption as MutationFixtureOption, type MutationView } from "./mutationContract";
 import { isProjectReport, type ProjectReport } from "./projectContract";
 
@@ -157,3 +158,22 @@ export const authorizeMutation = (id: string) => readMutation("authorize_mutatio
 export const startMutation = (id: string) => readMutation("start_mutation", { id });
 export const cancelMutation = (id: string) => readMutation("cancel_mutation", { id });
 export const discardMutation = (id: string) => readMutation("discard_mutation", { id });
+
+export async function listRuntimeFixtures(): Promise<RuntimeOptions> {
+  const response = await invoke<unknown>("list_runtime_fixtures");
+  if (!isRuntimeOptions(response)) throw new Error("Unexpected runtime fixture options.");
+  return response;
+}
+
+async function readRuntime(command: string, request?: { id: string } | { fixture: RuntimeFixture; fault: Fault }): Promise<RuntimeView> {
+  const response = await invoke<unknown>(command, request ? { request } : undefined);
+  if (!isRuntimeView(response)) throw new Error("Unexpected runtime response.");
+  return response;
+}
+
+export const runtimeStatus = () => readRuntime("runtime_status");
+export const prepareRuntime = (fixture: RuntimeFixture, fault: Fault) => readRuntime("prepare_runtime", { fixture, fault });
+export const authorizeRuntime = (id: string) => readRuntime("authorize_runtime", { id });
+export const startRuntime = (id: string) => readRuntime("start_runtime", { id });
+export const cancelRuntime = (id: string) => readRuntime("cancel_runtime", { id });
+export const discardRuntime = (id: string) => readRuntime("discard_runtime", { id });

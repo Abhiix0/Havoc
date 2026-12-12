@@ -25,6 +25,13 @@
     "allow-discard-mutation",
     "allow-authorize-mutation",
     "allow-start-mutation",
-    "allow-cancel-mutation"
+    "allow-cancel-mutation",
+    "allow-list-runtime-fixtures",
+    "allow-runtime-status",
+    "allow-prepare-runtime",
+    "allow-discard-runtime",
+    "allow-authorize-runtime",
+    "allow-start-runtime",
+    "allow-cancel-runtime"
   ]
 }

@@ -113,7 +113,11 @@ pub async fn prepare_mutation(
 ) -> Result<MutationView, String> {
     request.validate()?;
     let mut lab = state.inner.lock().await;
-    if state.exiting.load(Ordering::Acquire) || lab.active.is_some() || lab.prepared.is_some() {
+    if state.exiting.load(Ordering::Acquire)
+        || lab.active.is_some()
+        || lab.prepared.is_some()
+        || lab.runtime.prepared.is_some()
+    {
         return Err(BUSY.into());
     }
     if lab.recovery_pending {
@@ -206,9 +210,13 @@ pub async fn authorize_mutation(
 pub async fn start_mutation(
     request: PlanRequest,
     state: State<'_, IsolationState>,
+    host: State<'_, crate::lab::LabState>,
 ) -> Result<MutationView, String> {
     let mut lab = state.inner.lock().await;
     if lab.active.is_some() || lab.recovery_pending || state.exiting.load(Ordering::Acquire) {
+        return Err(BUSY.into());
+    }
+    if host.has_active().map_err(|_| BUSY)? {
         return Err(BUSY.into());
     }
     let plan = lab.mutations.current(request.id)?;

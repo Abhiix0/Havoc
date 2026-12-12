@@ -23,6 +23,13 @@ fn main() {
             "authorize_mutation",
             "start_mutation",
             "cancel_mutation",
+            "list_runtime_fixtures",
+            "runtime_status",
+            "prepare_runtime",
+            "discard_runtime",
+            "authorize_runtime",
+            "start_runtime",
+            "cancel_runtime",
         ]),
     ))
     .expect("failed to configure the HAVOC Tauri build");

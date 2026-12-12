@@ -4,6 +4,7 @@ import { ProjectExplorer } from "./ProjectExplorer";
 import { ExecutionLab } from "./ExecutionLab";
 import { SafetyLab } from "./SafetyLab";
 import { MutationLab } from "./MutationLab";
+import { RuntimeLab } from "./RuntimeLab";
 import type { ProjectReport } from "./projectContract";
 
 type Connection =
@@ -65,6 +66,7 @@ export function App() {
         <ExecutionLab />
         <SafetyLab />
         <MutationLab project={project} />
+        <RuntimeLab />
 
         <section className="backend" aria-labelledby="backend-heading">
           <h2 id="backend-heading">Backend information</h2>
