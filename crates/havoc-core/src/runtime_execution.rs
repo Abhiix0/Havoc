@@ -6,7 +6,7 @@ use tokio::sync::watch;
 
 use super::*;
 use crate::{
-    isolation::{Docker, FixtureResult, IsolationError, Outcome},
+    isolation::{Docker, FixtureResult, IsolationError},
     mutation_plan::TestSpec,
     registry::{Record, Registry, RegistryError},
     safety::{ProjectScope, ScopeKind},
@@ -215,12 +215,7 @@ pub async fn execute(
             &mut cancellation,
         )
         .await;
-    let passed = baseline.outcome == Outcome::Passed
-        && baseline.exit_code == Some(0)
-        && baseline.cleanup_verified
-        && baseline.error.is_none()
-        && !baseline.truncated
-        && baseline.stderr.is_empty();
+    let passed = crate::runtime_results::baseline_passed(&baseline, prepared.plan.fixture);
     let fault = if passed
         && !*cancellation.borrow()
         && cancellation.has_changed().is_ok()
