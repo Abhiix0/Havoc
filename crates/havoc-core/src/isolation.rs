@@ -826,6 +826,78 @@ fn source_matches(actual: Option<&str>, expected: &Path) -> bool {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "requires the local Docker Desktop Linux engine and pinned Python image"]
+    async fn delayed_create_stays_recoverable_across_registry_restart() {
+        use crate::safety::FixtureScenario;
+
+        let temp = tempfile::tempdir().unwrap();
+        let registry = Registry::open(temp.path()).unwrap();
+        let record = registry.reserve().unwrap();
+        let snapshot = registry
+            .snapshots()
+            .create_fixture(record.snapshot, record.owner)
+            .unwrap();
+        registry.prepared(record.id).unwrap();
+        let plan =
+            ExecutionPlan::fixture(snapshot.scope, snapshot.identity, FixtureScenario::Verify);
+        let (_, payload) = registry
+            .snapshots()
+            .fixture_payload(record.snapshot, record.owner)
+            .unwrap();
+        let args = create_arguments(&record, &ContainerSpec::from(&plan), &payload).unwrap();
+        registry.creating(record.id).unwrap();
+        let docker = Docker::open(&registry).unwrap();
+
+        // The daemon has not published the result of a submitted create yet.
+        // No real create is issued unless durable ownership is still present.
+        assert!(
+            docker.recover(&registry, record.id).await.is_err(),
+            "prematurely certified an ambiguous create"
+        );
+        assert_eq!(
+            registry.get(record.id).unwrap().stage,
+            crate::registry::Stage::RecoveryRequired
+        );
+        assert!(registry.reserve().is_err());
+        assert!(payload.is_dir());
+
+        // Simulate the late reply by creating the exact approved fixture through real Docker.
+        let result = docker
+            .checked(&args.iter().map(String::as_str).collect::<Vec<_>>())
+            .await;
+        if result.is_err() {
+            let path = temp.keep();
+            panic!(
+                "ambiguous Docker create; recovery registry retained at {}",
+                path.display()
+            );
+        }
+        let id = result.unwrap().trim().to_owned();
+        let state = docker
+            .inspect_owned(&registry.get(record.id).unwrap(), &id)
+            .await;
+        if !state.is_ok_and(|config| config["State"]["Status"] == "created") {
+            let path = temp.keep();
+            panic!(
+                "created-state verification failed; recovery registry retained at {}",
+                path.display()
+            );
+        }
+        drop(docker);
+        drop(registry);
+        let registry = Registry::open(temp.path()).unwrap();
+        let docker = Docker::open(&registry).unwrap();
+        if let Err(error) = docker.recover(&registry, record.id).await {
+            let path = temp.keep();
+            panic!("{error}; recovery registry retained at {}", path.display());
+        }
+        docker.recover(&registry, record.id).await.unwrap();
+        assert!(registry.pending().unwrap().is_empty());
+        assert!(!payload.exists());
+    }
+
     #[test]
     fn an_expired_experiment_deadline_never_admits_another_container() {
         let (cancel, requests) = watch::channel(false);
