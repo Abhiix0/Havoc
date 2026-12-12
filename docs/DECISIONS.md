@@ -1,4 +1,4 @@
-﻿# Architecture decisions
+# Architecture decisions
 
 ## Established
 
@@ -10,6 +10,8 @@
 - Support both Source Code Chaos and Runtime Chaos.
 - Preserve deterministic, evidence-backed analysis.
 - Prefer local-first execution and storage.
+
+- Phase 06 uses a loopback-only fixture adapter in the existing pinned Python image. Rust owns scheduling, authorization, Docker orchestration and classification. The in-container HTTP adapter uses the Python standard library. A Rust Hyper proxy would need a separately built and verified Linux executable, and a general-purpose fault injector would add routing capabilities beyond the fixture boundary.
 
 ## Proposed
 
