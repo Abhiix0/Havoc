@@ -1,4 +1,4 @@
-﻿# Safety requirements
+# Safety requirements
 
 These requirements apply to the proposed product and must be verified before enabling the corresponding execution paths.
 
@@ -17,3 +17,9 @@ These requirements apply to the proposed product and must be verified before ena
 13. Use Git worktrees for source isolation only. Security isolation requires separate controls.
 14. Apply restrictive configuration to containers. Treat container isolation as a bounded control with residual risk.
 15. Report unsupported or inconclusive observations explicitly.
+
+## Safety Lab
+
+Phase 04 allows only the built-in fixture under an explicit, single-use native approval. Docker Desktop must use the local Linux engine and the pinned image. The fixture receives only its verified read-only snapshot. It runs without external networking or Linux capabilities, with resource limits and a small writable temporary filesystem. Startup reconciles durable ownership records against Docker. Unverified cleanup blocks new fixture preparation.
+
+The host Execution Lab uses process supervision. The Safety Lab relies on Docker Desktop and the host for isolation. Snapshot exclusions cover known sensitive names and locations. They cannot detect every secret.

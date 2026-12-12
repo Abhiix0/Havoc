@@ -8,7 +8,7 @@ HAVOC is a standalone desktop IDE in development for controlled resilience exper
 - **Runtime Chaos** will exercise authorized development and test targets with controlled dependency errors, latency, malformed responses and managed process interruption.
 - **Desktop and MCP** will expose the same local Rust engine, safety policies and evidence pipeline through a dedicated experimentation workstation and an agent interface.
 
-The Windows desktop supports read-only discovery for Python and JavaScript/TypeScript projects. The Phase 03 Execution Lab runs seven HAVOC-owned development fixtures in disposable local workspaces. Imported project commands remain unexecuted suggestions. Experiments and MCP remain planned.
+The Windows desktop supports read-only discovery for Python and JavaScript/TypeScript projects. The Execution Lab runs seven HAVOC-owned development fixtures in disposable host workspaces. The Safety Lab runs a separate HAVOC-owned fixture in a restricted Linux container on Windows x64. Imported project commands remain unexecuted suggestions. Experiments and MCP remain planned.
 
 ## Development
 
@@ -20,6 +20,13 @@ npm.cmd run tauri --prefix apps/desktop -- dev
 ```
 
 The window should show **Connected to Rust** and both Cargo versions. Choose **Open Project** and select `fixtures/legacy-demo-app` to see the directory tree, package metadata and declared test candidate. **Refresh** rescans the selected folder, and **Close Project** clears the workspace. In **Execution Lab**, choose a fixture and select **Run Fixture**. **Cancel Run** stops an active run. Result labels describe the fixture process and cleanup. The startup terminal shows native build and launch diagnostics. See the [environment audit](docs/development/ENVIRONMENT.md) for Windows prerequisites.
+
+For the Safety Lab, start Docker Desktop in Linux container mode and ensure the pinned Python image is already local. The app never pulls images or falls back to host execution. Select **Prepare isolated fixture**, review the plan, select **Request native approval**, confirm in the Windows dialog, then select **Start isolated fixture**. Use **Check Docker and recover resources** after resolving a cleanup failure.
+
+```powershell
+docker image inspect docker.io/library/python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+cargo test --locked -p havoc-core --test isolation -- --ignored --test-threads=1
+```
 
 ```powershell
 cargo fmt --all -- --check

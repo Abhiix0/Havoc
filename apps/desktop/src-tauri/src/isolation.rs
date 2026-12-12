@@ -11,7 +11,6 @@ use havoc_core::{
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, RunEvent, State, WebviewWindow, async_runtime};
-use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tokio::sync::{Mutex, watch};
 
 const BUSY: &str = "Another isolation operation is in progress.";
@@ -266,24 +265,58 @@ pub async fn authorize_isolation(
         plan.limits.timeout_ms,
         plan.limits.output_bytes
     );
-    let accepted = async_runtime::spawn_blocking(move || {
-        window
-            .dialog()
-            .message(message)
-            .title("Authorize isolated HAVOC fixture")
-            .kind(MessageDialogKind::Warning)
-            .buttons(MessageDialogButtons::OkCancel)
-            .parent(&window)
-            .blocking_show()
-    })
-    .await
-    .map_err(|_| "Native authorization is unavailable.")?;
+    let accepted = confirm_fixture(window, message).await?;
     if accepted && !state.exiting.load(Ordering::Acquire) {
         lab.approvals
             .record_native_approval(&plan)
             .map_err(|e| e.to_string())?;
     }
     lab.view()
+}
+
+#[cfg(windows)]
+async fn confirm_fixture(window: WebviewWindow, message: String) -> Result<bool, String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        IDOK, MB_DEFBUTTON2, MB_ICONWARNING, MB_OKCANCEL, MessageBoxW,
+    };
+
+    const ERROR: &str = "Native authorization is unavailable.";
+    let caption: Vec<u16> = "Authorize isolated HAVOC fixture"
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    let message: Vec<u16> = message.encode_utf16().chain([0]).collect();
+    let (send, answer) = tokio::sync::oneshot::channel();
+    let owner = window.clone();
+    window
+        .run_on_main_thread(move || {
+            let answer = owner
+                .hwnd()
+                .map(|handle| {
+                    // SAFETY: the owner stays alive on its UI thread while the modal dialog is open.
+                    // The caption and message are held as NUL-terminated UTF-16 buffers for the call.
+                    unsafe {
+                        MessageBoxW(
+                            handle.0,
+                            message.as_ptr(),
+                            caption.as_ptr(),
+                            MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2,
+                        )
+                    }
+                })
+                .map_err(|_| ERROR.to_owned());
+            let _ = send.send(answer);
+        })
+        .map_err(|_| ERROR.to_owned())?;
+    match answer.await.map_err(|_| ERROR.to_owned())?? {
+        0 => Err(ERROR.into()),
+        response => Ok(response == IDOK),
+    }
+}
+
+#[cfg(not(windows))]
+async fn confirm_fixture(_window: WebviewWindow, _message: String) -> Result<bool, String> {
+    Err("Native isolation authorization requires Windows.".into())
 }
 
 #[tauri::command]
