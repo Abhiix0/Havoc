@@ -2,6 +2,9 @@
 import http.client
 import json
 import socket
+import subprocess
+import sys
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 LOOPBACK = "127.0.0.1"
@@ -92,6 +95,17 @@ class Proxy(Handler):
                 self.connection.shutdown(socket.SHUT_RDWR)
                 event["state"] = "activated"
                 return
+            if fault in ("dependencyUnavailable", "terminateService"):
+                try:
+                    state["service"].stop(force=fault == "terminateService")
+                except RuntimeError:
+                    event["state"] = "failed"
+                    self.reply(503, b"")
+                    return
+                event["lifecycle"] = "terminated" if fault == "terminateService" else "stopped"
+                event["state"] = "activated"
+                self.reply(503, b'{"unavailable":true}')
+                return
             if fault in ("unavailableResponse", "intermittent"):
                 self.reply(503, b'{"unavailable":true}')
             elif fault == "malformedBody":
@@ -113,3 +127,56 @@ class Proxy(Handler):
                 self.reply(503, b'{"unavailable":true}')
             except OSError:
                 pass
+
+
+
+class Service:
+    """Manage only the exact child created by this fixture."""
+    def __init__(self, cancel):
+        self.cancel = cancel
+        self.process = None
+        self.state = "stopped"
+
+    def start(self):
+        if self.process is not None or self.cancel.is_set():
+            raise RuntimeError("service start refused")
+        self.state = "starting"
+        self.process = subprocess.Popen(
+            [sys.executable, "-I", "-B", "/workspace/runtime.py", "dependency"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        until = time.monotonic() + 1.0
+        while time.monotonic() < until and not self.cancel.is_set():
+            if self.process.poll() is not None:
+                break
+            try:
+                if request(DEPENDENCY_PORT, 0.05) == (200, BODY) and self.process.poll() is None:
+                    self.state = "ready"
+                    return
+            except (OSError, http.client.HTTPException):
+                pass
+            self.cancel.wait(0.02)
+        raise RuntimeError("service readiness failed")
+
+    def stop(self, force=False, cleanup=False):
+        process = self.process
+        if process is None:
+            if cleanup:
+                return
+            raise RuntimeError("service ownership unavailable")
+        if process.poll() is None:
+            if force:
+                process.kill()
+            else:
+                process.terminate()
+            try:
+                process.wait(timeout=0.35)
+            except subprocess.TimeoutExpired:
+                if not cleanup:
+                    raise RuntimeError("service termination was not verified") from None
+                process.kill()
+                process.wait(timeout=0.35)
+        elif not cleanup:
+            raise RuntimeError("owned service already exited")
+        self.process = None
+        self.state = "stopped"
