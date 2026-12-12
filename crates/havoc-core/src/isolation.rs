@@ -8,10 +8,11 @@ use crate::{
         self, ExecutionLimits, ExecutionSpec, ProcessCleanup, Run, RunId, RunSnapshot,
         TerminationReason,
     },
+    mutation_plan::TestSpec,
     registry::{Record, Registry, RegistryError},
     safety::{
-        AuthorizedPlan, ExecutionPlan, FIXTURE_IMAGE, FIXTURE_IMAGE_ID, Rejection, ResourceId,
-        valid_digest,
+        AuthorizedPlan, ExecutionPlan, FIXTURE_IMAGE, FIXTURE_IMAGE_ID, ImageIdentity, Rejection,
+        ResourceId, ResourceLimits, valid_digest,
     },
     snapshot::SnapshotError,
 };
@@ -20,7 +21,7 @@ use serde_json::Value;
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use thiserror::Error;
 use tokio::sync::watch;
@@ -43,7 +44,7 @@ pub enum IsolationError {
         "The Linux engine must support built-in seccomp and cgroup v2 CPU, memory and PID limits."
     )]
     UnsupportedEngine,
-    #[error("The pinned official Python image is unavailable or its identity does not match.")]
+    #[error("The pinned official fixture image is unavailable or its identity does not match.")]
     ImageMismatch,
     #[error("Docker did not establish every required fixture control.")]
     Configuration,
@@ -103,6 +104,41 @@ impl FixtureResult {
     }
 }
 
+struct ContainerSpec<'a> {
+    image: &'a ImageIdentity,
+    executable: &'a str,
+    arguments: &'a [String],
+    limits: ResourceLimits,
+}
+
+impl<'a> From<&'a ExecutionPlan> for ContainerSpec<'a> {
+    fn from(plan: &'a ExecutionPlan) -> Self {
+        Self {
+            image: &plan.image,
+            executable: &plan.executable,
+            arguments: &plan.arguments,
+            limits: plan.limits,
+        }
+    }
+}
+
+impl<'a> From<&'a TestSpec> for ContainerSpec<'a> {
+    fn from(spec: &'a TestSpec) -> Self {
+        Self {
+            image: &spec.image,
+            executable: &spec.executable,
+            arguments: &spec.arguments,
+            limits: spec.limits,
+        }
+    }
+}
+
+struct Target<'a> {
+    id: ResourceId,
+    spec: ContainerSpec<'a>,
+    deadline: Option<Instant>,
+}
+
 pub struct Docker {
     executable: PathBuf,
     _binary: std::fs::File,
@@ -132,6 +168,28 @@ impl Docker {
     }
 
     pub async fn status(&self) -> Result<EngineStatus, IsolationError> {
+        let version = self.engine().await?;
+        self.image(&ImageIdentity {
+            reference: FIXTURE_IMAGE.into(),
+            id: FIXTURE_IMAGE_ID.into(),
+        })
+        .await?;
+        Ok(EngineStatus {
+            version,
+            image: FIXTURE_IMAGE,
+        })
+    }
+
+    pub async fn mutation_runtime(
+        &self,
+        fixture: crate::mutation_plan::Fixture,
+    ) -> Result<(), IsolationError> {
+        self.engine().await?;
+        self.image(&fixture.tests().image).await?;
+        Ok(())
+    }
+
+    async fn engine(&self) -> Result<String, IsolationError> {
         let info = self
             .json(&["info", "--format", "{{json .}}"])
             .await
@@ -151,37 +209,35 @@ impl Docker {
         {
             return Err(IsolationError::UnsupportedEngine);
         }
-        self.image().await?;
-        let version = info["ServerVersion"]
+        info["ServerVersion"]
             .as_str()
             .filter(|text| text.len() <= 50)
-            .ok_or(IsolationError::UnsupportedEngine)?
-            .to_owned();
-        Ok(EngineStatus {
-            version,
-            image: FIXTURE_IMAGE,
-        })
+            .map(str::to_owned)
+            .ok_or(IsolationError::UnsupportedEngine)
     }
 
-    async fn image(&self) -> Result<Value, IsolationError> {
+    async fn image(&self, expected: &ImageIdentity) -> Result<Value, IsolationError> {
         let info = self
-            .json(&["image", "inspect", "--format", "{{json .}}", FIXTURE_IMAGE])
+            .json(&[
+                "image",
+                "inspect",
+                "--format",
+                "{{json .}}",
+                &expected.reference,
+            ])
             .await
             .map_err(|_| IsolationError::ImageMismatch)?;
         let trusted = info["RepoDigests"].as_array().is_some_and(|items| {
             items.iter().any(|item| {
                 item.as_str().is_some_and(|entry| {
-                    entry.split_once('@').is_some_and(|(repo, digest)| {
-                        matches!(
-                            repo,
-                            "python" | "library/python" | "docker.io/library/python"
-                        ) && digest == FIXTURE_IMAGE_ID
-                    })
+                    entry == expected.reference
+                        || expected.reference.strip_prefix("docker.io/") == Some(entry)
+                        || expected.reference.strip_prefix("docker.io/library/") == Some(entry)
                 })
             })
         });
         if !trusted
-            || info["Id"] != FIXTURE_IMAGE_ID
+            || info["Id"] != expected.id
             || info["Os"] != "linux"
             || info["Architecture"] != "amd64"
             || !empty(&info["Config"]["Volumes"])
@@ -252,6 +308,15 @@ impl Docker {
         let operation = self
             .execute_approved(registry, record, authorization, &mut cancel)
             .await;
+        self.finish(registry, record, operation).await
+    }
+
+    async fn finish(
+        &self,
+        registry: &Registry,
+        record: ResourceId,
+        operation: Result<FixtureResult, IsolationError>,
+    ) -> FixtureResult {
         let mut result = match operation {
             Ok(result) => result,
             Err(error) => {
@@ -277,49 +342,114 @@ impl Docker {
         authorization: AuthorizedPlan,
         cancel: &mut watch::Receiver<bool>,
     ) -> Result<FixtureResult, IsolationError> {
-        authorization.revalidate()?;
         let plan = authorization.plan();
-        let record = registry.get(id)?;
-        if record.snapshot != plan.snapshot.id {
-            return Err(IsolationError::Ownership);
+        let verify = || {
+            let record = registry.get(id)?;
+            let (snapshot, path) = registry
+                .snapshots()
+                .fixture_payload(record.snapshot, record.owner)?;
+            if snapshot.identity != plan.snapshot || snapshot.scope != plan.scope {
+                return Err(IsolationError::Ownership);
+            }
+            Ok(path)
+        };
+        self.run_container(
+            registry,
+            Target {
+                id,
+                spec: plan.into(),
+                deadline: None,
+            },
+            cancel,
+            verify,
+            || authorization.revalidate().map_err(IsolationError::from),
+        )
+        .await
+    }
+
+    pub(crate) async fn execute_mutation_step(
+        &self,
+        registry: &Registry,
+        authorization: &crate::mutation_run::AuthorizedMutation,
+        step: Option<usize>,
+        cancel: &mut watch::Receiver<bool>,
+    ) -> FixtureResult {
+        let plan = authorization.plan();
+        let (id, snapshot) = match step {
+            None => (plan.baseline_record, &plan.baseline),
+            Some(index) => match plan.mutants.get(index) {
+                Some(mutant) => (mutant.record, &mutant.snapshot),
+                None => return FixtureResult::outcome(Outcome::Rejected),
+            },
+        };
+        let verify = || {
+            plan.verify_payload(registry, id, snapshot)
+                .map_err(|_| IsolationError::Ownership)
+        };
+        let operation = self
+            .run_container(
+                registry,
+                Target {
+                    id,
+                    spec: (&plan.tests).into(),
+                    deadline: Some(authorization.deadline()),
+                },
+                cancel,
+                verify,
+                || authorization.revalidate().map_err(IsolationError::from),
+            )
+            .await;
+        self.finish(registry, id, operation).await
+    }
+
+    async fn run_container(
+        &self,
+        registry: &Registry,
+        target: Target<'_>,
+        cancel: &mut watch::Receiver<bool>,
+        verify: impl Fn() -> Result<PathBuf, IsolationError>,
+        authorize: impl Fn() -> Result<(), IsolationError>,
+    ) -> Result<FixtureResult, IsolationError> {
+        authorize()?;
+        if let Some(reason) = stopped(cancel, target.deadline) {
+            return Ok(FixtureResult::outcome(reason));
         }
-        self.status().await?;
-        let image = self.image().await?;
-        let (snapshot, payload) = registry
-            .snapshots()
-            .fixture_payload(record.snapshot, record.owner)?;
-        if snapshot.identity != plan.snapshot || snapshot.scope != plan.scope {
-            return Err(IsolationError::Ownership);
+        self.engine().await?;
+        let image = self.image(target.spec.image).await?;
+        let payload = verify()?;
+        let arguments = create_arguments(&registry.get(target.id)?, &target.spec, &payload)?;
+        authorize()?;
+        if let Some(reason) = stopped(cancel, target.deadline) {
+            return Ok(FixtureResult::outcome(reason));
         }
-        if *cancel.borrow() {
-            return Ok(FixtureResult::outcome(Outcome::Cancelled));
-        }
-        let arguments = create_arguments(&record, plan, &payload)?;
-        registry.creating(id)?;
-        authorization.revalidate()?;
+        registry.creating_image(target.id, &target.spec.image.id)?;
         let refs = arguments.iter().map(String::as_str).collect::<Vec<_>>();
         let container_id = self.checked(&refs).await?.trim().to_owned();
-        registry.registered(id, &container_id)?;
-        let record = registry.get(id)?;
+        registry.registered(target.id, &container_id)?;
+        let record = registry.get(target.id)?;
         let config = self.inspect_owned(&record, &container_id).await?;
-        verify_config(&config, plan, &payload, &image)?;
-        let (snapshot, _) = registry
-            .snapshots()
-            .fixture_payload(record.snapshot, record.owner)?;
-        if snapshot.identity != plan.snapshot {
+        verify_config(&config, &target.spec, &payload, &image)?;
+        if verify()? != payload {
             return Err(IsolationError::Ownership);
         }
-        if *cancel.borrow() {
-            return Ok(FixtureResult::outcome(Outcome::Cancelled));
+        authorize()?;
+        if let Some(reason) = stopped(cancel, target.deadline) {
+            return Ok(FixtureResult::outcome(reason));
         }
-        authorization.revalidate()?;
-        registry.running(id)?;
+        let mut timeout = Duration::from_millis(target.spec.limits.timeout_ms.into());
+        if let Some(deadline) = target.deadline {
+            timeout = timeout.min(deadline.saturating_duration_since(Instant::now()));
+            if timeout.is_zero() {
+                return Ok(FixtureResult::outcome(Outcome::TimedOut));
+            }
+        }
+        registry.running(target.id)?;
         let run = self.launch(
             ["container", "start", "--attach", &container_id]
                 .into_iter()
                 .map(OsString::from),
-            Duration::from_millis(plan.limits.timeout_ms.into()),
-            plan.limits.output_bytes as usize,
+            timeout,
+            target.spec.limits.output_bytes as usize,
         )?;
         let frame = tokio::select! {
             frame = run.wait() => frame,
@@ -388,7 +518,7 @@ impl Docker {
             .await?;
         if found["Id"] != id
             || found["Name"] != format!("/{}", record.container_name())
-            || found["Image"] != FIXTURE_IMAGE_ID
+            || found["Image"] != record.image.as_deref().unwrap_or(FIXTURE_IMAGE_ID)
             || found["Config"]["Labels"][LABEL_RUN] != record.id.to_string()
             || found["Config"]["Labels"][LABEL_OWNER] != record.owner.to_string()
             || found["Config"]["Labels"][LABEL_SNAPSHOT] != record.snapshot.to_string()
@@ -466,9 +596,19 @@ impl Docker {
     }
 }
 
+fn stopped(cancel: &watch::Receiver<bool>, deadline: Option<Instant>) -> Option<Outcome> {
+    if *cancel.borrow() || cancel.has_changed().is_err() {
+        Some(Outcome::Cancelled)
+    } else if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+        Some(Outcome::TimedOut)
+    } else {
+        None
+    }
+}
+
 fn create_arguments(
     record: &Record,
-    plan: &ExecutionPlan,
+    plan: &ContainerSpec<'_>,
     payload: &Path,
 ) -> Result<Vec<String>, IsolationError> {
     let path = payload
@@ -545,7 +685,7 @@ fn create_arguments(
         "--label",
         APP,
         "--entrypoint",
-        &plan.executable,
+        plan.executable,
         &plan.image.reference,
     ]
     .into_iter()
@@ -563,7 +703,7 @@ fn empty(value: &Value) -> bool {
 
 fn verify_config(
     config: &Value,
-    plan: &ExecutionPlan,
+    plan: &ContainerSpec<'_>,
     payload: &Path,
     image: &Value,
 ) -> Result<(), IsolationError> {
@@ -689,7 +829,7 @@ mod tests {
         assert!(matches!(
             verify_config(
                 &serde_json::json!({"HostConfig":{}}),
-                &plan,
+                &ContainerSpec::from(&plan),
                 Path::new("/missing"),
                 &Value::Null
             ),

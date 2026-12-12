@@ -1,0 +1,306 @@
+//! Single-use authorization and sequential execution of owned mutation fixtures.
+
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+use tokio::sync::watch;
+
+use crate::{
+    isolation::{Docker, FixtureResult, Outcome},
+    mutation::EditError,
+    mutation_plan::{MAX_EXPERIMENT_MS, MAX_MUTANTS, Plan, PlanError},
+    registry::Registry,
+    safety::{
+        ApprovalStore, AuthorizationState, MAX_PLAN_AGE, Rejection, ResourceId, ScopeKind,
+        valid_digest,
+    },
+};
+
+#[derive(Default)]
+pub struct MutationAuthorizations(ApprovalStore<Plan>);
+
+impl MutationAuthorizations {
+    /// Only record this after the owner accepts the exact plan in a native dialog.
+    pub fn record_native_approval(&self, plan: &Plan) -> Result<(), Rejection> {
+        let now = Instant::now();
+        validate(plan, now)?;
+        self.0.approve(plan.id, plan, now)
+    }
+
+    pub fn state(&self, id: ResourceId) -> Result<AuthorizationState, Rejection> {
+        self.0.state(id)
+    }
+
+    pub fn consume(&self, plan: &Plan) -> Result<AuthorizedMutation, Rejection> {
+        let now = Instant::now();
+        validate(plan, now)?;
+        let until = self.0.consume(plan.id, plan, now)?;
+        let deadline = (now + Duration::from_millis(plan.max_total_ms.into()))
+            .min(until)
+            .min(plan.prepared + MAX_PLAN_AGE);
+        Ok(AuthorizedMutation {
+            plan: plan.clone(),
+            until,
+            deadline,
+        })
+    }
+}
+
+pub struct AuthorizedMutation {
+    plan: Plan,
+    until: Instant,
+    deadline: Instant,
+}
+
+impl AuthorizedMutation {
+    pub(crate) fn plan(&self) -> &Plan {
+        &self.plan
+    }
+
+    pub(crate) fn deadline(&self) -> Instant {
+        self.deadline
+    }
+
+    pub(crate) fn revalidate(&self) -> Result<(), Rejection> {
+        let now = Instant::now();
+        validate(&self.plan, now)?;
+        if now >= self.until {
+            return Err(Rejection::ApprovalExpired);
+        }
+        Ok(())
+    }
+}
+
+fn validate(plan: &Plan, now: Instant) -> Result<(), Rejection> {
+    if now.saturating_duration_since(plan.prepared) >= MAX_PLAN_AGE {
+        return Err(Rejection::StalePlan);
+    }
+    if plan.scope.kind != ScopeKind::Fixture {
+        return Err(Rejection::ImportedExecution);
+    }
+    if plan.tests != plan.fixture.tests()
+        || plan.max_mutants != MAX_MUTANTS
+        || plan.max_total_ms != MAX_EXPERIMENT_MS
+        || !(1..=MAX_MUTANTS).contains(&plan.mutants.len())
+    {
+        return Err(Rejection::PlanChanged);
+    }
+    if !valid_digest(&plan.baseline.digest)
+        || plan
+            .mutants
+            .iter()
+            .any(|mutant| !valid_digest(&mutant.snapshot.digest))
+    {
+        return Err(Rejection::InvalidSnapshot);
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BatchStop {
+    BaselineFailed,
+    Cancelled,
+    Deadline,
+    Authorization,
+    Preparation,
+    Cleanup,
+}
+
+#[derive(Clone, Debug)]
+pub enum Step {
+    NotRun,
+    Invalid,
+    Rejected,
+    Executed {
+        result: FixtureResult,
+        duration_ms: u64,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Progress {
+    pub baseline_finished: bool,
+    pub finished: usize,
+    pub total: usize,
+}
+
+pub struct BatchEvidence {
+    pub plan: Plan,
+    pub baseline: Step,
+    pub mutants: Vec<Step>,
+    pub stop: Option<BatchStop>,
+    pub cleanup_verified: bool,
+}
+
+pub async fn execute(
+    docker: &Docker,
+    registry: &Registry,
+    approval: AuthorizedMutation,
+    mut cancel: watch::Receiver<bool>,
+    progress: watch::Sender<Progress>,
+) -> BatchEvidence {
+    let mut evidence = BatchEvidence {
+        plan: approval.plan.clone(),
+        baseline: Step::NotRun,
+        mutants: vec![Step::NotRun; approval.plan.mutants.len()],
+        stop: None,
+        cleanup_verified: false,
+    };
+    progress.send_replace(Progress {
+        total: evidence.mutants.len(),
+        ..Progress::default()
+    });
+    evidence.stop = run_batch(
+        docker,
+        registry,
+        &approval,
+        &mut cancel,
+        &progress,
+        &mut evidence,
+    )
+    .await;
+    evidence.cleanup_verified = approval.plan.discard(registry).is_ok();
+    if !evidence.cleanup_verified {
+        evidence.stop = Some(BatchStop::Cleanup);
+    }
+    evidence
+}
+
+async fn run_batch(
+    docker: &Docker,
+    registry: &Registry,
+    approval: &AuthorizedMutation,
+    cancel: &mut watch::Receiver<bool>,
+    progress: &watch::Sender<Progress>,
+    evidence: &mut BatchEvidence,
+) -> Option<BatchStop> {
+    let plan = approval.plan();
+    if let Some(reason) = blocked(approval, cancel) {
+        return Some(reason);
+    }
+    if plan.verify_baseline(registry).is_err() {
+        evidence.baseline = Step::Rejected;
+        return Some(BatchStop::Preparation);
+    }
+    let baseline_start = Instant::now();
+    let baseline = docker
+        .execute_mutation_step(registry, approval, None, cancel)
+        .await;
+    let advance = step_stop(approval, cancel, &baseline, true);
+    evidence.baseline = Step::Executed {
+        result: baseline,
+        duration_ms: elapsed(baseline_start),
+    };
+    progress.send_modify(|state| state.baseline_finished = true);
+    if advance.is_some() {
+        return advance;
+    }
+
+    for (index, result) in evidence.mutants.iter_mut().enumerate() {
+        if let Some(reason) = blocked(approval, cancel) {
+            return Some(reason);
+        }
+        if let Err(error) = plan.materialize_mutant(registry, index) {
+            if matches!(error, PlanError::Edit(EditError::InvalidSyntax)) {
+                *result = Step::Invalid;
+                progress.send_modify(|state| state.finished += 1);
+                continue;
+            }
+            *result = Step::Rejected;
+            return Some(BatchStop::Preparation);
+        }
+        let started = Instant::now();
+        let run = docker
+            .execute_mutation_step(registry, approval, Some(index), cancel)
+            .await;
+        let stop = step_stop(approval, cancel, &run, false);
+        *result = Step::Executed {
+            result: run,
+            duration_ms: elapsed(started),
+        };
+        progress.send_modify(|state| state.finished += 1);
+        if stop.is_some() {
+            return stop;
+        }
+    }
+    None
+}
+
+fn step_stop(
+    approval: &AuthorizedMutation,
+    cancel: &watch::Receiver<bool>,
+    result: &FixtureResult,
+    baseline: bool,
+) -> Option<BatchStop> {
+    if !result.cleanup_verified {
+        return Some(BatchStop::Cleanup);
+    }
+    if result.outcome == Outcome::Cancelled {
+        return Some(BatchStop::Cancelled);
+    }
+    if let Some(reason) = blocked(approval, cancel) {
+        return Some(reason);
+    }
+    if baseline && !passed(result) {
+        return Some(BatchStop::BaselineFailed);
+    }
+    if result.outcome == Outcome::Rejected {
+        return Some(BatchStop::Preparation);
+    }
+    None
+}
+
+fn blocked(approval: &AuthorizedMutation, cancel: &watch::Receiver<bool>) -> Option<BatchStop> {
+    if *cancel.borrow() || cancel.has_changed().is_err() {
+        Some(BatchStop::Cancelled)
+    } else if Instant::now() >= approval.deadline() {
+        Some(BatchStop::Deadline)
+    } else if approval.revalidate().is_err() {
+        Some(BatchStop::Authorization)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn passed(result: &FixtureResult) -> bool {
+    result.cleanup_verified
+        && result.error.is_none()
+        && !result.truncated
+        && result.stderr.is_empty()
+        && result.outcome == Outcome::Passed
+        && result.exit_code == Some(0)
+        && result.stdout.trim_end() == "HAVOC:passed"
+}
+
+fn elapsed(started: Instant) -> u64 {
+    u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX)
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use crate::mutation_plan::Fixture;
+
+    #[test]
+    fn modified_and_replayed_batches_are_rejected() {
+        let temp = tempfile::tempdir().unwrap();
+        let registry = Registry::open(temp.path()).unwrap();
+        let plan = Plan::prepare(&registry, Fixture::JavaScript, &[]).unwrap();
+        let approvals = MutationAuthorizations::default();
+        assert_eq!(
+            approvals.consume(&plan).err(),
+            Some(Rejection::ApprovalRequired)
+        );
+        approvals.record_native_approval(&plan).unwrap();
+        let mut changed = plan.clone();
+        assert!(changed.mutants.pop().is_some());
+        assert_eq!(
+            approvals.consume(&changed).err(),
+            Some(Rejection::PlanChanged)
+        );
+        approvals.consume(&plan).unwrap();
+        assert_eq!(approvals.consume(&plan).err(), Some(Rejection::Replayed));
+    }
+}

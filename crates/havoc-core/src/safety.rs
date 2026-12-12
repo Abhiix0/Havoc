@@ -12,7 +12,7 @@ use uuid::Uuid;
 pub const FIXTURE_IMAGE_ID: &str =
     "sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016";
 pub const FIXTURE_IMAGE: &str = "docker.io/library/python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016";
-const MAX_PLAN_AGE: Duration = Duration::from_secs(120);
+pub(crate) const MAX_PLAN_AGE: Duration = Duration::from_secs(120);
 const APPROVAL_TTL: Duration = Duration::from_secs(45);
 const MAX_RECORDS: usize = 32;
 
@@ -262,14 +262,15 @@ pub enum AuthorizationState {
     Consumed,
 }
 
-struct Approval {
-    plan: ExecutionPlan,
+struct Approval<P> {
+    plan: P,
     until: Instant,
+    retain_until: Instant,
     used: bool,
 }
 
 #[derive(Default)]
-pub struct Authorizations(Mutex<BTreeMap<ResourceId, Approval>>);
+pub struct Authorizations(ApprovalStore<ExecutionPlan>);
 
 pub struct AuthorizedPlan(ExecutionPlan, Instant);
 
@@ -295,6 +296,35 @@ impl Authorizations {
     }
 
     pub fn state(&self, id: ResourceId) -> Result<AuthorizationState, Rejection> {
+        self.0.state(id)
+    }
+
+    pub fn consume(&self, plan: &ExecutionPlan) -> Result<AuthorizedPlan, Rejection> {
+        self.consume_at(plan, Instant::now())
+    }
+
+    fn approve_at(&self, plan: &ExecutionPlan, now: Instant) -> Result<(), Rejection> {
+        plan.validate_at(now)?;
+        self.0.approve(plan.id, plan, now)
+    }
+
+    fn consume_at(&self, plan: &ExecutionPlan, now: Instant) -> Result<AuthorizedPlan, Rejection> {
+        plan.validate_at(now)?;
+        let until = self.0.consume(plan.id, plan, now)?;
+        Ok(AuthorizedPlan(plan.clone(), until))
+    }
+}
+
+pub(crate) struct ApprovalStore<P>(Mutex<BTreeMap<ResourceId, Approval<P>>>);
+
+impl<P> Default for ApprovalStore<P> {
+    fn default() -> Self {
+        Self(Mutex::new(BTreeMap::new()))
+    }
+}
+
+impl<P: Clone + PartialEq> ApprovalStore<P> {
+    pub(crate) fn state(&self, id: ResourceId) -> Result<AuthorizationState, Rejection> {
         let approvals = self.0.lock().map_err(|_| Rejection::Unavailable)?;
         Ok(match approvals.get(&id) {
             Some(record) if record.used => AuthorizationState::Consumed,
@@ -304,14 +334,9 @@ impl Authorizations {
         })
     }
 
-    pub fn consume(&self, plan: &ExecutionPlan) -> Result<AuthorizedPlan, Rejection> {
-        self.consume_at(plan, Instant::now())
-    }
-
-    fn approve_at(&self, plan: &ExecutionPlan, now: Instant) -> Result<(), Rejection> {
-        plan.validate_at(now)?;
+    pub(crate) fn approve(&self, id: ResourceId, plan: &P, now: Instant) -> Result<(), Rejection> {
         let mut approvals = self.0.lock().map_err(|_| Rejection::Unavailable)?;
-        if let Some(record) = approvals.get(&plan.id) {
+        if let Some(record) = approvals.get(&id) {
             if record.used {
                 return Err(Rejection::Replayed);
             }
@@ -320,27 +345,30 @@ impl Authorizations {
             }
         }
         approvals
-            .retain(|_, record| now.saturating_duration_since(record.plan.prepared) < MAX_PLAN_AGE);
-        if approvals.len() >= MAX_RECORDS && !approvals.contains_key(&plan.id) {
+            .retain(|_, record| now.saturating_duration_since(record.retain_until) < MAX_PLAN_AGE);
+        if approvals.len() >= MAX_RECORDS && !approvals.contains_key(&id) {
             return Err(Rejection::Unavailable);
         }
         approvals.insert(
-            plan.id,
+            id,
             Approval {
                 plan: plan.clone(),
                 until: now + APPROVAL_TTL,
+                retain_until: now,
                 used: false,
             },
         );
         Ok(())
     }
 
-    fn consume_at(&self, plan: &ExecutionPlan, now: Instant) -> Result<AuthorizedPlan, Rejection> {
-        plan.validate_at(now)?;
+    pub(crate) fn consume(
+        &self,
+        id: ResourceId,
+        plan: &P,
+        now: Instant,
+    ) -> Result<Instant, Rejection> {
         let mut approvals = self.0.lock().map_err(|_| Rejection::Unavailable)?;
-        let record = approvals
-            .get_mut(&plan.id)
-            .ok_or(Rejection::ApprovalRequired)?;
+        let record = approvals.get_mut(&id).ok_or(Rejection::ApprovalRequired)?;
         if &record.plan != plan {
             return Err(Rejection::PlanChanged);
         }
@@ -351,7 +379,7 @@ impl Authorizations {
             return Err(Rejection::ApprovalExpired);
         }
         record.used = true;
-        Ok(AuthorizedPlan(record.plan.clone(), record.until))
+        Ok(record.until)
     }
 }
 

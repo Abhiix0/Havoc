@@ -41,6 +41,7 @@ mod tests {
 pub mod isolation;
 pub mod mutation;
 pub mod mutation_plan;
+pub mod mutation_run;
 pub mod registry;
 pub mod safety;
 pub mod snapshot;

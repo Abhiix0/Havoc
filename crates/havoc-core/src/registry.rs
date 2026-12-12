@@ -71,6 +71,7 @@ pub struct Record {
     pub created_at: i64,
     pub runtime_intent: bool,
     pub container_id: Option<String>,
+    pub(crate) image: Option<String>,
 }
 
 impl Record {
@@ -159,11 +160,14 @@ impl Registry {
                 id TEXT PRIMARY KEY, owner TEXT NOT NULL UNIQUE, snapshot TEXT NOT NULL UNIQUE,
                 stage TEXT NOT NULL, created_at INTEGER NOT NULL,
                 runtime_intent INTEGER NOT NULL DEFAULT 0 CHECK(runtime_intent IN(0,1)),
-                container_id TEXT
+                container_id TEXT,
+                image TEXT
               ) STRICT;
-              PRAGMA user_version=1; COMMIT;",
+              PRAGMA user_version=2; COMMIT;",
             )?;
-        } else if version != 1 {
+        } else if version == 1 {
+            db.execute_batch("BEGIN IMMEDIATE; ALTER TABLE records ADD COLUMN image TEXT; PRAGMA user_version=2; COMMIT;")?;
+        } else if version != 2 {
             return Err(RegistryError::Corrupt);
         }
         Ok(Self {
@@ -220,6 +224,7 @@ impl Registry {
                     .ok_or(RegistryError::Unavailable)?,
                 runtime_intent: false,
                 container_id: None,
+                image: None,
             };
             tx.execute(
             "INSERT INTO records(id,owner,snapshot,stage,created_at) VALUES(?1,?2,?3,'intent',?4)",
@@ -239,13 +244,13 @@ impl Registry {
 
     pub fn get(&self, id: ResourceId) -> Result<Record, RegistryError> {
         let db = self.db()?;
-        db.query_row("SELECT id,owner,snapshot,stage,created_at,runtime_intent,container_id FROM records WHERE id=?1",
+        db.query_row("SELECT id,owner,snapshot,stage,created_at,runtime_intent,container_id,image FROM records WHERE id=?1",
             [id.to_string()], raw_record)?.checked()
     }
 
     pub fn pending(&self) -> Result<Vec<Record>, RegistryError> {
         let db = self.db()?;
-        let mut query = db.prepare("SELECT id,owner,snapshot,stage,created_at,runtime_intent,container_id FROM records WHERE stage<>'cleaned' ORDER BY created_at,id LIMIT 129")?;
+        let mut query = db.prepare("SELECT id,owner,snapshot,stage,created_at,runtime_intent,container_id,image FROM records WHERE stage<>'cleaned' ORDER BY created_at,id LIMIT 129")?;
         let records = query
             .query_map([], raw_record)?
             .map(|row| row?.checked())
@@ -261,7 +266,17 @@ impl Registry {
     }
 
     pub fn creating(&self, id: ResourceId) -> Result<(), RegistryError> {
-        require_one(self.db()?.execute("UPDATE records SET stage='creating', runtime_intent=1 WHERE id=?1 AND stage='prepared'", [id.to_string()])?)
+        self.creating_image(id, crate::safety::FIXTURE_IMAGE_ID)
+    }
+
+    pub(crate) fn creating_image(&self, id: ResourceId, image: &str) -> Result<(), RegistryError> {
+        if !matches!(
+            image,
+            crate::safety::FIXTURE_IMAGE_ID | crate::mutation_plan::NODE_IMAGE_ID
+        ) {
+            return Err(RegistryError::Corrupt);
+        }
+        require_one(self.db()?.execute("UPDATE records SET stage='creating', runtime_intent=1, image=?2 WHERE id=?1 AND stage='prepared'", params![id.to_string(), image])?)
     }
 
     pub fn registered(&self, id: ResourceId, container: &str) -> Result<(), RegistryError> {
@@ -371,7 +386,16 @@ fn require_one(rows: usize) -> Result<(), RegistryError> {
     }
 }
 
-struct RawRecord(String, String, String, String, i64, bool, Option<String>);
+struct RawRecord(
+    String,
+    String,
+    String,
+    String,
+    i64,
+    bool,
+    Option<String>,
+    Option<String>,
+);
 
 fn raw_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawRecord> {
     Ok(RawRecord(
@@ -382,14 +406,24 @@ fn raw_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawRecord> {
         row.get(4)?,
         row.get(5)?,
         row.get(6)?,
+        row.get(7)?,
     ))
 }
 
 impl RawRecord {
     fn checked(self) -> Result<Record, RegistryError> {
-        let Self(id, owner, snapshot, stage, created_at, runtime_intent, container_id) = self;
+        let Self(id, owner, snapshot, stage, created_at, runtime_intent, container_id, image) =
+            self;
         let stage = Stage::parse(&stage)?;
-        if created_at < 0 {
+        if created_at < 0
+            || image.as_deref().is_some_and(|id| {
+                !runtime_intent
+                    || !matches!(
+                        id,
+                        crate::safety::FIXTURE_IMAGE_ID | crate::mutation_plan::NODE_IMAGE_ID
+                    )
+            })
+        {
             return Err(RegistryError::Corrupt);
         }
         if container_id
@@ -415,6 +449,7 @@ impl RawRecord {
             created_at,
             runtime_intent,
             container_id,
+            image,
         })
     }
 }
