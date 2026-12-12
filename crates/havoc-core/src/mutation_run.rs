@@ -290,7 +290,25 @@ mod tests {
             approvals.consume(&changed).err(),
             Some(Rejection::PlanChanged)
         );
-        approvals.consume(&plan).unwrap();
+        let mut permit = approvals.consume(&plan).unwrap();
+        let (send, requests) = watch::channel(false);
+        let baseline = FixtureResult {
+            outcome: Outcome::Failed,
+            exit_code: Some(11),
+            stdout: "HAVOC:assertion\n".into(),
+            stderr: String::new(),
+            truncated: false,
+            cleanup_verified: true,
+            error: None,
+        };
+        assert_eq!(
+            step_stop(&permit, &requests, &baseline, true),
+            Some(BatchStop::BaselineFailed)
+        );
+        permit.deadline = Instant::now();
+        assert_eq!(blocked(&permit, &requests), Some(BatchStop::Deadline));
+        send.send_replace(true);
+        assert_eq!(blocked(&permit, &requests), Some(BatchStop::Cancelled));
         assert_eq!(approvals.consume(&plan).err(), Some(Rejection::Replayed));
     }
 }

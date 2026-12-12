@@ -22,4 +22,6 @@ These requirements apply to the proposed product and must be verified before ena
 
 Phase 04 allows only the built-in fixture under an explicit, single-use native approval. Docker Desktop must use the local Linux engine and the pinned image. The fixture receives only its verified read-only snapshot. It runs without external networking or Linux capabilities, with resource limits and a small writable temporary filesystem. Startup reconciles durable ownership records against Docker. Unverified cleanup blocks new fixture preparation.
 
+The Mutation Lab uses the same container controls. A single native approval binds the immutable fixture batch, including its exact snapshot identities, edits, test command, image and execution budgets. Each mutant gets its own verified snapshot and runs only after the baseline passes. Imported-project mutation discovery only reads sources through the native-selected project capability.
+
 The host Execution Lab uses process supervision. The Safety Lab relies on Docker Desktop and the host for isolation. Snapshot exclusions cover known sensitive names and locations. They cannot detect every secret.

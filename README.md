@@ -8,7 +8,7 @@ HAVOC is a standalone desktop IDE in development for controlled resilience exper
 - **Runtime Chaos** will exercise authorized development and test targets with controlled dependency errors, latency, malformed responses and managed process interruption.
 - **Desktop and MCP** will expose the same local Rust engine, safety policies and evidence pipeline through a dedicated experimentation workstation and an agent interface.
 
-The Windows desktop supports read-only discovery for Python and JavaScript/TypeScript projects. The Execution Lab runs seven HAVOC-owned development fixtures in disposable host workspaces. The Safety Lab runs a separate HAVOC-owned fixture in a restricted Linux container on Windows x64. Imported project commands remain unexecuted suggestions. Experiments and MCP remain planned.
+The Windows desktop supports read-only discovery for Python and JavaScript/TypeScript projects. The Execution Lab runs seven HAVOC-owned development fixtures in disposable host workspaces. The Safety Lab runs a separate HAVOC-owned fixture in a restricted Linux container on Windows x64. The Mutation Lab discovers syntax-aware edits in selected projects and runs mutation experiments for built-in Python, JavaScript and TypeScript fixtures. Imported project commands remain unexecuted suggestions. Runtime Chaos and MCP remain planned.
 
 ## Development
 
@@ -26,6 +26,8 @@ For the Safety Lab, start Docker Desktop in Linux container mode and ensure the 
 ```powershell
 docker image inspect docker.io/library/python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 cargo test --locked -p havoc-core --test isolation -- --ignored --test-threads=1
+docker image inspect docker.io/library/node@sha256:987aaf3d2df4ec9686fff519d7a4f88b30843b1eed8576c14a045db49fcced96
+cargo test --locked -p havoc-core --test mutation_docker -- --ignored --test-threads=1
 ```
 
 ```powershell
@@ -39,6 +41,8 @@ npm.cmd test --prefix apps/desktop
 npm.cmd run build --prefix apps/desktop
 cargo build --locked -p havoc-desktop --features custom-protocol
 ```
+
+In **Mutation Lab**, choose a built-in fixture, prepare a plan, review and approve it in the native dialog, and start the experiment. Python uses the Safety Lab image. JavaScript and TypeScript require the pinned Node image already present locally. TypeScript fixtures use Node's type stripping. The mutation score counts killed and surviving mutants and shows excluded outcomes separately.
 
 Frontend tests mock Tauri invocation. Native Windows x64 verification covered all seven fixture scenarios, bounded live output, cancellation and shutdown with a live descendant, and read-only project discovery. GitHub Actions is configured to compile the native build and run the quality gates.
 
