@@ -327,7 +327,7 @@ fn child(directory: &Dir, filename: &str) -> Result<Dir, SnapshotError> {
     open_child(directory, filename).map_err(|_| SnapshotError::UnsafeEntry)
 }
 
-fn open_file(directory: &Dir, filename: &str) -> Result<File, SnapshotError> {
+pub(crate) fn open_file(directory: &Dir, filename: &str) -> Result<File, SnapshotError> {
     let meta = directory.symlink_metadata(filename)?;
     if !meta.is_file() || linked_or_offline(&meta) {
         return Err(SnapshotError::UnsafeEntry);
@@ -511,7 +511,7 @@ fn portable_key(name: &str) -> Result<String, SnapshotError> {
     Ok(key)
 }
 
-fn excluded(key: &str) -> Option<ExclusionReason> {
+pub(crate) fn excluded(key: &str) -> Option<ExclusionReason> {
     if matches!(
         key,
         ".git"
