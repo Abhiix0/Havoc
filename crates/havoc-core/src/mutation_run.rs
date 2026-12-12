@@ -243,7 +243,7 @@ fn step_stop(
     if let Some(reason) = blocked(approval, cancel) {
         return Some(reason);
     }
-    if baseline && !passed(result) {
+    if baseline && !crate::mutation_results::tests_passed(result) {
         return Some(BatchStop::BaselineFailed);
     }
     if result.outcome == Outcome::Rejected {
@@ -262,16 +262,6 @@ fn blocked(approval: &AuthorizedMutation, cancel: &watch::Receiver<bool>) -> Opt
     } else {
         None
     }
-}
-
-pub(crate) fn passed(result: &FixtureResult) -> bool {
-    result.cleanup_verified
-        && result.error.is_none()
-        && !result.truncated
-        && result.stderr.is_empty()
-        && result.outcome == Outcome::Passed
-        && result.exit_code == Some(0)
-        && result.stdout.trim_end() == "HAVOC:passed"
 }
 
 fn elapsed(started: Instant) -> u64 {
