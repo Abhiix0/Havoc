@@ -38,5 +38,6 @@ mod tests {
     }
 }
 
+pub mod registry;
 pub mod safety;
 pub mod snapshot;
