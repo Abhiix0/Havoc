@@ -259,3 +259,35 @@ fn disposing_the_runtime_closes_the_job_and_does_not_claim_verified_cleanup() {
     assert_eq!(snapshot.state, RunState::Finished);
     assert_eq!(snapshot.result.unwrap().cleanup, ProcessCleanup::Unverified);
 }
+
+#[test]
+fn a_run_that_expires_in_the_blocking_queue_does_not_start() {
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .max_blocking_threads(1)
+        .enable_time()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let (release, wait) = std::sync::mpsc::channel();
+        let (ready, blocked) = tokio::sync::oneshot::channel();
+        let occupant = tokio::task::spawn_blocking(move || {
+            ready.send(()).unwrap();
+            wait.recv().unwrap();
+        });
+        blocked.await.unwrap();
+        let limits = ExecutionLimits {
+            timeout: Duration::from_millis(30),
+            ..ExecutionLimits::default()
+        };
+        let run = start(RunId(6), fixture(directory.path(), "success"), limits).unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        release.send(()).unwrap();
+        occupant.await.unwrap();
+        let snapshot = run.wait().await;
+        let result = snapshot.result.unwrap();
+        assert_eq!(result.reason, TerminationReason::TimedOut);
+        assert_eq!(result.cleanup, ProcessCleanup::NotStarted);
+        assert!(snapshot.output.iter().all(|output| output.text.is_empty()));
+    });
+}

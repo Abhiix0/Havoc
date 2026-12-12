@@ -337,12 +337,28 @@ async fn supervise(
     if *cancel.borrow() {
         return ExecutionResult::terminated(TerminationReason::Cancelled, None);
     }
-    let (process, stdout, stderr) =
-        match tokio::task::spawn_blocking(move || windows::Process::spawn(&spec)).await {
-            Ok(Ok(process)) => process,
-            Ok(Err(error)) => return ExecutionResult::error(error),
-            Err(_) => return ExecutionResult::error(ExecutionError::SupervisionUnavailable),
-        };
+    let deadline = begin + limits.timeout;
+    let queued_cancel = cancel.clone();
+    let launch = tokio::task::spawn_blocking(move || {
+        if *queued_cancel.borrow() {
+            return Err(ExecutionResult::terminated(
+                TerminationReason::Cancelled,
+                None,
+            ));
+        }
+        if Instant::now() >= deadline {
+            return Err(ExecutionResult::terminated(
+                TerminationReason::TimedOut,
+                None,
+            ));
+        }
+        windows::Process::spawn(&spec).map_err(ExecutionResult::error)
+    });
+    let (process, stdout, stderr) = match launch.await {
+        Ok(Ok(process)) => process,
+        Ok(Err(result)) => return result,
+        Err(_) => return ExecutionResult::error(ExecutionError::SupervisionUnavailable),
+    };
     let readers = [stdout, stderr]
         .into_iter()
         .enumerate()
@@ -354,7 +370,6 @@ async fn supervise(
         })
         .collect::<Vec<_>>();
 
-    let deadline = begin + limits.timeout;
     let mut result = loop {
         // Once an exit is observable it takes priority over a concurrent cancel or deadline.
         match process.exit_code() {
