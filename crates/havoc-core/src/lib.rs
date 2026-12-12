@@ -38,6 +38,7 @@ mod tests {
     }
 }
 
+pub mod isolation;
 pub mod registry;
 pub mod safety;
 pub mod snapshot;

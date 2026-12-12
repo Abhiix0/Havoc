@@ -1,0 +1,699 @@
+//! Restricted Docker Desktop provider for the compiled-in isolation fixture.
+
+#[cfg(windows)]
+mod trusted_windows;
+
+use crate::{
+    execution::{
+        self, ExecutionLimits, ExecutionSpec, ProcessCleanup, Run, RunId, RunSnapshot,
+        TerminationReason,
+    },
+    registry::{Record, Registry, RegistryError},
+    safety::{
+        AuthorizedPlan, ExecutionPlan, FIXTURE_IMAGE, FIXTURE_IMAGE_ID, Rejection, ResourceId,
+        valid_digest,
+    },
+    snapshot::SnapshotError,
+};
+use serde::Serialize;
+use serde_json::Value;
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use thiserror::Error;
+use tokio::sync::watch;
+
+const HOST: &str = "npipe:////./pipe/dockerDesktopLinuxEngine";
+const APP: &str = "com.abhiix0.havoc";
+const LABEL_RUN: &str = "com.abhiix0.havoc.run";
+const LABEL_OWNER: &str = "com.abhiix0.havoc.owner";
+const LABEL_SNAPSHOT: &str = "com.abhiix0.havoc.snapshot";
+const CONTROL: Duration = Duration::from_secs(12);
+const MIB: u64 = 1024 * 1024;
+
+#[derive(Debug, Error)]
+pub enum IsolationError {
+    #[error("Install or repair Docker Desktop at its standard Windows location.")]
+    DockerMissing,
+    #[error("Start Docker Desktop with the Linux engine selected.")]
+    DockerUnavailable,
+    #[error(
+        "The Linux engine must support built-in seccomp and cgroup v2 CPU, memory and PID limits."
+    )]
+    UnsupportedEngine,
+    #[error("The pinned official Python image is unavailable or its identity does not match.")]
+    ImageMismatch,
+    #[error("Docker did not establish every required fixture control.")]
+    Configuration,
+    #[error("The Docker control operation did not complete with verified output.")]
+    Control,
+    #[error("Runtime ownership could not be verified. The container was left untouched.")]
+    Ownership,
+    #[error("Fixture cleanup is pending. Retry recovery with Docker running.")]
+    Cleanup,
+    #[error(transparent)]
+    Policy(#[from] Rejection),
+    #[error(transparent)]
+    Storage(#[from] RegistryError),
+    #[error(transparent)]
+    Snapshot(#[from] SnapshotError),
+}
+
+#[derive(Debug, Serialize)]
+pub struct EngineStatus {
+    pub version: String,
+    pub image: &'static str,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Outcome {
+    Passed,
+    Failed,
+    TimedOut,
+    Cancelled,
+    Rejected,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FixtureResult {
+    pub outcome: Outcome,
+    pub exit_code: Option<i32>,
+    pub stdout: String,
+    pub stderr: String,
+    pub truncated: bool,
+    pub cleanup_verified: bool,
+    pub error: Option<String>,
+}
+
+impl FixtureResult {
+    fn outcome(outcome: Outcome) -> Self {
+        Self {
+            outcome,
+            exit_code: None,
+            stdout: String::new(),
+            stderr: String::new(),
+            truncated: false,
+            cleanup_verified: false,
+            error: None,
+        }
+    }
+}
+
+pub struct Docker {
+    executable: PathBuf,
+    _binary: std::fs::File,
+    config: tempfile::TempDir,
+}
+
+impl Docker {
+    pub fn open(registry: &Registry) -> Result<Self, IsolationError> {
+        #[cfg(windows)]
+        {
+            let (executable, binary) = trusted_windows::docker_executable()?;
+            let config = tempfile::Builder::new()
+                .prefix("cli-")
+                .tempdir_in(registry.config_dir())
+                .map_err(|_| IsolationError::Control)?;
+            Ok(Self {
+                executable,
+                _binary: binary,
+                config,
+            })
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = registry;
+            Err(IsolationError::DockerMissing)
+        }
+    }
+
+    pub async fn status(&self) -> Result<EngineStatus, IsolationError> {
+        let info = self
+            .json(&["info", "--format", "{{json .}}"])
+            .await
+            .map_err(|_| IsolationError::DockerUnavailable)?;
+        let seccomp = info["SecurityOptions"].as_array().is_some_and(|items| {
+            items
+                .iter()
+                .any(|value| value.as_str() == Some("name=seccomp,profile=builtin"))
+        });
+        if info["OSType"] != "linux"
+            || !matches!(info["Architecture"].as_str(), Some("x86_64" | "amd64"))
+            || info["CgroupVersion"] != "2"
+            || !seccomp
+            || ["MemoryLimit", "SwapLimit", "PidsLimit", "CpuCfsQuota"]
+                .iter()
+                .any(|key| info[key] != true)
+        {
+            return Err(IsolationError::UnsupportedEngine);
+        }
+        self.image().await?;
+        let version = info["ServerVersion"]
+            .as_str()
+            .filter(|text| text.len() <= 50)
+            .ok_or(IsolationError::UnsupportedEngine)?
+            .to_owned();
+        Ok(EngineStatus {
+            version,
+            image: FIXTURE_IMAGE,
+        })
+    }
+
+    async fn image(&self) -> Result<Value, IsolationError> {
+        let info = self
+            .json(&["image", "inspect", "--format", "{{json .}}", FIXTURE_IMAGE])
+            .await
+            .map_err(|_| IsolationError::ImageMismatch)?;
+        let trusted = info["RepoDigests"].as_array().is_some_and(|items| {
+            items.iter().any(|item| {
+                item.as_str().is_some_and(|entry| {
+                    entry.split_once('@').is_some_and(|(repo, digest)| {
+                        matches!(
+                            repo,
+                            "python" | "library/python" | "docker.io/library/python"
+                        ) && digest == FIXTURE_IMAGE_ID
+                    })
+                })
+            })
+        });
+        if !trusted
+            || info["Id"] != FIXTURE_IMAGE_ID
+            || info["Os"] != "linux"
+            || info["Architecture"] != "amd64"
+            || !empty(&info["Config"]["Volumes"])
+        {
+            return Err(IsolationError::ImageMismatch);
+        }
+        Ok(info)
+    }
+
+    fn launch(
+        &self,
+        args: impl IntoIterator<Item = OsString>,
+        timeout: Duration,
+        output: usize,
+    ) -> Result<Run, IsolationError> {
+        let mut arguments: Vec<OsString> = vec![
+            "--host".into(),
+            HOST.into(),
+            "--config".into(),
+            self.config.path().into(),
+        ];
+        arguments.extend(args);
+        execution::start(
+            RunId(0),
+            ExecutionSpec {
+                executable: self.executable.clone(),
+                args: arguments,
+                working_directory: self.config.path().to_owned(),
+                environment: Vec::new(),
+            },
+            ExecutionLimits {
+                timeout,
+                output_bytes_per_stream: output,
+            },
+        )
+        .map_err(|_| IsolationError::Control)
+    }
+
+    async fn checked(&self, args: &[&str]) -> Result<String, IsolationError> {
+        let run = self.launch(
+            args.iter().map(OsString::from),
+            CONTROL,
+            execution::MAX_OUTPUT_BYTES_PER_STREAM,
+        )?;
+        let frame = run.wait().await;
+        if !frame.result.is_some_and(|result| {
+            result.exit_code == Some(0)
+                && result.error.is_none()
+                && result.cleanup == ProcessCleanup::Verified
+        }) || frame.output.iter().any(|output| output.truncated)
+        {
+            return Err(IsolationError::Control);
+        }
+        Ok(frame.output[0].text.clone())
+    }
+
+    async fn json(&self, args: &[&str]) -> Result<Value, IsolationError> {
+        serde_json::from_str(&self.checked(args).await?).map_err(|_| IsolationError::Control)
+    }
+
+    pub async fn execute(
+        &self,
+        registry: &Registry,
+        record: ResourceId,
+        authorization: AuthorizedPlan,
+        mut cancel: watch::Receiver<bool>,
+    ) -> FixtureResult {
+        let operation = self
+            .execute_approved(registry, record, authorization, &mut cancel)
+            .await;
+        let mut result = match operation {
+            Ok(result) => result,
+            Err(error) => {
+                let mut rejected = FixtureResult::outcome(Outcome::Rejected);
+                rejected.error = Some(error.to_string());
+                rejected
+            }
+        };
+        result.cleanup_verified = self.recover(registry, record).await.is_ok();
+        if !result.cleanup_verified {
+            result.error = Some(match result.error {
+                Some(error) => format!("{error} {}", IsolationError::Cleanup),
+                None => IsolationError::Cleanup.to_string(),
+            });
+        }
+        result
+    }
+
+    async fn execute_approved(
+        &self,
+        registry: &Registry,
+        id: ResourceId,
+        authorization: AuthorizedPlan,
+        cancel: &mut watch::Receiver<bool>,
+    ) -> Result<FixtureResult, IsolationError> {
+        authorization.revalidate()?;
+        let plan = authorization.plan();
+        let record = registry.get(id)?;
+        if record.snapshot != plan.snapshot.id {
+            return Err(IsolationError::Ownership);
+        }
+        self.status().await?;
+        let image = self.image().await?;
+        let (snapshot, payload) = registry
+            .snapshots()
+            .fixture_payload(record.snapshot, record.owner)?;
+        if snapshot.identity != plan.snapshot || snapshot.scope != plan.scope {
+            return Err(IsolationError::Ownership);
+        }
+        if *cancel.borrow() {
+            return Ok(FixtureResult::outcome(Outcome::Cancelled));
+        }
+        let arguments = create_arguments(&record, plan, &payload)?;
+        registry.creating(id)?;
+        authorization.revalidate()?;
+        let refs = arguments.iter().map(String::as_str).collect::<Vec<_>>();
+        let container_id = self.checked(&refs).await?.trim().to_owned();
+        registry.registered(id, &container_id)?;
+        let record = registry.get(id)?;
+        let config = self.inspect_owned(&record, &container_id).await?;
+        verify_config(&config, plan, &payload, &image)?;
+        let (snapshot, _) = registry
+            .snapshots()
+            .fixture_payload(record.snapshot, record.owner)?;
+        if snapshot.identity != plan.snapshot {
+            return Err(IsolationError::Ownership);
+        }
+        if *cancel.borrow() {
+            return Ok(FixtureResult::outcome(Outcome::Cancelled));
+        }
+        authorization.revalidate()?;
+        registry.running(id)?;
+        let run = self.launch(
+            ["container", "start", "--attach", &container_id]
+                .into_iter()
+                .map(OsString::from),
+            Duration::from_millis(plan.limits.timeout_ms.into()),
+            plan.limits.output_bytes as usize,
+        )?;
+        let frame = tokio::select! {
+            frame = run.wait() => frame,
+            _ = cancel.wait_for(|ready| *ready) => { run.cancel(); run.wait().await }
+        };
+        self.classify(&record, &container_id, frame).await
+    }
+
+    async fn classify(
+        &self,
+        record: &Record,
+        id: &str,
+        frame: RunSnapshot,
+    ) -> Result<FixtureResult, IsolationError> {
+        let terminal = frame
+            .result
+            .filter(|result| result.error.is_none() && result.cleanup == ProcessCleanup::Verified)
+            .ok_or(IsolationError::Control)?;
+        let (outcome, exit_code) = match terminal.reason {
+            TerminationReason::Cancelled => (Outcome::Cancelled, None),
+            TerminationReason::TimedOut => (Outcome::TimedOut, None),
+            TerminationReason::Exited => {
+                let final_state = self.inspect_owned(record, id).await?;
+                if final_state["State"]["Status"] != "exited" || final_state["State"]["Error"] != ""
+                {
+                    return Err(IsolationError::Control);
+                }
+                let code = final_state["State"]["ExitCode"]
+                    .as_i64()
+                    .and_then(|code| i32::try_from(code).ok())
+                    .ok_or(IsolationError::Control)?;
+                (
+                    if code == 0 {
+                        Outcome::Passed
+                    } else {
+                        Outcome::Failed
+                    },
+                    Some(code),
+                )
+            }
+            TerminationReason::ExecutionError => return Err(IsolationError::Control),
+        };
+        let [stdout, stderr] = frame.output;
+        Ok(FixtureResult {
+            outcome,
+            exit_code,
+            stdout: stdout.text,
+            stderr: stderr.text,
+            truncated: stdout.truncated || stderr.truncated,
+            cleanup_verified: false,
+            error: None,
+        })
+    }
+
+    async fn inspect_owned(&self, record: &Record, id: &str) -> Result<Value, IsolationError> {
+        if !valid_digest(id)
+            || record
+                .container_id
+                .as_deref()
+                .is_some_and(|known| known != id)
+        {
+            return Err(IsolationError::Ownership);
+        }
+        let found = self
+            .json(&["container", "inspect", "--format", "{{json .}}", id])
+            .await?;
+        if found["Id"] != id
+            || found["Name"] != format!("/{}", record.container_name())
+            || found["Image"] != FIXTURE_IMAGE_ID
+            || found["Config"]["Labels"][LABEL_RUN] != record.id.to_string()
+            || found["Config"]["Labels"][LABEL_OWNER] != record.owner.to_string()
+            || found["Config"]["Labels"][LABEL_SNAPSHOT] != record.snapshot.to_string()
+        {
+            return Err(IsolationError::Ownership);
+        }
+        Ok(found)
+    }
+
+    async fn locate(&self, record: &Record) -> Result<Option<String>, IsolationError> {
+        let by_name = format!("name=^/{}$", record.container_name());
+        let by_run = format!("label={LABEL_RUN}={}", record.id);
+        let mut matches = std::collections::BTreeSet::new();
+        for filter in [by_name, by_run] {
+            let listing = self
+                .checked(&[
+                    "container",
+                    "ls",
+                    "--all",
+                    "--no-trunc",
+                    "--filter",
+                    &filter,
+                    "--format",
+                    "{{.ID}}",
+                ])
+                .await?;
+            for line in listing.lines().filter(|line| !line.is_empty()) {
+                if !valid_digest(line) {
+                    return Err(IsolationError::Ownership);
+                }
+                matches.insert(line.to_owned());
+            }
+        }
+        if matches.len() > 1 {
+            return Err(IsolationError::Ownership);
+        }
+        Ok(matches.pop_first())
+    }
+
+    async fn remove_owned(&self, record: &Record) -> Result<(), IsolationError> {
+        if let Some(id) = self.locate(record).await? {
+            let config = self.inspect_owned(record, &id).await?;
+            if config["State"]["Running"] == true {
+                let _ = self
+                    .checked(&["container", "stop", "--time", "1", &id])
+                    .await;
+                if self.locate(record).await?.is_none() {
+                    return Ok(());
+                }
+                if self.inspect_owned(record, &id).await?["State"]["Running"] == true {
+                    self.checked(&["container", "kill", &id]).await?;
+                }
+            }
+            let config = self.inspect_owned(record, &id).await?;
+            if config["State"]["Running"] != false {
+                return Err(IsolationError::Cleanup);
+            }
+            self.checked(&["container", "rm", &id]).await?;
+        }
+        if self.locate(record).await?.is_some() {
+            return Err(IsolationError::Cleanup);
+        }
+        Ok(())
+    }
+
+    pub async fn recover(&self, registry: &Registry, id: ResourceId) -> Result<(), IsolationError> {
+        let record = registry.begin_cleanup(id)?;
+        if !record.runtime_intent {
+            return Ok(registry.conclude_cleanup(id, false)?);
+        }
+        let runtime = self.remove_owned(&record).await;
+        let stored = registry.conclude_cleanup(id, runtime.is_ok());
+        runtime?;
+        Ok(stored?)
+    }
+}
+
+fn create_arguments(
+    record: &Record,
+    plan: &ExecutionPlan,
+    payload: &Path,
+) -> Result<Vec<String>, IsolationError> {
+    let path = payload
+        .to_str()
+        .filter(|path| !path.contains([',', '"', '\r', '\n']))
+        .ok_or(IsolationError::Configuration)?;
+    let limits = plan.limits;
+    let tmp = format!(
+        "/tmp:rw,noexec,nosuid,nodev,size={},mode=1777",
+        u64::from(limits.tmp_mib) * MIB
+    );
+    let mount =
+        format!("type=bind,source={path},target=/workspace,readonly,bind-recursive=disabled");
+    let cpu = format!(
+        "{}.{:03}",
+        limits.cpu_millis / 1000,
+        limits.cpu_millis % 1000
+    );
+    let memory = format!("{}m", limits.memory_mib);
+    let name = record.container_name();
+    let pids = limits.pids.to_string();
+    let run = format!("{LABEL_RUN}={}", record.id);
+    let owner = format!("{LABEL_OWNER}={}", record.owner);
+    let snapshot = format!("{LABEL_SNAPSHOT}={}", record.snapshot);
+    let mut args: Vec<_> = [
+        "container",
+        "create",
+        "--name",
+        &name,
+        "--pull",
+        "never",
+        "--platform",
+        "linux/amd64",
+        "--network",
+        "none",
+        "--user",
+        "65534:65534",
+        "--read-only",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges=true",
+        "--ipc",
+        "private",
+        "--cgroupns",
+        "private",
+        "--cpus",
+        &cpu,
+        "--memory",
+        &memory,
+        "--memory-swap",
+        &memory,
+        "--pids-limit",
+        &pids,
+        "--tmpfs",
+        &tmp,
+        "--shm-size",
+        "4m",
+        "--workdir",
+        "/workspace",
+        "--mount",
+        &mount,
+        "--no-healthcheck",
+        "--restart",
+        "no",
+        "--log-driver",
+        "none",
+        "--label",
+        &run,
+        "--label",
+        &owner,
+        "--label",
+        &snapshot,
+        "--label",
+        APP,
+        "--entrypoint",
+        &plan.executable,
+        &plan.image.reference,
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    args.extend(plan.arguments.iter().cloned());
+    Ok(args)
+}
+
+fn empty(value: &Value) -> bool {
+    value.is_null()
+        || value.as_array().is_some_and(Vec::is_empty)
+        || value.as_object().is_some_and(serde_json::Map::is_empty)
+}
+
+fn verify_config(
+    config: &Value,
+    plan: &ExecutionPlan,
+    payload: &Path,
+    image: &Value,
+) -> Result<(), IsolationError> {
+    let host = &config["HostConfig"];
+    let runtime = &config["Config"];
+    let limits = plan.limits;
+    let bytes = u64::from(limits.memory_mib) * MIB;
+    let mounts = config["Mounts"]
+        .as_array()
+        .filter(|items| items.len() == 1)
+        .ok_or(IsolationError::Configuration)?;
+    let mount = &mounts[0];
+    let specs = host["Mounts"]
+        .as_array()
+        .filter(|items| items.len() == 1)
+        .ok_or(IsolationError::Configuration)?;
+    let tmp = format!(
+        "rw,noexec,nosuid,nodev,size={},mode=1777",
+        u64::from(limits.tmp_mib) * MIB
+    );
+    let sec = serde_json::json!(["no-new-privileges=true"]);
+    if host["Privileged"] != false
+        || host["AutoRemove"] != false
+        || host["ReadonlyRootfs"] != true
+        || host["NetworkMode"] != "none"
+        || host["IpcMode"] != "private"
+        || host["CgroupnsMode"] != "private"
+        || host["PidMode"] != ""
+        || host["SecurityOpt"] != sec
+        || host["CapDrop"] != serde_json::json!(["ALL"])
+        || host["Memory"] != bytes
+        || host["MemorySwap"] != bytes
+        || host["NanoCpus"] != u64::from(limits.cpu_millis) * 1_000_000
+        || host["PidsLimit"] != limits.pids
+        || host["ShmSize"] != 4 * MIB
+        || host["Tmpfs"] != serde_json::json!({"/tmp": tmp})
+        || host["LogConfig"]["Type"] != "none"
+        || host["RestartPolicy"]["Name"] != "no"
+        || [
+            "Binds",
+            "Devices",
+            "DeviceRequests",
+            "DeviceCgroupRules",
+            "CapAdd",
+            "PortBindings",
+            "ExtraHosts",
+            "VolumesFrom",
+        ]
+        .iter()
+        .any(|key| !empty(&host[key]))
+        || mount["Type"] != "bind"
+        || mount["RW"] != false
+        || mount["Destination"] != "/workspace"
+        || !source_matches(mount["Source"].as_str(), payload)
+        || specs[0]["ReadOnly"] != true
+        || specs[0]["BindOptions"]["NonRecursive"] != true
+        || runtime["User"] != "65534:65534"
+        || runtime["WorkingDir"] != "/workspace"
+        || runtime["OpenStdin"] != false
+        || runtime["Tty"] != false
+        || runtime["Env"] != image["Config"]["Env"]
+        || runtime["Healthcheck"]["Test"] != serde_json::json!(["NONE"])
+        || runtime["Entrypoint"] != serde_json::json!([plan.executable])
+        || runtime["Cmd"] != serde_json::json!(plan.arguments)
+        || config["State"]["Status"] != "created"
+        || config["State"]["Running"] != false
+    {
+        return Err(IsolationError::Configuration);
+    }
+    Ok(())
+}
+
+fn source_matches(actual: Option<&str>, expected: &Path) -> bool {
+    let Some(actual) = actual else { return false };
+    let actual = actual.replace('\\', "/").to_lowercase();
+    let expected = expected.to_string_lossy().replace('\\', "/").to_lowercase();
+    if actual == expected {
+        return true;
+    }
+    let Some((drive, path)) = expected.split_once(":/") else {
+        return false;
+    };
+    ["/run/desktop/mnt/host/", "/host_mnt/"]
+        .into_iter()
+        .any(|prefix| actual == format!("{prefix}{drive}/{path}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mount_verification_does_not_accept_parent_or_adjacent_locations() {
+        let expected = Path::new(r"C:\fixture\files");
+        assert!(source_matches(
+            Some("/run/desktop/mnt/host/c/fixture/files"),
+            expected
+        ));
+        assert!(!source_matches(
+            Some("/run/desktop/mnt/host/c/fixture"),
+            expected
+        ));
+        assert!(!source_matches(
+            Some("/run/desktop/mnt/host/c/fixture/files-other"),
+            expected
+        ));
+    }
+
+    #[test]
+    fn incomplete_container_inspect_is_rejected() {
+        use crate::safety::{FixtureScenario, ProjectScope, ScopeKind, SnapshotIdentity};
+        let plan = ExecutionPlan::fixture(
+            ProjectScope {
+                id: ResourceId::new(),
+                kind: ScopeKind::Fixture,
+            },
+            SnapshotIdentity {
+                id: ResourceId::new(),
+                digest: "a".repeat(64),
+            },
+            FixtureScenario::Verify,
+        );
+        assert!(matches!(
+            verify_config(
+                &serde_json::json!({"HostConfig":{}}),
+                &plan,
+                Path::new("/missing"),
+                &Value::Null
+            ),
+            Err(IsolationError::Configuration)
+        ));
+    }
+}
