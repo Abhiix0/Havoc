@@ -402,6 +402,36 @@ impl Docker {
         self.finish(registry, id, operation).await
     }
 
+    pub(crate) async fn execute_runtime_stage(
+        &self,
+        registry: &Registry,
+        prepared: &crate::runtime::PreparedRuntime,
+        permit: &crate::runtime::AuthorizedRuntime,
+        fault: bool,
+        deadline: Instant,
+        cancel: &mut watch::Receiver<bool>,
+    ) -> FixtureResult {
+        let (id, tests) = prepared.target(fault);
+        let operation = self
+            .run_container(
+                registry,
+                Target {
+                    id,
+                    spec: (&tests).into(),
+                    deadline: Some(deadline),
+                },
+                cancel,
+                || {
+                    prepared
+                        .verify(registry, fault)
+                        .map_err(|_| IsolationError::Ownership)
+                },
+                || permit.revalidate().map_err(IsolationError::from),
+            )
+            .await;
+        self.finish(registry, id, operation).await
+    }
+
     async fn run_container(
         &self,
         registry: &Registry,
