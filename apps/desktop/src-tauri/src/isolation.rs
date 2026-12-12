@@ -1,0 +1,419 @@
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
+use havoc_core::{
+    isolation::{Docker, EngineStatus, FixtureResult},
+    project::ProjectRoot,
+    registry::{Registry, ensure_child},
+    safety::{AuthorizationState, Authorizations, ExecutionPlan, FixtureScenario, ResourceId},
+};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager, RunEvent, State, WebviewWindow, async_runtime};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+use tokio::sync::{Mutex, watch};
+
+const BUSY: &str = "Another isolation operation is in progress.";
+const STALE: &str = "This isolation plan is no longer current.";
+
+#[derive(Default)]
+pub struct IsolationState {
+    inner: Arc<Mutex<Lab>>,
+    exiting: AtomicBool,
+    exit_ready: AtomicBool,
+}
+
+#[derive(Default)]
+struct Lab {
+    registry: Option<Arc<Registry>>,
+    engine: Option<EngineStatus>,
+    issue: Option<String>,
+    prepared: Option<Prepared>,
+    active: Option<Active>,
+    result: Option<FixtureResult>,
+    approvals: Authorizations,
+    recovery_pending: bool,
+}
+
+struct Prepared {
+    record: ResourceId,
+    plan: ExecutionPlan,
+}
+
+struct Active {
+    plan: ResourceId,
+    cancel: watch::Sender<bool>,
+    done: watch::Receiver<bool>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct View {
+    engine: Option<EngineStatus>,
+    issue: Option<String>,
+    plan: Option<ExecutionPlan>,
+    authorization: AuthorizationState,
+    running: Option<ResourceId>,
+    result: Option<FixtureResult>,
+    recovery_pending: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlanRequest {
+    id: ResourceId,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FixtureRequest {
+    scenario: FixtureScenario,
+}
+
+impl Lab {
+    fn current(&self, id: ResourceId) -> Result<&Prepared, String> {
+        self.prepared
+            .as_ref()
+            .filter(|p| p.plan.id == id)
+            .ok_or_else(|| STALE.into())
+    }
+
+    fn view(&self) -> Result<View, String> {
+        let plan = self.prepared.as_ref().map(|p| &p.plan);
+        let authorization = plan
+            .map(|p| self.approvals.state(p.id))
+            .transpose()
+            .map_err(|e| e.to_string())?
+            .unwrap_or(AuthorizationState::Required);
+        Ok(View {
+            engine: self.engine.clone(),
+            issue: self.issue.clone(),
+            plan: plan.cloned(),
+            authorization,
+            running: self.active.as_ref().map(|r| r.plan),
+            result: self.result.clone(),
+            recovery_pending: self.recovery_pending,
+        })
+    }
+
+    async fn reconcile(&mut self, app: &AppHandle) -> Result<(), String> {
+        if self.active.is_some() {
+            return Err(BUSY.into());
+        }
+        self.recovery_pending = true;
+        let registry = match &self.registry {
+            Some(registry) => Arc::clone(registry),
+            None => {
+                let base = app
+                    .path()
+                    .app_local_data_dir()
+                    .map_err(|_| "Local isolation storage is unavailable.")?;
+                let registry = async_runtime::spawn_blocking(move || {
+                    let parent = base
+                        .parent()
+                        .ok_or("Local isolation storage is unavailable.")?;
+                    let name = base
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .ok_or("Invalid isolation storage location.")?;
+                    let root = ProjectRoot::open(parent)
+                        .map_err(|_| "Local isolation storage is unavailable.")?;
+                    let path = ensure_child(&root, name).map_err(|e| e.to_string())?;
+                    let path = ensure_child(
+                        &ProjectRoot::open(&path)
+                            .map_err(|_| "Local isolation storage is unavailable.")?,
+                        "isolation-v1",
+                    )
+                    .map_err(|e| e.to_string())?;
+                    Registry::open(&path)
+                        .map(Arc::new)
+                        .map_err(|e| e.to_string())
+                })
+                .await
+                .map_err(|_| "Could not initialize isolation storage.")??;
+                self.registry = Some(Arc::clone(&registry));
+                registry
+            }
+        };
+        self.prepared = None;
+        self.engine = None;
+        let pending = registry.pending().map_err(|e| e.to_string())?;
+        let mut docker = None;
+        for record in pending {
+            if record.runtime_intent {
+                if docker.is_none() {
+                    docker = Some(Docker::open(&registry).map_err(|e| e.to_string())?);
+                }
+                if let Some(provider) = &docker {
+                    provider
+                        .recover(&registry, record.id)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                }
+            } else {
+                registry
+                    .cleanup_prepared(record.id)
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        self.recovery_pending = false;
+        let provider = match docker {
+            Some(provider) => provider,
+            None => Docker::open(&registry).map_err(|e| e.to_string())?,
+        };
+        self.engine = Some(provider.status().await.map_err(|e| e.to_string())?);
+        Ok(())
+    }
+}
+
+#[tauri::command]
+pub async fn isolation_status(state: State<'_, IsolationState>) -> Result<View, String> {
+    state.inner.lock().await.view()
+}
+
+#[tauri::command]
+pub async fn recover_isolation(
+    app: AppHandle,
+    state: State<'_, IsolationState>,
+) -> Result<View, String> {
+    if state.exiting.load(Ordering::Acquire) {
+        return Err(BUSY.into());
+    }
+    let mut lab = state.inner.lock().await;
+    if lab.active.is_some() {
+        return Err(BUSY.into());
+    }
+    lab.issue = lab.reconcile(&app).await.err();
+    lab.view()
+}
+
+#[tauri::command]
+pub async fn prepare_isolation(
+    request: FixtureRequest,
+    state: State<'_, IsolationState>,
+) -> Result<View, String> {
+    let mut lab = state.inner.lock().await;
+    if state.exiting.load(Ordering::Acquire) || lab.active.is_some() {
+        return Err(BUSY.into());
+    }
+    if lab.engine.is_none() || lab.recovery_pending {
+        return Err("Verify isolation prerequisites and cleanup first.".into());
+    }
+    let registry = lab
+        .registry
+        .clone()
+        .ok_or("Local isolation storage is unavailable.")?;
+    let previous = lab.prepared.take();
+    lab.result = None;
+    let prepared = async_runtime::spawn_blocking(move || {
+        if let Some(previous) = previous {
+            registry
+                .cleanup_prepared(previous.record)
+                .map_err(|e| e.to_string())?;
+        }
+        let record = registry.reserve().map_err(|e| e.to_string())?;
+        let snapshot = registry
+            .snapshots()
+            .create_fixture(record.snapshot, record.owner)
+            .map_err(|e| e.to_string())?;
+        registry.prepared(record.id).map_err(|e| e.to_string())?;
+        Ok::<_, String>(Prepared {
+            record: record.id,
+            plan: ExecutionPlan::fixture(snapshot.scope, snapshot.identity, request.scenario),
+        })
+    })
+    .await
+    .map_err(|_| "Snapshot preparation was interrupted.")?;
+    match prepared {
+        Ok(prepared) => {
+            lab.prepared = Some(prepared);
+            lab.issue = None;
+        }
+        Err(error) => {
+            lab.issue = Some(error);
+            lab.recovery_pending = true;
+        }
+    }
+    lab.view()
+}
+
+#[tauri::command]
+pub async fn authorize_isolation(
+    request: PlanRequest,
+    window: WebviewWindow,
+    state: State<'_, IsolationState>,
+) -> Result<View, String> {
+    let lab = state.inner.lock().await;
+    if state.exiting.load(Ordering::Acquire) || lab.active.is_some() {
+        return Err(BUSY.into());
+    }
+    let plan = lab.current(request.id)?.plan.clone();
+    plan.validate().map_err(|e| e.to_string())?;
+    let message = format!(
+        "Approve one run of the HAVOC-owned fixture?\n\nPlan: {}\nProject: {}\nSnapshot: {}\nSnapshot SHA-256: {}\nImage: {}\nExecutable: {}\nArguments: {:?}\nNetwork: Disabled\nCPU: {} millicores, memory: {} MiB, processes: {}, temporary storage: {} MiB\nTimeout: {} ms, output per stream: {} bytes",
+        plan.id,
+        plan.scope.id,
+        plan.snapshot.id,
+        plan.snapshot.digest,
+        plan.image.reference,
+        plan.executable,
+        plan.arguments,
+        plan.limits.cpu_millis,
+        plan.limits.memory_mib,
+        plan.limits.pids,
+        plan.limits.tmp_mib,
+        plan.limits.timeout_ms,
+        plan.limits.output_bytes
+    );
+    let accepted = async_runtime::spawn_blocking(move || {
+        window
+            .dialog()
+            .message(message)
+            .title("Authorize isolated HAVOC fixture")
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancel)
+            .parent(&window)
+            .blocking_show()
+    })
+    .await
+    .map_err(|_| "Native authorization is unavailable.")?;
+    if accepted && !state.exiting.load(Ordering::Acquire) {
+        lab.approvals
+            .record_native_approval(&plan)
+            .map_err(|e| e.to_string())?;
+    }
+    lab.view()
+}
+
+#[tauri::command]
+pub async fn start_isolation(
+    request: PlanRequest,
+    state: State<'_, IsolationState>,
+) -> Result<View, String> {
+    let mut lab = state.inner.lock().await;
+    if state.exiting.load(Ordering::Acquire) || lab.active.is_some() {
+        return Err(BUSY.into());
+    }
+    let prepared = lab.current(request.id)?;
+    let record = prepared.record;
+    let permit = lab
+        .approvals
+        .consume(&prepared.plan)
+        .map_err(|e| e.to_string())?;
+    let registry = lab
+        .registry
+        .clone()
+        .ok_or("Local isolation storage is unavailable.")?;
+    let docker = Docker::open(&registry).map_err(|e| e.to_string())?;
+    let (cancel, requests) = watch::channel(false);
+    let (finished, done) = watch::channel(false);
+    lab.active = Some(Active {
+        plan: request.id,
+        cancel,
+        done,
+    });
+    let inner = Arc::clone(&state.inner);
+    async_runtime::spawn(async move {
+        let result = docker.execute(&registry, record, permit, requests).await;
+        let mut lab = inner.lock().await;
+        lab.recovery_pending = !result.cleanup_verified;
+        lab.result = Some(result);
+        lab.active = None;
+        lab.prepared = None;
+        finished.send_replace(true);
+    });
+    lab.view()
+}
+
+#[tauri::command]
+pub async fn cancel_isolation(
+    request: PlanRequest,
+    state: State<'_, IsolationState>,
+) -> Result<View, String> {
+    let lab = state.inner.lock().await;
+    let active = lab
+        .active
+        .as_ref()
+        .filter(|run| run.plan == request.id)
+        .ok_or(STALE)?;
+    active.cancel.send_replace(true);
+    lab.view()
+}
+
+pub fn reconcile_on_startup(app: &tauri::App) {
+    let app = app.handle().clone();
+    let inner = Arc::clone(&app.state::<IsolationState>().inner);
+    async_runtime::spawn(async move {
+        let mut lab = inner.lock().await;
+        if lab.registry.is_none()
+            && !app
+                .state::<IsolationState>()
+                .exiting
+                .load(Ordering::Acquire)
+        {
+            lab.issue = lab.reconcile(&app).await.err();
+        }
+    });
+}
+
+pub fn intercept_exit(app: &AppHandle, event: &RunEvent) -> bool {
+    let RunEvent::ExitRequested { api, code, .. } = event else {
+        return false;
+    };
+    let state = app.state::<IsolationState>();
+    if state.exit_ready.load(Ordering::Acquire) {
+        return false;
+    }
+    api.prevent_exit();
+    if state.exiting.swap(true, Ordering::AcqRel) {
+        return true;
+    }
+    let app = app.clone();
+    let inner = Arc::clone(&state.inner);
+    let code = code.unwrap_or(0);
+    async_runtime::spawn(async move {
+        let done = {
+            let mut lab = inner.lock().await;
+            if let Some(active) = &lab.active {
+                active.cancel.send_replace(true);
+                Some(active.done.clone())
+            } else {
+                if let (Some(prepared), Some(registry)) = (lab.prepared.take(), &lab.registry) {
+                    let _ = registry.cleanup_prepared(prepared.record);
+                }
+                None
+            }
+        };
+        if let Some(mut done) = done {
+            let _ = done.wait_for(|completed| *completed).await;
+        }
+        app.state::<IsolationState>()
+            .exit_ready
+            .store(true, Ordering::Release);
+        app.exit(code);
+    });
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_stale_plans_and_unexpected_execution_fields() {
+        let id = ResourceId::new();
+        assert!(Lab::default().current(id).is_err());
+        assert!(
+            serde_json::from_value::<PlanRequest>(serde_json::json!({"id": id, "approved": true}))
+                .is_err()
+        );
+        assert!(
+            serde_json::from_str::<FixtureRequest>(
+                r#"{"scenario":"verify","command":"arbitrary"}"#
+            )
+            .is_err()
+        );
+        assert!(serde_json::from_str::<FixtureRequest>(r#"{"scenario":"imported"}"#).is_err());
+    }
+}

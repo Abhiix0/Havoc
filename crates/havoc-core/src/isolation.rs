@@ -61,7 +61,7 @@ pub enum IsolationError {
     Snapshot(#[from] SnapshotError),
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct EngineStatus {
     pub version: String,
     pub image: &'static str,
@@ -77,7 +77,7 @@ pub enum Outcome {
     Rejected,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FixtureResult {
     pub outcome: Outcome,
@@ -323,7 +323,7 @@ impl Docker {
         )?;
         let frame = tokio::select! {
             frame = run.wait() => frame,
-            _ = cancel.wait_for(|ready| *ready) => { run.cancel(); run.wait().await }
+            _ = async { let _ = cancel.wait_for(|ready| *ready).await; } => { run.cancel(); run.wait().await }
         };
         self.classify(&record, &container_id, frame).await
     }

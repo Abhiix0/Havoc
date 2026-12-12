@@ -2,6 +2,7 @@
 
 use std::process::ExitCode;
 
+mod isolation;
 mod lab;
 mod project;
 
@@ -18,7 +19,12 @@ fn main() -> ExitCode {
     let desktop = tauri::Builder::default()
         .manage(project::ProjectState::default())
         .manage(lab::LabState::default())
+        .manage(isolation::IsolationState::default())
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            isolation::reconcile_on_startup(app);
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_app_info,
             project::open_project,
@@ -28,12 +34,22 @@ fn main() -> ExitCode {
             lab::start_lab_fixture,
             lab::get_lab_run,
             lab::cancel_lab_run,
+            isolation::isolation_status,
+            isolation::recover_isolation,
+            isolation::prepare_isolation,
+            isolation::authorize_isolation,
+            isolation::start_isolation,
+            isolation::cancel_isolation,
         ])
         .build(tauri::generate_context!());
 
     match desktop {
         Ok(app) => {
-            app.run(lab::on_event);
+            app.run(|app, event| {
+                if !isolation::intercept_exit(app, &event) {
+                    lab::on_event(app, event);
+                }
+            });
             ExitCode::SUCCESS
         }
         Err(error) => {

@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
 
+vi.mock("./SafetyLab", () => ({ SafetyLab: () => null }));
 vi.mock("./ExecutionLab", () => ({ ExecutionLab: () => null }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const invokeMock = vi.mocked(invoke);

@@ -9,6 +9,12 @@ fn main() {
             "start_lab_fixture",
             "get_lab_run",
             "cancel_lab_run",
+            "isolation_status",
+            "recover_isolation",
+            "prepare_isolation",
+            "authorize_isolation",
+            "start_isolation",
+            "cancel_isolation",
         ]),
     ))
     .expect("failed to configure the HAVOC Tauri build");

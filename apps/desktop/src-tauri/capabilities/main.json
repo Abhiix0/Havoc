@@ -11,6 +11,12 @@
     "allow-list-lab-fixtures",
     "allow-start-lab-fixture",
     "allow-get-lab-run",
-    "allow-cancel-lab-run"
+    "allow-cancel-lab-run",
+    "allow-isolation-status",
+    "allow-recover-isolation",
+    "allow-prepare-isolation",
+    "allow-authorize-isolation",
+    "allow-start-isolation",
+    "allow-cancel-isolation"
   ]
 }

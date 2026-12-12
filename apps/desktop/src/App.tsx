@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { getAppInfo, type AppInfo } from "./ipc";
 import { ProjectExplorer } from "./ProjectExplorer";
 import { ExecutionLab } from "./ExecutionLab";
+import { SafetyLab } from "./SafetyLab";
 
 type Connection =
   | { status: "loading" }
@@ -59,6 +60,7 @@ export function App() {
 
         <ProjectExplorer />
         <ExecutionLab />
+        <SafetyLab />
 
         <section className="backend" aria-labelledby="backend-heading">
           <h2 id="backend-heading">Backend information</h2>

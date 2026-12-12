@@ -116,3 +116,17 @@ export function getLabRun(id: number): Promise<LabSnapshot> {
 export function cancelLabRun(id: number): Promise<LabSnapshot> {
   return readLabRun("cancel_lab_run", id);
 }
+import { isIsolationView, type IsolationScenario, type IsolationView } from "./isolationContract";
+
+async function readIsolation(command: string, request?: { id: string } | { scenario: IsolationScenario }): Promise<IsolationView> {
+  const response = await invoke<unknown>(command, request ? { request } : undefined);
+  if (!isIsolationView(response)) throw new Error("Unexpected isolation response.");
+  return response;
+}
+
+export const isolationStatus = () => readIsolation("isolation_status");
+export const recoverIsolation = () => readIsolation("recover_isolation");
+export const prepareIsolation = (scenario: IsolationScenario) => readIsolation("prepare_isolation", { scenario });
+export const authorizeIsolation = (id: string) => readIsolation("authorize_isolation", { id });
+export const startIsolation = (id: string) => readIsolation("start_isolation", { id });
+export const cancelIsolation = (id: string) => readIsolation("cancel_isolation", { id });
