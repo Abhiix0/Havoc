@@ -44,6 +44,7 @@ pub mod mutation_plan;
 pub mod mutation_results;
 pub mod mutation_run;
 pub mod registry;
+pub mod runtime;
 pub mod safety;
 pub mod snapshot;
 pub mod source;
