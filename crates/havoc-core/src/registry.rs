@@ -187,6 +187,15 @@ impl Registry {
     }
 
     pub fn reserve(&self) -> Result<Record, RegistryError> {
+        self.reserve_batch(1)?
+            .pop()
+            .ok_or(RegistryError::Unavailable)
+    }
+
+    pub(crate) fn reserve_batch(&self, count: usize) -> Result<Vec<Record>, RegistryError> {
+        if !(1..=7).contains(&count) {
+            return Err(RegistryError::Unavailable);
+        }
         let mut db = self.db()?;
         let tx = db.transaction()?;
         let pending: bool = tx.query_row(
@@ -197,20 +206,22 @@ impl Registry {
         if pending {
             return Err(RegistryError::Pending);
         }
-        let record = Record {
-            id: ResourceId::new(),
-            owner: ResourceId::new(),
-            snapshot: ResourceId::new(),
-            stage: Stage::Intent,
-            created_at: SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .ok()
-                .and_then(|elapsed| i64::try_from(elapsed.as_secs()).ok())
-                .ok_or(RegistryError::Unavailable)?,
-            runtime_intent: false,
-            container_id: None,
-        };
-        tx.execute(
+        let mut records = Vec::with_capacity(count);
+        for _ in 0..count {
+            let record = Record {
+                id: ResourceId::new(),
+                owner: ResourceId::new(),
+                snapshot: ResourceId::new(),
+                stage: Stage::Intent,
+                created_at: SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .ok()
+                    .and_then(|elapsed| i64::try_from(elapsed.as_secs()).ok())
+                    .ok_or(RegistryError::Unavailable)?,
+                runtime_intent: false,
+                container_id: None,
+            };
+            tx.execute(
             "INSERT INTO records(id,owner,snapshot,stage,created_at) VALUES(?1,?2,?3,'intent',?4)",
             params![
                 record.id.to_string(),
@@ -219,9 +230,11 @@ impl Registry {
                 record.created_at
             ],
         )?;
+            records.push(record);
+        }
         tx.execute("DELETE FROM records WHERE stage='cleaned' AND id NOT IN (SELECT id FROM records WHERE stage='cleaned' ORDER BY created_at DESC,id DESC LIMIT 64)", [])?;
         tx.commit()?;
-        Ok(record)
+        Ok(records)
     }
 
     pub fn get(&self, id: ResourceId) -> Result<Record, RegistryError> {

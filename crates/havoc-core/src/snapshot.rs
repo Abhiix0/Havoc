@@ -163,6 +163,37 @@ impl SnapshotStore {
         })
     }
 
+    pub(crate) fn create_owned_payload(
+        &self,
+        id: ResourceId,
+        owner: ResourceId,
+        scope: ProjectScope,
+        files: &[(&str, &[u8])],
+    ) -> Result<Snapshot, SnapshotError> {
+        let inventory = fixture_inventory(files)?;
+        self.create(id, owner, scope, |payload| {
+            for &(name, bytes) in files {
+                let mut file =
+                    payload.open_with(name, OpenOptions::new().write(true).create_new(true))?;
+                file.write_all(bytes)?;
+                file.sync_all()?;
+            }
+            Ok(inventory)
+        })
+    }
+
+    pub(crate) fn owned_payload(
+        &self,
+        id: ResourceId,
+        owner: ResourceId,
+    ) -> Result<(Snapshot, PathBuf), SnapshotError> {
+        let snapshot = self.verify(id, owner)?;
+        Ok((
+            snapshot,
+            self.0.canonical_path().join(id.to_string()).join(PAYLOAD),
+        ))
+    }
+
     fn create(
         &self,
         id: ResourceId,
@@ -283,6 +314,38 @@ fn owner_marker(
         return Err(SnapshotError::Ownership);
     }
     Ok(marker)
+}
+
+pub(crate) fn expected_payload(
+    id: ResourceId,
+    scope: ProjectScope,
+    files: &[(&str, &[u8])],
+) -> Result<SnapshotIdentity, SnapshotError> {
+    identity(id, scope, &fixture_inventory(files)?)
+}
+
+fn fixture_inventory(files: &[(&str, &[u8])]) -> Result<Inventory, SnapshotError> {
+    if !(1..=4).contains(&files.len()) {
+        return Err(SnapshotError::Limit);
+    }
+    let mut inventory = Inventory::default();
+    let mut names = std::collections::BTreeSet::new();
+    for &(name, bytes) in files {
+        let key = portable_key(name)?;
+        if excluded(&key).is_some() || !names.insert(key) {
+            return Err(SnapshotError::UnsafeName);
+        }
+        if bytes.len() as u64 > MAX_FILE {
+            return Err(SnapshotError::Limit);
+        }
+        inventory.files.push(FileRecord {
+            path: name.to_owned(),
+            sha256: format!("{:x}", Sha256::digest(bytes)),
+            bytes: bytes.len() as u64,
+        });
+    }
+    inventory.files.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(inventory)
 }
 
 fn identity(
