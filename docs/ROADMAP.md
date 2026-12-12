@@ -6,12 +6,14 @@
 
 **Phase 02 status:** Complete on Windows x64. Native directory selection, read-only discovery, project switching and the Rust and frontend quality gates passed.
 
+**Phase 03 status:** Complete on Windows x64. Native fixtures, bounded output and process-tree cleanup passed verification. Owner acceptance is pending.
+
 | Phase | Name | Objective | Major deliverables | Dependencies | Exit criteria |
 |---|---|---|---|---|---|
 | 00 | Rebirth | Preserve v1 and establish product direction | Recovery tag, migration commits, historical archive, fixture and canonical docs | Existing Git repository | Original history retrievable, integrity checks pass and tree is clean |
 | 01 | Foundation | Make the selected stack buildable | Minimal core and desktop entry points, development checks | 00 | Reproducible build, passing quality gates and verified native Rust IPC |
 | 02 | Project Intelligence | Inspect projects without execution | Manifest discovery, ecosystem and test-command candidates | 01 | Supported projects recognized and unsupported input reported |
-| 03 | Execution Engine | Manage authorized project commands | Async command supervision, captured output, timeouts and cancellation | 01, 02 | Managed runs demonstrate correct termination and bounded output in controlled tests |
+| 03 | Execution Engine | Supervise HAVOC-owned fixture processes | Bounded output, timeouts, cancellation, Windows Job Object cleanup and restricted desktop controls | 01, 02 | Managed runs demonstrate correct termination and bounded output in controlled tests |
 | 04 | Isolation and Safety | Enforce experiment boundaries | Snapshot protection, authorization, network and resource policies, cleanup | 03 | Safety tests demonstrate original files are preserved and out-of-scope operations are blocked |
 | 05 | Source Code Chaos | Evaluate resilience to source changes | Syntax-aware operators, snapshot diffs and baseline/mutated test results | 02, 04 | Supported operators produce traceable results on authorized fixture runs |
 | 06 | Runtime Chaos | Observe behavior under bounded failures | Dependency fault and managed-process adapters, restoration evidence | 04 | Fault activation, cancellation and cleanup are verified |
