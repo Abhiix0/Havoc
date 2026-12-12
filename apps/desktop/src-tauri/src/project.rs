@@ -150,6 +150,20 @@ pub async fn refresh_project(
 }
 
 #[tauri::command]
+pub async fn discover_project_mutations(
+    state: State<'_, ProjectState>,
+) -> Result<Option<havoc_core::mutation::Discovery>, ProjectError> {
+    let operation = state.begin()?;
+    let root = operation.selected()?;
+    async_runtime::spawn_blocking(move || {
+        let report = havoc_core::mutation::discover(&root);
+        Ok(operation.is_current()?.then_some(report))
+    })
+    .await
+    .map_err(|_| ProjectError::InspectionFailed)?
+}
+
+#[tauri::command]
 pub fn close_project(state: State<'_, ProjectState>) -> Result<(), ProjectError> {
     state.close()
 }

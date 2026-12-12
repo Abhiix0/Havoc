@@ -40,6 +40,14 @@ fn main() -> ExitCode {
             isolation::authorize_isolation,
             isolation::start_isolation,
             isolation::cancel_isolation,
+            project::discover_project_mutations,
+            isolation::mutations::list_mutation_fixtures,
+            isolation::mutations::mutation_status,
+            isolation::mutations::prepare_mutation,
+            isolation::mutations::discard_mutation,
+            isolation::mutations::authorize_mutation,
+            isolation::mutations::start_mutation,
+            isolation::mutations::cancel_mutation,
         ])
         .build(tauri::generate_context!());
 

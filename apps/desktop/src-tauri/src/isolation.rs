@@ -1,3 +1,5 @@
+pub mod mutations;
+
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -33,6 +35,7 @@ struct Lab {
     result: Option<FixtureResult>,
     approvals: Authorizations,
     recovery_pending: bool,
+    mutations: mutations::MutationLab,
 }
 
 struct Prepared {
@@ -40,7 +43,14 @@ struct Prepared {
     plan: ExecutionPlan,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ActiveKind {
+    Isolation,
+    Mutation,
+}
+
 struct Active {
+    kind: ActiveKind,
     plan: ResourceId,
     cancel: watch::Sender<bool>,
     done: watch::Receiver<bool>,
@@ -90,14 +100,18 @@ impl Lab {
             issue: self.issue.clone(),
             plan: plan.cloned(),
             authorization,
-            running: self.active.as_ref().map(|r| r.plan),
+            running: self
+                .active
+                .as_ref()
+                .filter(|run| run.kind == ActiveKind::Isolation)
+                .map(|r| r.plan),
             result: self.result.clone(),
             recovery_pending: self.recovery_pending,
         })
     }
 
     async fn reconcile(&mut self, app: &AppHandle) -> Result<(), String> {
-        if self.active.is_some() {
+        if self.active.is_some() || self.mutations.prepared.is_some() {
             return Err(BUSY.into());
         }
         self.recovery_pending = true;
@@ -180,7 +194,7 @@ pub async fn recover_isolation(
         return Err(BUSY.into());
     }
     let mut lab = state.inner.lock().await;
-    if lab.active.is_some() {
+    if lab.active.is_some() || lab.mutations.prepared.is_some() {
         return Err(BUSY.into());
     }
     lab.issue = lab.reconcile(&app).await.err();
@@ -194,6 +208,9 @@ pub async fn prepare_isolation(
 ) -> Result<View, String> {
     let mut lab = state.inner.lock().await;
     if state.exiting.load(Ordering::Acquire) || lab.active.is_some() {
+        return Err(BUSY.into());
+    }
+    if lab.mutations.prepared.is_some() {
         return Err(BUSY.into());
     }
     if lab.engine.is_none() || lab.recovery_pending {
@@ -265,7 +282,7 @@ pub async fn authorize_isolation(
         plan.limits.timeout_ms,
         plan.limits.output_bytes
     );
-    let accepted = confirm_fixture(window, message).await?;
+    let accepted = confirm_plan(window, "Authorize isolated HAVOC fixture", message).await?;
     if accepted && !state.exiting.load(Ordering::Acquire) {
         lab.approvals
             .record_native_approval(&plan)
@@ -275,16 +292,17 @@ pub async fn authorize_isolation(
 }
 
 #[cfg(windows)]
-async fn confirm_fixture(window: WebviewWindow, message: String) -> Result<bool, String> {
+async fn confirm_plan(
+    window: WebviewWindow,
+    caption: &'static str,
+    message: String,
+) -> Result<bool, String> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         IDOK, MB_DEFBUTTON2, MB_ICONWARNING, MB_OKCANCEL, MessageBoxW,
     };
 
     const ERROR: &str = "Native authorization is unavailable.";
-    let caption: Vec<u16> = "Authorize isolated HAVOC fixture"
-        .encode_utf16()
-        .chain([0])
-        .collect();
+    let caption: Vec<u16> = caption.encode_utf16().chain([0]).collect();
     let message: Vec<u16> = message.encode_utf16().chain([0]).collect();
     let (send, answer) = tokio::sync::oneshot::channel();
     let owner = window.clone();
@@ -315,7 +333,11 @@ async fn confirm_fixture(window: WebviewWindow, message: String) -> Result<bool,
 }
 
 #[cfg(not(windows))]
-async fn confirm_fixture(_window: WebviewWindow, _message: String) -> Result<bool, String> {
+async fn confirm_plan(
+    _window: WebviewWindow,
+    _caption: &'static str,
+    _message: String,
+) -> Result<bool, String> {
     Err("Native isolation authorization requires Windows.".into())
 }
 
@@ -343,6 +365,7 @@ pub async fn start_isolation(
     let (finished, done) = watch::channel(false);
     lab.active = Some(Active {
         plan: request.id,
+        kind: ActiveKind::Isolation,
         cancel,
         done,
     });
@@ -368,7 +391,7 @@ pub async fn cancel_isolation(
     let active = lab
         .active
         .as_ref()
-        .filter(|run| run.plan == request.id)
+        .filter(|run| run.kind == ActiveKind::Isolation && run.plan == request.id)
         .ok_or(STALE)?;
     active.cancel.send_replace(true);
     lab.view()
@@ -412,8 +435,15 @@ pub fn intercept_exit(app: &AppHandle, event: &RunEvent) -> bool {
                 active.cancel.send_replace(true);
                 Some(active.done.clone())
             } else {
-                if let (Some(prepared), Some(registry)) = (lab.prepared.take(), &lab.registry) {
-                    let _ = registry.cleanup_prepared(prepared.record);
+                let prepared = lab.prepared.take();
+                let mutation = lab.mutations.prepared.take();
+                if let Some(registry) = &lab.registry {
+                    if let Some(prepared) = prepared {
+                        let _ = registry.cleanup_prepared(prepared.record);
+                    }
+                    if let Some(plan) = mutation {
+                        let _ = plan.discard(registry);
+                    }
                 }
                 None
             }

@@ -1,11 +1,13 @@
+import { useEffect } from "react";
 import { ProjectIntelligence } from "./ProjectIntelligence";
 import type { ProjectReport } from "./projectContract";
 import { useProject } from "./useProject";
 
-export function ProjectExplorer() {
+export function ProjectExplorer({ onSelection }: { onSelection?: (report: ProjectReport | null) => void }) {
   const { state, open, refresh, close } = useProject();
   const busy = state.status === "opening" || state.status === "refreshing" || state.status === "closing";
   const report = state.report;
+  useEffect(() => { onSelection?.(report); }, [onSelection, report]);
 
   return (
     <section className="project-explorer" aria-labelledby="explorer-heading">

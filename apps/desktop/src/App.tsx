@@ -3,6 +3,8 @@ import { getAppInfo, type AppInfo } from "./ipc";
 import { ProjectExplorer } from "./ProjectExplorer";
 import { ExecutionLab } from "./ExecutionLab";
 import { SafetyLab } from "./SafetyLab";
+import { MutationLab } from "./MutationLab";
+import type { ProjectReport } from "./projectContract";
 
 type Connection =
   | { status: "loading" }
@@ -12,6 +14,7 @@ type Connection =
 export function App() {
   const [connection, setConnection] = useState<Connection>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
+  const [project, setProject] = useState<ProjectReport | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -58,9 +61,10 @@ export function App() {
         <h1>Welcome to HAVOC</h1>
         <p>Inspect a local project and see where its test and runtime candidates come from.</p>
 
-        <ProjectExplorer />
+        <ProjectExplorer onSelection={setProject} />
         <ExecutionLab />
         <SafetyLab />
+        <MutationLab project={project} />
 
         <section className="backend" aria-labelledby="backend-heading">
           <h2 id="backend-heading">Backend information</h2>

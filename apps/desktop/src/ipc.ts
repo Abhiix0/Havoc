@@ -1,5 +1,6 @@
 import { isFixtureOptions, isLabSnapshot, type FixtureOption, type LabSnapshot, type Scenario } from "./executionContract";
 import { invoke } from "@tauri-apps/api/core";
+import { isFixtureOptions as isMutationFixtureOptions, isMutationDiscovery, isMutationView, type Discovery, type Fixture, type FixtureOption as MutationFixtureOption, type MutationView } from "./mutationContract";
 import { isProjectReport, type ProjectReport } from "./projectContract";
 
 export interface AppInfo {
@@ -130,3 +131,29 @@ export const prepareIsolation = (scenario: IsolationScenario) => readIsolation("
 export const authorizeIsolation = (id: string) => readIsolation("authorize_isolation", { id });
 export const startIsolation = (id: string) => readIsolation("start_isolation", { id });
 export const cancelIsolation = (id: string) => readIsolation("cancel_isolation", { id });
+
+export async function discoverProjectMutations(): Promise<Discovery | null> {
+  const response = await invoke<unknown>("discover_project_mutations");
+  if (response === null) return null;
+  if (!isMutationDiscovery(response)) throw new Error("Unexpected project mutation discovery.");
+  return response;
+}
+
+export async function listMutationFixtures(): Promise<MutationFixtureOption[]> {
+  const response = await invoke<unknown>("list_mutation_fixtures");
+  if (!isMutationFixtureOptions(response)) throw new Error("Unexpected mutation fixture options.");
+  return response;
+}
+
+async function readMutation(command: string, request?: { id: string } | { fixture: Fixture; selected: string[] }): Promise<MutationView> {
+  const response = await invoke<unknown>(command, request ? { request } : undefined);
+  if (!isMutationView(response)) throw new Error("Unexpected mutation response.");
+  return response;
+}
+
+export const mutationStatus = () => readMutation("mutation_status");
+export const prepareMutation = (fixture: Fixture, selected: string[]) => readMutation("prepare_mutation", { fixture, selected });
+export const authorizeMutation = (id: string) => readMutation("authorize_mutation", { id });
+export const startMutation = (id: string) => readMutation("start_mutation", { id });
+export const cancelMutation = (id: string) => readMutation("cancel_mutation", { id });
+export const discardMutation = (id: string) => readMutation("discard_mutation", { id });

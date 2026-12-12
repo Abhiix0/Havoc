@@ -215,6 +215,42 @@ impl Plan {
         self.id
     }
 
+    pub fn mutant_count(&self) -> usize {
+        self.mutants.len()
+    }
+
+    pub fn confirmation_text(&self) -> String {
+        use std::fmt::Write;
+        let limits = self.tests.limits;
+        let mut text = format!(
+            "Authorize one {:?} fixture batch?\nPlan {} / fixture scope {}\nBaseline {} (SHA-256 {})\nImage {}\nCommand {} {:?}\nNetwork disabled. {} millicores, {} MiB memory, {} processes, {} MiB temporary storage.\n{} ms and {} bytes per stream per test. Up to {} mutants, {} ms for the batch.\n",
+            self.fixture,
+            self.id,
+            self.scope.id,
+            self.baseline.id,
+            self.baseline.digest,
+            self.tests.image.reference,
+            self.tests.executable,
+            self.tests.arguments,
+            limits.cpu_millis,
+            limits.memory_mib,
+            limits.pids,
+            limits.tmp_mib,
+            limits.timeout_ms,
+            limits.output_bytes,
+            self.max_mutants,
+            self.max_total_ms,
+        );
+        for mutant in &self.mutants {
+            let _ = writeln!(
+                text,
+                "Edit {}\nSnapshot {} (SHA-256 {})",
+                mutant.diff.mutation.id, mutant.snapshot.id, mutant.snapshot.digest
+            );
+        }
+        text
+    }
+
     pub fn prepare(
         registry: &Registry,
         fixture: Fixture,

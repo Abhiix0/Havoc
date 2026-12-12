@@ -17,6 +17,14 @@
     "allow-prepare-isolation",
     "allow-authorize-isolation",
     "allow-start-isolation",
-    "allow-cancel-isolation"
+    "allow-cancel-isolation",
+    "allow-discover-project-mutations",
+    "allow-list-mutation-fixtures",
+    "allow-mutation-status",
+    "allow-prepare-mutation",
+    "allow-discard-mutation",
+    "allow-authorize-mutation",
+    "allow-start-mutation",
+    "allow-cancel-mutation"
   ]
 }
