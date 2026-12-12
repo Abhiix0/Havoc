@@ -205,3 +205,25 @@ async fn cancellation_before_or_between_stages_never_starts_unapproved_work() {
         assert!(report.cleanup_verified && registry.pending().unwrap().is_empty());
     }
 }
+
+#[test]
+fn failed_cleanup_retains_test_registry_and_blocks_reuse() {
+    // The outer directory only contains this simulated intent. No create was sent.
+    let outer = tempfile::tempdir().unwrap();
+    let store = support::TestStore::from_temp(tempfile::tempdir_in(outer.path()).unwrap());
+    let path = store.path().to_owned();
+    let registry = Registry::open(&path).unwrap();
+    let record = registry.reserve().unwrap();
+    registry.prepared(record.id).unwrap();
+    registry.creating(record.id).unwrap();
+    assert!(registry.cleanup_prepared(record.id).is_err());
+    drop(registry);
+    drop(store);
+
+    let reopened = Registry::open(&path).unwrap();
+    assert_eq!(
+        reopened.get(record.id).unwrap().stage,
+        Stage::RecoveryRequired
+    );
+    assert!(reopened.reserve().is_err());
+}

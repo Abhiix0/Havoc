@@ -7,7 +7,11 @@ pub struct TestStore(Option<tempfile::TempDir>);
 
 impl TestStore {
     pub fn new() -> Self {
-        Self(Some(tempfile::tempdir().unwrap()))
+        Self::from_temp(tempfile::tempdir().unwrap())
+    }
+
+    pub fn from_temp(temp: tempfile::TempDir) -> Self {
+        Self(Some(temp))
     }
 
     pub fn path(&self) -> &Path {
