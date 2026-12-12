@@ -116,6 +116,10 @@ impl ProjectRoot {
         }
     }
 
+    pub(crate) fn directory(&self) -> &Dir {
+        &self.directory
+    }
+
     pub(crate) fn canonical_path(&self) -> &Path {
         Path::new(&self.root)
     }
@@ -239,7 +243,7 @@ fn excluded(name: &str) -> bool {
     )
 }
 
-fn open_child(directory: &Dir, name: &str) -> Result<Dir, DiscoveryError> {
+pub(crate) fn open_child(directory: &Dir, name: &str) -> Result<Dir, DiscoveryError> {
     let child = directory.open_dir_nofollow(name)?;
     if linked_or_offline(&child.dir_metadata()?) {
         return Err(DiscoveryError::LinkedRoot);
@@ -247,7 +251,7 @@ fn open_child(directory: &Dir, name: &str) -> Result<Dir, DiscoveryError> {
     Ok(child)
 }
 
-fn linked_or_offline(metadata: &Metadata) -> bool {
+pub(crate) fn linked_or_offline(metadata: &Metadata) -> bool {
     #[cfg(windows)]
     if local::has_reparse_or_remote_attributes(metadata) {
         return true;

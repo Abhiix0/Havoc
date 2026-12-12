@@ -1,0 +1,104 @@
+use super::*;
+
+#[test]
+fn rejects_nonportable_and_escaping_names_and_detects_case_collisions() {
+    for name in [
+        "..",
+        ".",
+        "file:stream",
+        "a/b",
+        "a\\b",
+        "aux.txt",
+        "name.",
+        "name ",
+        "C:",
+    ] {
+        assert_eq!(portable_key(name), Err(SnapshotError::UnsafeName));
+    }
+    assert_eq!(portable_key("ReadMe.md"), portable_key("README.MD"));
+}
+
+#[test]
+fn copies_hashes_and_excludes_sensitive_and_generated_entries_without_touching_source() {
+    let src = tempfile::tempdir().unwrap();
+    let dest = tempfile::tempdir().unwrap();
+    std::fs::write(src.path().join("main.py"), "print(42)").unwrap();
+    std::fs::write(src.path().join(".env"), "example marker").unwrap();
+    std::fs::create_dir(src.path().join("target")).unwrap();
+    let root = ProjectRoot::open(src.path()).unwrap();
+    let store = SnapshotStore::open(dest.path()).unwrap();
+    let id = ResourceId::new();
+    let owner = ResourceId::new();
+    let copy = store.copy_project(id, owner, &root).unwrap();
+    assert_eq!(
+        copy.inventory.files[0].sha256,
+        format!("{:x}", Sha256::digest(b"print(42)"))
+    );
+    assert_eq!(copy.inventory.exclusions.len(), 2);
+    let target = dest.path().join(id.to_string()).join("files/main.py");
+    std::fs::write(target, "changed snapshot").unwrap();
+    assert_eq!(
+        std::fs::read(src.path().join("main.py")).unwrap(),
+        b"print(42)"
+    );
+    assert_eq!(store.verify(id, owner), Err(SnapshotError::Integrity));
+    assert_eq!(
+        store.cleanup(id, ResourceId::new()),
+        Err(SnapshotError::Ownership)
+    );
+    store.cleanup(id, owner).unwrap();
+    store.cleanup(id, owner).unwrap();
+    assert_eq!(
+        std::fs::read(src.path().join(".env")).unwrap(),
+        b"example marker"
+    );
+}
+
+#[test]
+fn rejects_source_changes_and_removes_the_partial_snapshot() {
+    let src = tempfile::tempdir().unwrap();
+    let dest = tempfile::tempdir().unwrap();
+    let file = src.path().join("main.py");
+    std::fs::write(&file, "original").unwrap();
+    let source = ProjectRoot::open(src.path()).unwrap();
+    let store = SnapshotStore::open(dest.path()).unwrap();
+    let id = ResourceId::new();
+    let owner = ResourceId::new();
+    let result = store.copy_and_verify(id, owner, &source, || {
+        std::fs::write(&file, "concurrent").unwrap()
+    });
+    assert_eq!(result, Err(SnapshotError::SourceChanged));
+    assert!(!dest.path().join(id.to_string()).exists());
+}
+
+#[test]
+fn rejects_sizes_links_and_destination_collisions() {
+    let src = tempfile::tempdir().unwrap();
+    let dest = tempfile::tempdir().unwrap();
+    let file = std::fs::File::create(src.path().join("large")).unwrap();
+    file.set_len(MAX_FILE + 1).unwrap();
+    drop(file);
+    let root = ProjectRoot::open(src.path()).unwrap();
+    let store = SnapshotStore::open(dest.path()).unwrap();
+    let owner = ResourceId::new();
+    assert_eq!(
+        store.copy_project(ResourceId::new(), owner, &root),
+        Err(SnapshotError::Limit)
+    );
+    std::fs::remove_file(src.path().join("large")).unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let target = outside.path().join("target");
+    std::fs::write(&target, "outside fixture").unwrap();
+    std::fs::hard_link(&target, src.path().join("alias")).unwrap();
+    assert_eq!(
+        store.copy_project(ResourceId::new(), owner, &root),
+        Err(SnapshotError::UnsafeEntry)
+    );
+    let id = ResourceId::new();
+    store.create_fixture(id, owner).unwrap();
+    assert_eq!(
+        store.create_fixture(id, owner),
+        Err(SnapshotError::Collision)
+    );
+    assert!(store.fixture_payload(id, owner).is_ok());
+}

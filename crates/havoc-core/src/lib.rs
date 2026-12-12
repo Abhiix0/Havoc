@@ -39,3 +39,4 @@ mod tests {
 }
 
 pub mod safety;
+pub mod snapshot;
