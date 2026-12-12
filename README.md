@@ -8,7 +8,7 @@ HAVOC is a standalone desktop IDE in development for controlled resilience exper
 - **Runtime Chaos** will exercise authorized development and test targets with controlled dependency errors, latency, malformed responses and managed process interruption.
 - **Desktop and MCP** will expose the same local Rust engine, safety policies and evidence pipeline through a dedicated experimentation workstation and an agent interface.
 
-The Windows desktop supports read-only discovery for Python and JavaScript/TypeScript projects. The Execution Lab runs seven HAVOC-owned development fixtures in disposable host workspaces. The Safety Lab runs a separate HAVOC-owned fixture in a restricted Linux container on Windows x64. The Mutation Lab discovers syntax-aware edits in selected projects and runs mutation experiments for built-in Python, JavaScript and TypeScript fixtures. Imported project commands remain unexecuted suggestions. Runtime Chaos and MCP remain planned.
+The Windows desktop supports read-only discovery for Python and JavaScript/TypeScript projects. The Execution Lab runs seven HAVOC-owned development fixtures in disposable host workspaces. The Safety Lab runs a separate HAVOC-owned fixture in a restricted Linux container on Windows x64. The Mutation Lab discovers syntax-aware edits in selected projects and runs mutation experiments for built-in Python, JavaScript and TypeScript fixtures. Imported project commands remain unexecuted suggestions. The Runtime Lab runs approved loopback failure scenarios against HAVOC-owned defensive and fragile applications. MCP remains planned.
 
 ## Development
 
@@ -43,6 +43,12 @@ cargo build --locked -p havoc-desktop --features custom-protocol
 ```
 
 In **Mutation Lab**, choose a built-in fixture, prepare a plan, review and approve it in the native dialog, and start the experiment. Python uses the Safety Lab image. JavaScript and TypeScript require the pinned Node image already present locally. TypeScript fixtures use Node's type stripping. The mutation score counts killed and surviving mutants and shows excluded outcomes separately.
+
+For **Runtime Lab**, select an application and fault, prepare the plan, review the request indexes and limits, then approve in the Windows dialog before starting. The runtime fixture uses the same pinned Python image as Safety Lab. The baseline and fault workloads use independent containers and snapshots.
+
+```powershell
+cargo test --locked -p havoc-core --test runtime -- --ignored --test-threads=1
+```
 
 Frontend tests mock Tauri invocation. Native Windows x64 verification covered all seven fixture scenarios, bounded live output, cancellation and shutdown with a live descendant, and read-only project discovery. GitHub Actions is configured to compile the native build and run the quality gates.
 

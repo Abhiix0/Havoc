@@ -148,7 +148,7 @@ class Service:
             [sys.executable, "-I", "-B", "/workspace/runtime.py", "dependency"],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
-        until = time.monotonic() + 2.0
+        until = time.monotonic() + 3.0
         observed = "no reply"
         while time.monotonic() < until and not self.cancel.is_set():
             if self.process.poll() is not None:

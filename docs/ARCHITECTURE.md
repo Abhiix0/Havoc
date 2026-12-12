@@ -1,4 +1,4 @@
-﻿# Proposed architecture
+# Proposed architecture
 
 This design is proposed. Phase 00 introduces no implementation.
 
@@ -26,7 +26,7 @@ flowchart TD
 | Orchestration | Plan, authorize, prepare, activate, observe, stop, clean and evaluate. Preserve outcome and cancellation state across interfaces. |
 | Execution and isolation | Tokio supports managed asynchronous work. Execution enforces target scope, snapshots, process ownership, budgets and cleanup. The [safety requirements](SAFETY.md) govern both interfaces. |
 | Source mutation | Tree-sitter supports syntax-aware candidate selection. Apply changes to the snapshot and capture diffs and test evidence. |
-| Runtime fault injection | Apply bounded fault profiles to authorized development dependencies and managed processes. Observe fault activation and recovery. |
+| Runtime fault injection | The implemented fixture path applies request-index faults to a fixed loopback dependency in a network-disabled container. It records request, activation and owned-service lifecycle evidence. Broader development targets remain proposed. |
 | Evidence and findings | Link raw observations to signals, findings and deterministic remediation. Preserve provenance and report incomplete evidence. |
 | Local persistence | SQLite is the selected local store for experiment records and evidence. Redact before storage and restrict report disclosure. |
 

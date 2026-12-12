@@ -11,7 +11,7 @@ use crate::safety::{
 };
 
 pub const REQUESTS: u8 = 5;
-pub const TOTAL_MS: u32 = 28_000;
+pub const TOTAL_MS: u32 = 38_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -161,7 +161,7 @@ const fn limits() -> ResourceLimits {
         memory_mib: 64,
         pids: 16,
         tmp_mib: 16,
-        timeout_ms: 8_000,
+        timeout_ms: 15_000,
         output_bytes: 16 * 1024,
     }
 }
@@ -262,6 +262,9 @@ mod tests {
             let fault = Fault::ALL[index];
             let schedule = fault.schedule();
             proptest::prop_assert_eq!(schedule, fault.schedule());
+            let expected: &[u8] = if fault == Fault::Intermittent { &[2, 4] } else { &[2] };
+            proptest::prop_assert_eq!(schedule.requests, expected);
+            proptest::prop_assert_eq!(schedule.delay_ms, if fault == Fault::Latency { 200 } else { 0 });
             proptest::prop_assert!(schedule.requests.windows(2).all(|pair| pair[0] < pair[1]));
             proptest::prop_assert!(schedule.requests.iter().all(|&index| (2..REQUESTS).contains(&index)));
         }

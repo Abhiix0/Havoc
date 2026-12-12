@@ -6,6 +6,8 @@
 
 **Phase 02 status:** Complete on Windows x64. Native directory selection, read-only discovery, project switching and the Rust and frontend quality gates passed.
 
+**Phase 06 status:** Implemented with partial verification. The Windows Runtime Lab completed a native latency run, and real Docker fixtures demonstrated fault activation, cancellation and managed restoration. A repeated matrix run failed closed on unverified dependency-unavailability cleanup. Owner acceptance is pending.
+
 **Phase 05 status:** Complete for read-only Python and JavaScript/TypeScript discovery and for controlled Windows x64 fixture runs. Python, JavaScript and TypeScript fixtures passed native Docker verification. Owner acceptance is pending.
 
 **Phase 04 status:** Complete for HAVOC-owned fixtures on Windows x64 with Docker Desktop Linux containers. Native authorization, isolation, cancellation, timeout and restart cleanup were verified. Owner acceptance is pending.

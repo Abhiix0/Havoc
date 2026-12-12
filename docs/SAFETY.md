@@ -24,4 +24,6 @@ Phase 04 allows only the built-in fixture under an explicit, single-use native a
 
 The Mutation Lab uses the same container controls. A single native approval binds the immutable fixture batch, including its exact snapshot identities, edits, test command, image and execution budgets. Each mutant gets its own verified snapshot and runs only after the baseline passes. Imported-project mutation discovery only reads sources through the native-selected project capability.
 
+The Runtime Lab runs its proxy and managed dependency on container loopback while Docker networking remains disabled. Plans bind both snapshots, the fixture, fault schedule, image and budgets. A managed dependency outage remains in effect through the current observation and its bounded retry. HAVOC verifies readiness before the next observation and reports that restart as HAVOC-driven restoration. Fault application, behaviour, recovery and verified cleanup are reported separately.
+
 The host Execution Lab uses process supervision. The Safety Lab relies on Docker Desktop and the host for isolation. Snapshot exclusions cover known sensitive names and locations. They cannot detect every secret.

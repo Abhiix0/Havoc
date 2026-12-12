@@ -756,6 +756,7 @@ fn verify_config(
     );
     let sec = serde_json::json!(["no-new-privileges=true"]);
     if host["Privileged"] != false
+        || host["PublishAllPorts"] != false
         || host["AutoRemove"] != false
         || host["ReadonlyRootfs"] != true
         || host["NetworkMode"] != "none"
@@ -824,6 +825,20 @@ fn source_matches(actual: Option<&str>, expected: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_expired_experiment_deadline_never_admits_another_container() {
+        let (cancel, requests) = watch::channel(false);
+        assert_eq!(
+            stopped(&requests, Some(Instant::now())),
+            Some(Outcome::TimedOut)
+        );
+        cancel.send_replace(true);
+        assert_eq!(
+            stopped(&requests, Some(Instant::now())),
+            Some(Outcome::Cancelled)
+        );
+    }
 
     #[test]
     fn mount_verification_does_not_accept_parent_or_adjacent_locations() {

@@ -2,8 +2,9 @@
 
 use havoc_core::{
     isolation::{Docker, Outcome},
-    registry::Registry,
+    registry::{Registry, Stage},
     runtime::{self, Fault, Fixture, PreparedRuntime, RuntimeAuthorizations, RuntimeProgress},
+    runtime_results::{Recovery, Report, RequestKind, Verdict},
 };
 use tokio::sync::watch;
 
@@ -14,6 +15,8 @@ async fn real_runtime_faults_activate_and_clean_up() {
     let registry = Registry::open(temp.path()).unwrap();
     let docker = Docker::open(&registry).unwrap();
     docker.status().await.unwrap();
+    let original = std::path::Path::new("src/runtime_fixture.py");
+    let before = std::fs::read(original).unwrap();
     for fault in Fault::ALL {
         let prepared = PreparedRuntime::prepare(&registry, Fixture::Defensive, fault).unwrap();
         let authorizations = RuntimeAuthorizations::default();
@@ -26,10 +29,13 @@ async fn real_runtime_faults_activate_and_clean_up() {
         let evidence = runtime::execute(&docker, &registry, prepared, permit, receiver, progress)
             .await
             .unwrap();
-        assert!(evidence.cleanup_verified, "{fault:?}");
-        let baseline = evidence.baseline.unwrap();
+        if !evidence.cleanup_verified {
+            let _recovery_root = temp.keep();
+            panic!("{fault:?}: cleanup could not be verified; durable recovery records retained");
+        }
+        let baseline = evidence.baseline.as_ref().unwrap();
         assert_eq!(baseline.outcome, Outcome::Passed, "{baseline:?}");
-        let result = evidence.fault.unwrap();
+        let result = evidence.fault.as_ref().unwrap();
         assert_eq!(result.outcome, Outcome::Passed, "{result:?}");
         let payload: serde_json::Value = serde_json::from_str(&result.stdout).unwrap();
         let applied: Vec<_> = payload["faults"]
@@ -40,6 +46,161 @@ async fn real_runtime_faults_activate_and_clean_up() {
             .map(|event| event["request"].as_u64().unwrap() as u8)
             .collect();
         assert_eq!(applied, fault.schedule().requests, "{fault:?}");
+        let report = Report::classify(evidence);
+        assert_eq!(report.baseline.verdict, Verdict::Resilient);
+        let metrics = report.baseline.metrics.unwrap();
+        assert_eq!((metrics.successful, metrics.attempted), (5, 5));
+        assert!(
+            matches!(report.fault.verdict, Verdict::Resilient | Verdict::Degraded),
+            "{report:?}"
+        );
+        let fault_metrics = report.fault.metrics.unwrap();
+        assert!(fault_metrics.retries >= 1);
+        println!(
+            "{fault:?}: baseline {metrics:?}, fault {fault_metrics:?}, {:?}, {:?}",
+            report.fault.verdict, report.recovery
+        );
+        let observed = &report.fault.timeline.as_ref().unwrap().requests;
+        assert!(
+            match fault {
+                Fault::Latency => observed
+                    .iter()
+                    .any(|request| request.kind == RequestKind::Timeout),
+                Fault::InterruptedConnection => observed
+                    .iter()
+                    .any(|request| request.kind == RequestKind::Interrupted),
+                Fault::MalformedBody => observed
+                    .iter()
+                    .any(|request| request.kind == RequestKind::Invalid
+                        && request.status == Some(200)),
+                _ => observed
+                    .iter()
+                    .any(|request| request.kind == RequestKind::Status
+                        && request.status == Some(503)),
+            },
+            "{report:?}"
+        );
+        if fault.schedule().restore_service {
+            assert_eq!(report.recovery, Recovery::HavocRestoration);
+        }
         assert!(registry.pending().unwrap().is_empty());
+    }
+    assert_eq!(std::fs::read(original).unwrap(), before);
+}
+
+#[tokio::test]
+#[ignore = "requires Docker Desktop Linux engine and the pinned Python image"]
+async fn fragile_application_fails_then_recovers_after_havoc_restoration() {
+    let temp = tempfile::tempdir().unwrap();
+    let registry = Registry::open(temp.path()).unwrap();
+    let docker = Docker::open(&registry).unwrap();
+    let plan =
+        PreparedRuntime::prepare(&registry, Fixture::Fragile, Fault::TerminateService).unwrap();
+    let approvals = RuntimeAuthorizations::default();
+    approvals.record_native_approval(plan.plan()).unwrap();
+    let permit = approvals.consume(plan.plan()).unwrap();
+    assert!(approvals.consume(plan.plan()).is_err());
+    let (_cancel, receiver) = watch::channel(false);
+    let (progress, _) = watch::channel(RuntimeProgress::Baseline);
+    let report = Report::classify(
+        runtime::execute(&docker, &registry, plan, permit, receiver, progress)
+            .await
+            .unwrap(),
+    );
+    assert_eq!(report.fault.verdict, Verdict::Failed, "{report:?}");
+    assert_eq!(report.recovery, Recovery::HavocRestoration);
+    let metrics = report.fault.metrics.unwrap();
+    assert_eq!(
+        (metrics.successful, metrics.attempted, metrics.retries),
+        (4, 5, 0)
+    );
+    assert!(report.cleanup_verified && registry.pending().unwrap().is_empty());
+}
+
+#[tokio::test]
+#[ignore = "requires Docker Desktop Linux engine and the pinned Python image"]
+async fn cancellation_and_interruption_reconcile_owned_resources() {
+    let temp = tempfile::tempdir().unwrap();
+    let registry = Registry::open(temp.path()).unwrap();
+    let docker = Docker::open(&registry).unwrap();
+    let approval = RuntimeAuthorizations::default();
+    for interrupt in [false, true] {
+        let plan = PreparedRuntime::prepare(&registry, Fixture::Defensive, Fault::Latency).unwrap();
+        approval.record_native_approval(plan.plan()).unwrap();
+        let permit = approval.consume(plan.plan()).unwrap();
+        let (cancel, receiver) = watch::channel(false);
+        let (progress, _) = watch::channel(RuntimeProgress::Baseline);
+        {
+            let run = runtime::execute(&docker, &registry, plan, permit, receiver, progress);
+            tokio::pin!(run);
+            tokio::select! {
+                _ = &mut run => panic!("experiment finished before the lifecycle check"),
+                () = async {
+                    tokio::time::timeout(std::time::Duration::from_secs(15), async {
+                        while !registry.pending().unwrap().iter().any(|record| record.stage == Stage::Running) {
+                            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+                        }
+                    }).await.unwrap();
+                } => {}
+            }
+            if !interrupt {
+                cancel.send_replace(true);
+                let report = Report::classify(run.await.unwrap());
+                assert_eq!(report.baseline.verdict, Verdict::Cancelled);
+                assert_eq!(report.fault.verdict, Verdict::NotRun);
+                assert!(report.cleanup_verified);
+            }
+        }
+        if interrupt {
+            let pending = registry.pending().unwrap();
+            assert!(pending.iter().any(|row| row.container_id.is_some()));
+            drop(docker);
+            drop(registry);
+            let registry = Registry::open(temp.path()).unwrap();
+            let docker = Docker::open(&registry).unwrap();
+            for row in registry.pending().unwrap() {
+                docker.recover(&registry, row.id).await.unwrap();
+            }
+            assert!(registry.pending().unwrap().is_empty());
+            return;
+        }
+        assert!(registry.pending().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires Docker Desktop Linux engine and the pinned Python image"]
+async fn cancellation_before_or_between_stages_never_starts_unapproved_work() {
+    let temp = tempfile::tempdir().unwrap();
+    let registry = Registry::open(temp.path()).unwrap();
+    let docker = Docker::open(&registry).unwrap();
+    let approvals = RuntimeAuthorizations::default();
+    for before_start in [true, false] {
+        let plan = PreparedRuntime::prepare(&registry, Fixture::Defensive, Fault::Latency).unwrap();
+        approvals.record_native_approval(plan.plan()).unwrap();
+        let permit = approvals.consume(plan.plan()).unwrap();
+        let (cancel, requests) = watch::channel(before_start);
+        let (progress, mut reading) = watch::channel(RuntimeProgress::Baseline);
+        let (result, ()) = tokio::join!(
+            runtime::execute(&docker, &registry, plan, permit, requests, progress),
+            async {
+                if !before_start {
+                    let reached = reading
+                        .wait_for(|stage| *stage == RuntimeProgress::Fault)
+                        .await;
+                    assert!(reached.is_ok(), "baseline did not reach the fault stage");
+                    cancel.send_replace(true);
+                }
+            }
+        );
+        let report = Report::classify(result.unwrap());
+        if before_start {
+            assert_eq!(report.baseline.verdict, Verdict::Cancelled);
+            assert_eq!(report.fault.verdict, Verdict::NotRun);
+        } else {
+            assert_eq!(report.baseline.verdict, Verdict::Resilient);
+            assert_eq!(report.fault.verdict, Verdict::Cancelled);
+        }
+        assert!(report.cleanup_verified && registry.pending().unwrap().is_empty());
     }
 }

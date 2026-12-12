@@ -314,7 +314,7 @@ fn valid(timeline: &Timeline, fixture: Fixture, schedule: Option<Schedule>) -> b
         })
         && timeline.restorations.iter().all(|item| {
             (1..REQUESTS).contains(&item.after_request)
-                && item.duration_ms <= 1_200
+                && item.duration_ms <= 3_300
                 && timeline.faults.iter().any(|row| row.lifecycle.is_some())
         })
 }

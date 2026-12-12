@@ -46,8 +46,8 @@ async fn runs_a_real_restricted_fixture_and_verifies_cleanup() {
     let registry = Registry::open(temp.path()).unwrap();
     let docker = Docker::open(&registry).unwrap();
     assert!(!docker.status().await.unwrap().version.is_empty());
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/isolation_probe.py");
-    let before = std::fs::read(&source).unwrap();
+    let source = Path::new("src/isolation_probe.py");
+    let before = std::fs::read(source).unwrap();
     let (record, plan) = fixture(&registry, FixtureScenario::Verify);
     let (_, payload) = registry
         .snapshots()
