@@ -136,14 +136,16 @@ async fn cancellation_and_interruption_reconcile_owned_resources() {
     let registry = Registry::open(temp.path()).unwrap();
     let docker = Docker::open(&registry).unwrap();
     let approval = RuntimeAuthorizations::default();
+    let coordinator = Coordinator::default();
     for interrupt in [false, true] {
         let plan = PreparedRuntime::prepare(&registry, Fixture::Defensive, Fault::Latency).unwrap();
         approval.record_native_approval(plan.plan()).unwrap();
-        let permit = approval.consume(plan.plan()).unwrap();
+        let id = plan.plan().id();
+        let admitted = coordinator.admit_runtime(&approval, &plan).unwrap();
         let (cancel, receiver) = watch::channel(false);
         let (progress, _) = watch::channel(RuntimeProgress::Baseline);
         {
-            let run = runtime::execute(&docker, &registry, plan, permit, receiver, progress);
+            let run = admitted.execute(&docker, &registry, plan, receiver, progress);
             tokio::pin!(run);
             tokio::select! {
                 _ = &mut run => panic!("experiment finished before the lifecycle check"),
@@ -157,7 +159,7 @@ async fn cancellation_and_interruption_reconcile_owned_resources() {
             }
             if !interrupt {
                 cancel.send_replace(true);
-                let report = Report::classify(run.await.unwrap());
+                let report = run.await.unwrap();
                 assert_eq!(report.baseline.verdict, Verdict::Cancelled);
                 assert_eq!(report.fault.verdict, Verdict::NotRun);
                 assert!(report.cleanup_verified);
@@ -169,10 +171,14 @@ async fn cancellation_and_interruption_reconcile_owned_resources() {
             drop(docker);
             drop(registry);
             let registry = Registry::open(temp.path()).unwrap();
-            let docker = Docker::open(&registry).unwrap();
-            for row in registry.pending().unwrap() {
-                docker.recover(&registry, row.id).await.unwrap();
-            }
+            let entry = registry.experiment_detail(id).unwrap().unwrap();
+            assert!(entry.interrupted && entry.conclusion.is_none());
+            assert!(entry.unresolved_resources > 0);
+            assert!(coordinator.reconcile(&registry).await.unwrap().is_empty());
+            assert!(coordinator.reconcile(&registry).await.unwrap().is_empty());
+            let entry = registry.experiment_detail(id).unwrap().unwrap();
+            assert!(entry.interrupted && entry.conclusion.is_none());
+            assert_eq!(entry.unresolved_resources, 0);
             assert!(registry.pending().unwrap().is_empty());
             return;
         }

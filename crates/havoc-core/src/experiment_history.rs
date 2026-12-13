@@ -63,6 +63,22 @@ pub enum Conclusion {
 }
 
 impl Registry {
+    pub(crate) fn experiment_for_resource(
+        &self,
+        resource: ResourceId,
+    ) -> Result<Option<ResourceId>, RegistryError> {
+        let id: Option<String> = self
+            .db()?
+            .query_row(
+                "SELECT experiment_id FROM experiment_resources WHERE resource_id=?1",
+                [resource.to_string()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        id.map(|id| id.parse().map_err(|_| RegistryError::Corrupt))
+            .transpose()
+    }
+
     pub(crate) fn begin_experiment(
         &self,
         plan: &PlanIdentity,

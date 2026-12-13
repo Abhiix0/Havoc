@@ -7,7 +7,7 @@ use std::sync::{
 };
 
 use havoc_core::{
-    experiment::coordinator::Coordinator,
+    experiment::coordinator::{Coordinator, RecoveryBlocker},
     isolation::{Docker, EngineStatus, FixtureResult},
     project::ProjectRoot,
     registry::{Registry, ensure_child},
@@ -53,6 +53,7 @@ struct Lab {
     mutations: mutations::MutationLab,
     runtime: runtime_lab::RuntimeLab,
     experiments: Coordinator,
+    recovery_blockers: Vec<RecoveryBlocker>,
 }
 
 struct Prepared {
@@ -172,35 +173,16 @@ impl Lab {
         };
         self.prepared = None;
         self.engine = None;
-        let pending = registry.pending().map_err(|e| e.to_string())?;
-        let mut docker = None;
-        let mut recovery_error = None;
-        for record in pending {
-            let result = if record.runtime_intent {
-                match docker.get_or_insert_with(|| Docker::open(&registry)) {
-                    Ok(provider) => provider
-                        .recover(&registry, record.id)
-                        .await
-                        .map_err(|e| e.to_string()),
-                    Err(error) => Err(error.to_string()),
-                }
-            } else {
-                registry
-                    .cleanup_prepared(record.id)
-                    .map_err(|e| e.to_string())
-            };
-            if let Err(error) = result {
-                recovery_error.get_or_insert(error);
-            }
-        }
-        if let Some(error) = recovery_error {
-            return Err(error);
+        self.recovery_blockers = self
+            .experiments
+            .reconcile(&registry)
+            .await
+            .map_err(|e| e.to_string())?;
+        if let Some(blocker) = self.recovery_blockers.first() {
+            return Err(blocker.reason.clone());
         }
         self.recovery_pending = false;
-        let provider = match docker {
-            Some(provider) => provider.map_err(|e| e.to_string())?,
-            None => Docker::open(&registry).map_err(|e| e.to_string())?,
-        };
+        let provider = Docker::open(&registry).map_err(|e| e.to_string())?;
         self.engine = Some(provider.status().await.map_err(|e| e.to_string())?);
         Ok(())
     }

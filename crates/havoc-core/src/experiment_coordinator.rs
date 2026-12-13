@@ -3,6 +3,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+use serde::Serialize;
 use thiserror::Error;
 use tokio::sync::watch;
 
@@ -10,7 +11,7 @@ use super::{PlanRef, history::Conclusion};
 use crate::{
     isolation::{Docker, IsolationError},
     mutation_plan, mutation_results, mutation_run,
-    registry::{Registry, RegistryError},
+    registry::{Registry, RegistryError, Stage},
     runtime, runtime_results,
     safety::{Rejection, ResourceId},
 };
@@ -26,6 +27,8 @@ pub enum AdmissionError {
     Busy,
     #[error(transparent)]
     Rejected(#[from] Rejection),
+    #[error(transparent)]
+    Registry(#[from] RegistryError),
 }
 
 struct Reservation(Arc<AtomicBool>);
@@ -44,6 +47,56 @@ pub struct MutationRun {
 pub struct RuntimeRun {
     permit: runtime::AuthorizedRuntime,
     _reservation: Reservation,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecoveryBlocker {
+    pub experiment: Option<ResourceId>,
+    pub resource: ResourceId,
+    pub last_known_stage: Stage,
+    pub reason: String,
+    pub action: &'static str,
+    pub blocks_new_experiments: bool,
+}
+
+impl Coordinator {
+    /// Call after discarding any prepared plans. History provides a reference
+    /// for the UI; only the ownership registry and Docker can authorize cleanup.
+    pub async fn reconcile(
+        &self,
+        registry: &Registry,
+    ) -> Result<Vec<RecoveryBlocker>, AdmissionError> {
+        let _reservation = self.reserve()?;
+        let mut provider = None;
+        let mut blocked = Vec::new();
+        for record in registry.pending()? {
+            let result = if record.runtime_intent {
+                match provider.get_or_insert_with(|| Docker::open(registry)) {
+                    Ok(docker) => docker
+                        .recover(registry, record.id)
+                        .await
+                        .map_err(|error| error.to_string()),
+                    Err(error) => Err(error.to_string()),
+                }
+            } else {
+                registry
+                    .cleanup_prepared(record.id)
+                    .map_err(|error| error.to_string())
+            };
+            if let Err(reason) = result {
+                blocked.push(RecoveryBlocker {
+                experiment: registry.experiment_for_resource(record.id)?,
+                resource: record.id,
+                last_known_stage: registry.get(record.id)?.stage,
+                reason,
+                action: "Retry safe recovery. If creation stays unresolved, investigate the resource identity with the Docker engine owner.",
+                blocks_new_experiments: true,
+            });
+            }
+        }
+        Ok(blocked)
+    }
 }
 
 impl Coordinator {
@@ -166,8 +219,8 @@ mod tests {
         assert!(coordinator.reserve().is_ok());
     }
 
-    #[test]
-    fn approved_families_conflict_and_consumed_approval_cannot_be_replayed() {
+    #[tokio::test]
+    async fn approved_families_conflict_and_consumed_approval_cannot_be_replayed() {
         let first = tempfile::tempdir().unwrap();
         let second = tempfile::tempdir().unwrap();
         let mutations = Registry::open(first.path()).unwrap();
@@ -182,6 +235,12 @@ mod tests {
         .unwrap();
         let mutation_approvals = mutation_run::MutationAuthorizations::default();
         let runtime_approvals = runtime::RuntimeAuthorizations::default();
+        let mut imported = mutation_plan.clone();
+        imported.scope.kind = crate::safety::ScopeKind::Imported;
+        assert_eq!(
+            mutation_approvals.record_native_approval(&imported),
+            Err(Rejection::ImportedExecution)
+        );
         mutation_approvals
             .record_native_approval(&mutation_plan)
             .unwrap();
@@ -192,6 +251,10 @@ mod tests {
         let run = coordinator
             .admit_mutation(&mutation_approvals, &mutation_plan)
             .unwrap();
+        assert!(matches!(
+            coordinator.reconcile(&mutations).await,
+            Err(AdmissionError::Busy)
+        ));
         assert!(matches!(
             coordinator.admit_runtime(&runtime_approvals, &runtime_plan),
             Err(AdmissionError::Busy)
