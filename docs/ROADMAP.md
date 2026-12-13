@@ -6,7 +6,7 @@
 
 **Phase 02 status:** Complete on Windows x64. Native directory selection, read-only discovery, project switching and the Rust and frontend quality gates passed.
 
-**Phase 07 status:** Partial. Controlled mutation and runtime fixtures share core admission, local experiment history and recovery. Both families completed real Docker runs. A subsequent stress run stopped on unverified runtime cleanup. Safe reconciliation cleared the retained test resource. Imported projects remain discovery-only. Extending the common lifecycle across preparation and execution, and independently validating imported Python execution, remain open. Owner acceptance is pending.
+**Phase 07 status:** Partial. Controlled mutation and runtime fixtures share admission, durable lifecycle transitions, stage evidence and recovery. Three consecutive Docker matrices passed all seven runtime faults. A prior stress run stopped on unverified cleanup, and safe reconciliation cleared the retained test resource. Cancellation during in-flight preparation and independent verification of restricted imported Python execution remain open. Imported projects remain discovery-only. Owner acceptance is pending.
 
 **Phase 06 status:** Verified on Windows x64. Three consecutive real Docker matrices passed all seven faults. The native Runtime Lab verified authorization, latency and retry observations, cancellation, and cleanup after an interrupted run. The historical container remains untouched because its durable ownership record is unavailable. Owner acceptance is pending.
 

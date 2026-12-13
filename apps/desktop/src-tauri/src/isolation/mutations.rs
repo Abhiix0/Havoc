@@ -195,15 +195,17 @@ pub async fn authorize_mutation(
     window: WebviewWindow,
     state: State<'_, IsolationState>,
 ) -> Result<MutationView, String> {
-    let lab = state.inner.try_lock().map_err(|_| BUSY)?;
+    let mut lab = state.inner.try_lock().map_err(|_| BUSY)?;
     if lab.active.is_some() || lab.recovery_pending || state.exiting.load(Ordering::Acquire) {
         return Err(BUSY.into());
     }
     let plan = lab.mutations.current(request.id)?;
     let preview = plan.confirmation_text();
-    if confirm_plan(window, "Authorize HAVOC mutation experiment", preview).await?
-        && !state.exiting.load(Ordering::Acquire)
-    {
+    let accepted = confirm_plan(window, "Authorize HAVOC mutation experiment", preview).await?;
+    if state.exiting.load(Ordering::Acquire) {
+        return Err(BUSY.into());
+    }
+    if accepted {
         lab.mutations
             .approvals
             .record_native_approval(plan)
@@ -213,6 +215,18 @@ pub async fn authorize_mutation(
             .ok_or("Local isolation storage is unavailable.")?
             .record_experiment_approval(plan.id())
             .map_err(|error| error.to_string())?;
+    } else {
+        let registry = lab
+            .registry
+            .clone()
+            .ok_or("Local isolation storage is unavailable.")?;
+        let plan = lab.mutations.prepared.take().ok_or(STALE)?;
+        if let Err(error) =
+            Coordinator::reject_prepared(&registry, plan.id(), || plan.discard(&registry))
+        {
+            lab.recovery_pending = true;
+            return Err(error.to_string());
+        }
     }
     lab.mutations.view(lab.recovery_pending)
 }

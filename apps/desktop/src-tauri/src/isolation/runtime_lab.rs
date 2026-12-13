@@ -181,7 +181,7 @@ pub async fn authorize_runtime(
     window: WebviewWindow,
     state: State<'_, IsolationState>,
 ) -> Result<View, String> {
-    let lab = state.inner.try_lock().map_err(|_| BUSY)?;
+    let mut lab = state.inner.try_lock().map_err(|_| BUSY)?;
     if lab.active.is_some() || lab.recovery_pending || state.exiting.load(Ordering::Acquire) {
         return Err(BUSY.into());
     }
@@ -189,9 +189,11 @@ pub async fn authorize_runtime(
     let message = plan
         .confirmation_text()
         .map_err(|_| "Could not prepare native authorization.")?;
-    if confirm_plan(window, "Authorize HAVOC runtime experiment", message).await?
-        && !state.exiting.load(Ordering::Acquire)
-    {
+    let accepted = confirm_plan(window, "Authorize HAVOC runtime experiment", message).await?;
+    if state.exiting.load(Ordering::Acquire) {
+        return Err(BUSY.into());
+    }
+    if accepted {
         lab.runtime
             .approvals
             .record_native_approval(plan)
@@ -201,6 +203,18 @@ pub async fn authorize_runtime(
             .ok_or("Local isolation storage is unavailable.")?
             .record_experiment_approval(plan.id())
             .map_err(|error| error.to_string())?;
+    } else {
+        let registry = lab
+            .registry
+            .clone()
+            .ok_or("Local isolation storage is unavailable.")?;
+        let plan = lab.runtime.prepared.take().ok_or(STALE)?;
+        if let Err(error) =
+            Coordinator::reject_prepared(&registry, plan.plan().id(), || plan.discard(&registry))
+        {
+            lab.recovery_pending = true;
+            return Err(error.to_string());
+        }
     }
     lab.runtime.view(lab.recovery_pending)
 }

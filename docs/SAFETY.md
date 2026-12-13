@@ -28,4 +28,4 @@ The Runtime Lab runs its proxy and managed dependency on container loopback whil
 
 The host Execution Lab uses process supervision. The Safety Lab relies on Docker Desktop and the host for isolation. Snapshot exclusions cover known sensitive names and locations. They cannot detect every secret.
 
-Experiment history stores fixture verdicts and structured summaries locally. Approvals are held in memory. Deleting completed history requires verified cleanup and leaves the ownership records under registry control. An interrupted experiment has no application verdict inferred from cleanup. Imported execution remains disabled.
+Experiment history stores bounded fixture verdicts, source diffs, and validated runtime observations locally. It omits raw child output. Approvals are held in memory. Deleting completed history requires verified cleanup and leaves the ownership records under registry control. An interrupted experiment has no application verdict inferred from cleanup. Imported execution remains disabled pending snapshot-derived mutant validation and verification of comparable unittest observations.

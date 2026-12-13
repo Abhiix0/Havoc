@@ -15,6 +15,7 @@ use crate::{
 
 const MAX_DOCUMENT_BYTES: usize = 16 * 1024;
 const MAX_PAGE: u32 = 50;
+const MAX_OFFSET: u32 = 10_000;
 
 pub(crate) const MIGRATE: &str = "
 BEGIN IMMEDIATE;
@@ -277,6 +278,9 @@ impl Registry {
     }
 
     pub fn experiment_history(&self, offset: u32, count: u32) -> Result<Vec<Entry>, RegistryError> {
+        if offset > MAX_OFFSET {
+            return Err(RegistryError::Transition);
+        }
         let db = self.db()?;
         let mut query = db.prepare(&format!(
             "{SELECT} ORDER BY e.created_at DESC, e.id DESC LIMIT ?1 OFFSET ?2"

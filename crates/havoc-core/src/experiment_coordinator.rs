@@ -131,7 +131,24 @@ impl Coordinator {
         id: ResourceId,
         discard: impl FnOnce() -> Result<(), E>,
     ) -> Result<(), E> {
-        registry.stop_experiment(id, Outcome::Cancelled)?;
+        Self::close_prepared(registry, id, Outcome::Cancelled, discard)
+    }
+
+    pub fn reject_prepared<E: From<RegistryError>>(
+        registry: &Registry,
+        id: ResourceId,
+        discard: impl FnOnce() -> Result<(), E>,
+    ) -> Result<(), E> {
+        Self::close_prepared(registry, id, Outcome::Rejected, discard)
+    }
+
+    fn close_prepared<E: From<RegistryError>>(
+        registry: &Registry,
+        id: ResourceId,
+        outcome: Outcome,
+        discard: impl FnOnce() -> Result<(), E>,
+    ) -> Result<(), E> {
+        registry.stop_experiment(id, outcome)?;
         let result = discard();
         registry.record_experiment_cleanup(id, result.is_ok())?;
         result
@@ -334,6 +351,18 @@ mod tests {
                 .is_err()
         );
         Coordinator::discard_prepared(&registry, id, || plan.discard(&registry)).unwrap();
+        assert_eq!(registry.experiment_state(id).unwrap(), State::Terminal);
+        assert!(registry.record_experiment_approval(id).is_err());
+        assert!(registry.pending().unwrap().is_empty());
+
+        let plan = Coordinator::prepare_runtime(
+            &registry,
+            runtime::Fixture::Defensive,
+            runtime::Fault::Latency,
+        )
+        .unwrap();
+        let id = plan.plan().id();
+        Coordinator::reject_prepared(&registry, id, || plan.discard(&registry)).unwrap();
         assert_eq!(registry.experiment_state(id).unwrap(), State::Terminal);
         assert!(registry.record_experiment_approval(id).is_err());
         assert!(registry.pending().unwrap().is_empty());
