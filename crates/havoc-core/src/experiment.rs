@@ -1,5 +1,8 @@
 //! Common experiment identity and evidence model for the isolated engines.
 
+#[path = "experiment_lifecycle.rs"]
+pub mod lifecycle;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
