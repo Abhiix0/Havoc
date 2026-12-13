@@ -256,9 +256,18 @@ impl Plan {
         fixture: Fixture,
         selected: &[String],
     ) -> Result<Self, PlanError> {
+        Self::prepare_with_id(registry, fixture, selected, ResourceId::new())
+    }
+
+    pub(crate) fn prepare_with_id(
+        registry: &Registry,
+        fixture: Fixture,
+        selected: &[String],
+        id: ResourceId,
+    ) -> Result<Self, PlanError> {
         let changes = changes(fixture, selected)?;
         let records = registry.reserve_batch(changes.len() + 1)?;
-        let result = Self::prepare_reserved(registry, fixture, &records, changes);
+        let result = Self::prepare_reserved(registry, fixture, &records, changes, id);
         if result.is_err()
             && clean_prepared(registry, records.iter().map(|record| record.id)).is_err()
         {
@@ -272,6 +281,7 @@ impl Plan {
         fixture: Fixture,
         records: &[Record],
         changes: Vec<(Mutation, String)>,
+        id: ResourceId,
     ) -> Result<Self, PlanError> {
         let scope = ProjectScope {
             id: ResourceId::new(),
@@ -311,7 +321,7 @@ impl Plan {
             .collect::<Result<_, PlanError>>()?;
 
         Ok(Self {
-            id: ResourceId::new(),
+            id,
             fixture,
             scope,
             baseline: snapshot.identity,

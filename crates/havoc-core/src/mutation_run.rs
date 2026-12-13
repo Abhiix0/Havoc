@@ -6,6 +6,10 @@ use serde::Serialize;
 use tokio::sync::watch;
 
 use crate::{
+    experiment::{
+        coordinator::ExecutionLifecycle,
+        lifecycle::{Event, Outcome as RunOutcome},
+    },
     isolation::{Docker, FixtureResult, Outcome},
     mutation::EditError,
     mutation_plan::{MAX_EXPERIMENT_MS, MAX_MUTANTS, Plan, PlanError},
@@ -138,8 +142,19 @@ pub async fn execute(
     docker: &Docker,
     registry: &Registry,
     approval: AuthorizedMutation,
+    cancel: watch::Receiver<bool>,
+    progress: watch::Sender<Progress>,
+) -> BatchEvidence {
+    execute_tracked(docker, registry, approval, cancel, progress, None).await
+}
+
+pub(crate) async fn execute_tracked(
+    docker: &Docker,
+    registry: &Registry,
+    approval: AuthorizedMutation,
     mut cancel: watch::Receiver<bool>,
     progress: watch::Sender<Progress>,
+    lifecycle: Option<ExecutionLifecycle<'_>>,
 ) -> BatchEvidence {
     let mut evidence = BatchEvidence {
         plan: approval.plan.clone(),
@@ -159,9 +174,33 @@ pub async fn execute(
         &mut cancel,
         &progress,
         &mut evidence,
+        lifecycle.as_ref(),
     )
     .await;
+    if let Some(lifecycle) = &lifecycle {
+        let outcome = match evidence.stop {
+            None => RunOutcome::Completed,
+            Some(BatchStop::Cancelled) => RunOutcome::Cancelled,
+            Some(BatchStop::Deadline) => RunOutcome::TimedOut,
+            Some(BatchStop::Authorization) => RunOutcome::Rejected,
+            Some(BatchStop::BaselineFailed)
+                if matches!(&evidence.baseline,
+                Step::Executed { result, .. } if result.outcome == Outcome::TimedOut) =>
+            {
+                RunOutcome::TimedOut
+            }
+            Some(_) => RunOutcome::Failed,
+        };
+        if registry.stop_experiment(lifecycle.id, outcome).is_err() {
+            evidence.stop = Some(BatchStop::Preparation);
+        }
+    }
     evidence.cleanup_verified = approval.plan.discard(registry).is_ok();
+    if let Some(lifecycle) = lifecycle {
+        evidence.cleanup_verified &= registry
+            .record_experiment_cleanup(lifecycle.id, evidence.cleanup_verified)
+            .is_ok();
+    }
     if !evidence.cleanup_verified {
         evidence.stop = Some(BatchStop::Cleanup);
     }
@@ -175,6 +214,7 @@ async fn run_batch(
     cancel: &mut watch::Receiver<bool>,
     progress: &watch::Sender<Progress>,
     evidence: &mut BatchEvidence,
+    lifecycle: Option<&ExecutionLifecycle<'_>>,
 ) -> Option<BatchStop> {
     let plan = approval.plan();
     if let Some(reason) = blocked(approval, cancel) {
@@ -182,6 +222,9 @@ async fn run_batch(
     }
     if plan.verify_baseline(registry).is_err() {
         evidence.baseline = Step::Rejected;
+        return Some(BatchStop::Preparation);
+    }
+    if lifecycle.is_some_and(|run| run.transition(Event::Start, approval.deadline()).is_err()) {
         return Some(BatchStop::Preparation);
     }
     let baseline_start = Instant::now();
@@ -196,6 +239,12 @@ async fn run_batch(
     progress.send_modify(|state| state.baseline_finished = true);
     if advance.is_some() {
         return advance;
+    }
+    if lifecycle.is_some_and(|run| {
+        run.transition(Event::BaselinePassed, approval.deadline())
+            .is_err()
+    }) {
+        return Some(BatchStop::Preparation);
     }
 
     for (index, result) in evidence.mutants.iter_mut().enumerate() {

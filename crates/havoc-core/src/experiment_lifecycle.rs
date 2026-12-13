@@ -51,7 +51,7 @@ pub enum TransitionError {
     Deadline,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Lifecycle {
     state: State,
@@ -96,7 +96,14 @@ impl Lifecycle {
                     RunningExperiment
                 }
             }
-            (Preparing | Authorized | RunningBaseline | RunningExperiment, Cancel) => Cancelling,
+            (
+                Preparing
+                | AwaitingAuthorization
+                | Authorized
+                | RunningBaseline
+                | RunningExperiment,
+                Cancel,
+            ) => Cancelling,
             (RunningExperiment, Stop(outcome @ Outcome::Completed))
             | (
                 Preparing

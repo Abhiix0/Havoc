@@ -1,6 +1,7 @@
 use std::sync::{Arc, atomic::Ordering};
 
 use havoc_core::{
+    experiment::coordinator::Coordinator,
     isolation::Docker,
     mutation::Mutation,
     mutation_plan::{Fixture, MAX_MUTANTS, Plan},
@@ -135,9 +136,11 @@ pub async fn prepare_mutation(
     let previous = lab.mutations.prepared.take();
     let result = async_runtime::spawn_blocking(move || {
         if let Some(previous) = previous {
-            previous.discard(&registry)?;
+            Coordinator::discard_prepared(&registry, previous.id(), || {
+                previous.discard(&registry)
+            })?;
         }
-        Plan::prepare(&registry, request.fixture, &request.selected)
+        Coordinator::prepare_mutation(&registry, request.fixture, &request.selected)
     })
     .await;
     match result {
@@ -175,7 +178,10 @@ pub async fn discard_mutation(
         .clone()
         .ok_or("Local isolation storage is unavailable.")?;
     lab.mutations.prepared = None;
-    let result = async_runtime::spawn_blocking(move || plan.discard(&registry)).await;
+    let result = async_runtime::spawn_blocking(move || {
+        Coordinator::discard_prepared(&registry, plan.id(), || plan.discard(&registry))
+    })
+    .await;
     if !matches!(result, Ok(Ok(()))) {
         lab.recovery_pending = true;
         return Err("Prepared mutation resources require recovery.".into());
@@ -201,6 +207,11 @@ pub async fn authorize_mutation(
         lab.mutations
             .approvals
             .record_native_approval(plan)
+            .map_err(|error| error.to_string())?;
+        lab.registry
+            .as_ref()
+            .ok_or("Local isolation storage is unavailable.")?
+            .record_experiment_approval(plan.id())
             .map_err(|error| error.to_string())?;
     }
     lab.mutations.view(lab.recovery_pending)

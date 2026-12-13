@@ -1,6 +1,7 @@
 use std::sync::{Arc, atomic::Ordering};
 
 use havoc_core::{
+    experiment::coordinator::Coordinator,
     isolation::Docker,
     runtime::{
         Fault, Fixture, PreparedRuntime, RuntimeAuthorizations, RuntimePlan, RuntimeProgress,
@@ -119,9 +120,11 @@ pub async fn prepare_runtime(
     let previous = lab.runtime.prepared.take();
     let prepared = async_runtime::spawn_blocking(move || {
         if let Some(previous) = previous {
-            previous.discard(&registry)?;
+            Coordinator::discard_prepared(&registry, previous.plan().id(), || {
+                previous.discard(&registry)
+            })?;
         }
-        PreparedRuntime::prepare(&registry, request.fixture, request.fault)
+        Coordinator::prepare_runtime(&registry, request.fixture, request.fault)
     })
     .await;
     match prepared {
@@ -160,7 +163,10 @@ pub async fn discard_runtime(
         .ok_or("Local isolation storage is unavailable.")?;
     let plan = lab.runtime.prepared.take().ok_or(STALE)?;
     if !matches!(
-        async_runtime::spawn_blocking(move || plan.discard(&registry)).await,
+        async_runtime::spawn_blocking(move || {
+            Coordinator::discard_prepared(&registry, plan.plan().id(), || plan.discard(&registry))
+        })
+        .await,
         Ok(Ok(()))
     ) {
         lab.recovery_pending = true;
@@ -190,6 +196,11 @@ pub async fn authorize_runtime(
             .approvals
             .record_native_approval(plan)
             .map_err(|e| e.to_string())?;
+        lab.registry
+            .as_ref()
+            .ok_or("Local isolation storage is unavailable.")?
+            .record_experiment_approval(plan.id())
+            .map_err(|error| error.to_string())?;
     }
     lab.runtime.view(lab.recovery_pending)
 }

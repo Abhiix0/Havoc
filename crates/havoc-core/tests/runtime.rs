@@ -22,7 +22,7 @@ async fn real_runtime_faults_activate_and_clean_up() {
     let before = std::fs::read(original).unwrap();
     let coordinator = Coordinator::default();
     for fault in Fault::ALL {
-        let prepared = PreparedRuntime::prepare(&registry, Fixture::Defensive, fault).unwrap();
+        let prepared = Coordinator::prepare_runtime(&registry, Fixture::Defensive, fault).unwrap();
         let authorizations = RuntimeAuthorizations::default();
         assert!(matches!(
             coordinator.admit_runtime(&authorizations, &prepared),
@@ -138,7 +138,8 @@ async fn cancellation_and_interruption_reconcile_owned_resources() {
     let approval = RuntimeAuthorizations::default();
     let coordinator = Coordinator::default();
     for interrupt in [false, true] {
-        let plan = PreparedRuntime::prepare(&registry, Fixture::Defensive, Fault::Latency).unwrap();
+        let plan =
+            Coordinator::prepare_runtime(&registry, Fixture::Defensive, Fault::Latency).unwrap();
         approval.record_native_approval(plan.plan()).unwrap();
         let id = plan.plan().id();
         let admitted = coordinator.admit_runtime(&approval, &plan).unwrap();

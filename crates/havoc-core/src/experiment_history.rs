@@ -1,9 +1,14 @@
 //! Bounded experiment history stored separately from authoritative ownership rows.
+use std::time::Instant;
+
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{
-    experiment::PlanIdentity,
+    experiment::{
+        Cleanup, PlanIdentity,
+        lifecycle::{Event, Lifecycle, Outcome, State},
+    },
     registry::{Registry, RegistryError, Stage},
     safety::ResourceId,
 };
@@ -28,6 +33,18 @@ CREATE TABLE experiment_resources (
     PRIMARY KEY (experiment_id, resource_id)
 ) STRICT;
 PRAGMA user_version=3;
+COMMIT;";
+
+pub(crate) const MIGRATE_LIFECYCLE: &str = "
+BEGIN IMMEDIATE;
+CREATE TABLE experiment_lifecycle (
+    experiment_id TEXT NOT NULL,
+    sequence INTEGER NOT NULL,
+    observed_at INTEGER NOT NULL,
+    lifecycle TEXT NOT NULL CHECK(length(CAST(lifecycle AS BLOB)) <= 512),
+    PRIMARY KEY(experiment_id, sequence)
+) STRICT;
+PRAGMA user_version=4;
 COMMIT;";
 
 #[derive(Debug, Serialize)]
@@ -63,6 +80,101 @@ pub enum Conclusion {
 }
 
 impl Registry {
+    pub fn record_experiment_approval(&self, id: ResourceId) -> Result<(), RegistryError> {
+        self.advance_experiment(id, Event::Authorize, Instant::now())
+    }
+
+    pub(crate) fn advance_experiment(
+        &self,
+        id: ResourceId,
+        event: Event,
+        deadline: Instant,
+    ) -> Result<(), RegistryError> {
+        let mut db = self.db()?;
+        let transaction = db.transaction()?;
+        let id = id.to_string();
+        let previous: Option<(i64, String)> = transaction
+            .query_row(
+                "SELECT sequence, lifecycle FROM experiment_lifecycle WHERE experiment_id=?1
+             ORDER BY sequence DESC LIMIT 1",
+                [&id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let (sequence, mut lifecycle) = match previous {
+            Some((sequence, encoded)) if (0..16).contains(&sequence) => {
+                (sequence + 1, decode::<Lifecycle>(&encoded)?)
+            }
+            Some(_) => return Err(RegistryError::Corrupt),
+            None => (0, Lifecycle::default()),
+        };
+        lifecycle
+            .transition(event, Instant::now(), deadline)
+            .map_err(|_| RegistryError::Transition)?;
+        transaction.execute(
+            "INSERT INTO experiment_lifecycle VALUES(?1, ?2, unixepoch(), ?3)",
+            params![id, sequence, encode(&lifecycle)?],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn experiment_state(&self, id: ResourceId) -> Result<State, RegistryError> {
+        let encoded: String = self.db()?.query_row(
+            "SELECT lifecycle FROM experiment_lifecycle WHERE experiment_id=?1 ORDER BY sequence DESC LIMIT 1",
+            [id.to_string()], |row| row.get(0),
+        )?;
+        Ok(decode::<Lifecycle>(&encoded)?.state())
+    }
+
+    pub(crate) fn stop_experiment(
+        &self,
+        id: ResourceId,
+        outcome: Outcome,
+    ) -> Result<(), RegistryError> {
+        let now = Instant::now();
+        if outcome == Outcome::Cancelled {
+            self.advance_experiment(id, Event::Cancel, now)?;
+        }
+        self.advance_experiment(id, Event::Stop(outcome), now)
+    }
+
+    pub(crate) fn record_experiment_cleanup(
+        &self,
+        id: ResourceId,
+        verified: bool,
+    ) -> Result<(), RegistryError> {
+        let result = if verified {
+            Cleanup::Verified
+        } else {
+            Cleanup::RecoveryRequired
+        };
+        self.advance_experiment(id, Event::Cleaned(result), Instant::now())
+    }
+
+    pub(crate) fn interrupt_lifecycles(&self) -> Result<(), RegistryError> {
+        let outstanding = {
+            let db = self.db()?;
+            let mut query = db.prepare(
+                "SELECT experiment_id, lifecycle FROM experiment_lifecycle AS last
+                 WHERE sequence=(SELECT max(sequence) FROM experiment_lifecycle WHERE experiment_id=last.experiment_id)
+                 AND json_extract(lifecycle, '$.state') != 'terminal'",
+            )?;
+            let rows = query.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        for (id, state) in outstanding {
+            let id = id.parse().map_err(|_| RegistryError::Corrupt)?;
+            if decode::<Lifecycle>(&state)?.state() != State::CleaningUp {
+                self.stop_experiment(id, Outcome::Interrupted)?;
+            }
+            self.record_experiment_cleanup(id, false)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn experiment_for_resource(
         &self,
         resource: ResourceId,
@@ -260,7 +372,8 @@ mod tests {
             .db()
             .unwrap()
             .execute_batch(
-                "DROP TABLE experiment_resources; DROP TABLE experiments; PRAGMA user_version=2;",
+                "DROP TABLE experiment_lifecycle; DROP TABLE experiment_resources;
+                 DROP TABLE experiments; PRAGMA user_version=2;",
             )
             .unwrap();
         drop(registry);

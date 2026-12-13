@@ -6,6 +6,10 @@ use tokio::sync::watch;
 
 use super::*;
 use crate::{
+    experiment::{
+        coordinator::ExecutionLifecycle,
+        lifecycle::{Event, Outcome as RunOutcome},
+    },
     isolation::{Docker, FixtureResult, IsolationError},
     mutation_plan::TestSpec,
     registry::{Record, Registry, RegistryError},
@@ -41,6 +45,15 @@ impl PreparedRuntime {
         fixture: Fixture,
         fault: Fault,
     ) -> Result<Self, RuntimeError> {
+        Self::prepare_with_id(registry, fixture, fault, ResourceId::new())
+    }
+
+    pub(crate) fn prepare_with_id(
+        registry: &Registry,
+        fixture: Fixture,
+        fault: Fault,
+        id: ResourceId,
+    ) -> Result<Self, RuntimeError> {
         let records: [Record; 2] = registry
             .reserve_batch(2)?
             .try_into()
@@ -67,7 +80,10 @@ impl PreparedRuntime {
             let baseline = create(&records[0])?;
             let changed = create(&records[1])?;
             Ok(Self {
-                plan: RuntimePlan::new(fixture, fault, baseline, changed),
+                plan: RuntimePlan {
+                    id,
+                    ..RuntimePlan::new(fixture, fault, baseline, changed)
+                },
                 scope,
                 records: keys,
             })
@@ -200,14 +216,62 @@ pub async fn execute(
     registry: &Registry,
     prepared: PreparedRuntime,
     permit: AuthorizedRuntime,
+    cancellation: watch::Receiver<bool>,
+    progress: watch::Sender<RuntimeProgress>,
+) -> Result<RuntimeEvidence, IsolationError> {
+    execute_tracked(
+        docker,
+        registry,
+        prepared,
+        permit,
+        cancellation,
+        progress,
+        None,
+    )
+    .await
+}
+
+pub(crate) async fn execute_tracked(
+    docker: &Docker,
+    registry: &Registry,
+    prepared: PreparedRuntime,
+    permit: AuthorizedRuntime,
     mut cancellation: watch::Receiver<bool>,
     progress: watch::Sender<RuntimeProgress>,
+    lifecycle: Option<ExecutionLifecycle<'_>>,
 ) -> Result<RuntimeEvidence, IsolationError> {
     if &prepared.plan != permit.plan() {
         return Err(Rejection::PlanChanged.into());
     }
     let deadline = (Instant::now() + Duration::from_millis(u64::from(prepared.plan.total_ms)))
         .min(permit.deadline());
+    if let Some(run) = &lifecycle {
+        let stopped = if *cancellation.borrow() || cancellation.has_changed().is_err() {
+            Some(RunOutcome::Cancelled)
+        } else if Instant::now() >= deadline {
+            Some(RunOutcome::TimedOut)
+        } else if permit.revalidate().is_err() {
+            Some(RunOutcome::Rejected)
+        } else if run.transition(Event::Start, deadline).is_err() {
+            Some(RunOutcome::Failed)
+        } else {
+            None
+        };
+        if let Some(outcome) = stopped {
+            let terminal = registry.stop_experiment(run.id, outcome);
+            let cleaned = prepared.discard(registry).is_ok();
+            terminal?;
+            registry.record_experiment_cleanup(run.id, cleaned)?;
+            return Ok(RuntimeEvidence {
+                id: prepared.plan.id,
+                fixture: prepared.plan.fixture,
+                schedule: prepared.plan.schedule,
+                baseline: None,
+                fault: None,
+                cleanup_verified: cleaned,
+            });
+        }
+    }
     progress.send_replace(RuntimeProgress::Baseline);
     let baseline = docker
         .execute_runtime_stage(
@@ -225,6 +289,9 @@ pub async fn execute(
         && cancellation.has_changed().is_ok()
         && Instant::now() < deadline
         && permit.revalidate().is_ok()
+        && lifecycle
+            .as_ref()
+            .is_none_or(|run| run.transition(Event::BaselinePassed, deadline).is_ok())
     {
         progress.send_replace(RuntimeProgress::Fault);
         Some(
@@ -243,7 +310,29 @@ pub async fn execute(
         None
     };
     progress.send_replace(RuntimeProgress::Cleanup);
+    let terminal = lifecycle.as_ref().map(|run| {
+        use crate::isolation::Outcome;
+        let latest = fault.as_ref().unwrap_or(&baseline).outcome;
+        let outcome = match latest {
+            Outcome::Cancelled => RunOutcome::Cancelled,
+            Outcome::TimedOut => RunOutcome::TimedOut,
+            Outcome::Rejected => RunOutcome::Rejected,
+            _ if fault.is_some() => RunOutcome::Completed,
+            _ if *cancellation.borrow() || cancellation.has_changed().is_err() => {
+                RunOutcome::Cancelled
+            }
+            _ if Instant::now() >= deadline => RunOutcome::TimedOut,
+            _ => RunOutcome::Failed,
+        };
+        registry.stop_experiment(run.id, outcome)
+    });
     let cleanup_verified = prepared.discard(registry).is_ok();
+    if let Some(run) = lifecycle {
+        if let Some(terminal) = terminal {
+            terminal?;
+        }
+        registry.record_experiment_cleanup(run.id, cleanup_verified)?;
+    }
     Ok(RuntimeEvidence {
         id: prepared.plan.id,
         fixture: prepared.plan.fixture,

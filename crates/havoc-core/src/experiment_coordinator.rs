@@ -2,12 +2,17 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+use std::time::Instant;
 
 use serde::Serialize;
 use thiserror::Error;
 use tokio::sync::watch;
 
-use super::{PlanRef, history::Conclusion};
+use super::{
+    PlanRef,
+    history::Conclusion,
+    lifecycle::{Event, Outcome, State},
+};
 use crate::{
     isolation::{Docker, IsolationError},
     mutation_plan, mutation_results, mutation_run,
@@ -49,6 +54,44 @@ pub struct RuntimeRun {
     _reservation: Reservation,
 }
 
+fn prepare_intent(registry: &Registry) -> Result<ResourceId, RegistryError> {
+    let id = ResourceId::new();
+    registry.advance_experiment(id, Event::Prepare, Instant::now())?;
+    Ok(id)
+}
+
+fn complete_preparation(
+    registry: &Registry,
+    id: ResourceId,
+    prepared: bool,
+) -> Result<(), RegistryError> {
+    if prepared {
+        registry.advance_experiment(id, Event::Prepared, Instant::now())
+    } else {
+        registry.stop_experiment(id, Outcome::Failed)?;
+        registry.record_experiment_cleanup(id, registry.pending()?.is_empty())
+    }
+}
+
+pub(crate) struct ExecutionLifecycle<'a> {
+    pub registry: &'a Registry,
+    pub id: ResourceId,
+}
+
+impl ExecutionLifecycle<'_> {
+    pub fn transition(&self, event: Event, deadline: Instant) -> Result<(), RegistryError> {
+        self.registry.advance_experiment(self.id, event, deadline)
+    }
+
+    fn authorize_consumed(&self) -> Result<(), RegistryError> {
+        match self.registry.experiment_state(self.id)? {
+            State::AwaitingAuthorization => self.registry.record_experiment_approval(self.id),
+            State::Authorized => Ok(()),
+            _ => Err(RegistryError::Transition),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecoveryBlocker {
@@ -61,6 +104,39 @@ pub struct RecoveryBlocker {
 }
 
 impl Coordinator {
+    pub fn prepare_mutation(
+        registry: &Registry,
+        fixture: mutation_plan::Fixture,
+        selected: &[String],
+    ) -> Result<mutation_plan::Plan, mutation_plan::PlanError> {
+        let id = prepare_intent(registry)?;
+        let plan = mutation_plan::Plan::prepare_with_id(registry, fixture, selected, id);
+        complete_preparation(registry, id, plan.is_ok())?;
+        plan
+    }
+
+    pub fn prepare_runtime(
+        registry: &Registry,
+        fixture: runtime::Fixture,
+        fault: runtime::Fault,
+    ) -> Result<runtime::PreparedRuntime, runtime::RuntimeError> {
+        let id = prepare_intent(registry)?;
+        let plan = runtime::PreparedRuntime::prepare_with_id(registry, fixture, fault, id);
+        complete_preparation(registry, id, plan.is_ok())?;
+        plan
+    }
+
+    pub fn discard_prepared<E: From<RegistryError>>(
+        registry: &Registry,
+        id: ResourceId,
+        discard: impl FnOnce() -> Result<(), E>,
+    ) -> Result<(), E> {
+        registry.stop_experiment(id, Outcome::Cancelled)?;
+        let result = discard();
+        registry.record_experiment_cleanup(id, result.is_ok())?;
+        result
+    }
+
     /// Call after discarding any prepared plans. History provides a reference
     /// for the UI; only the ownership registry and Docker can authorize cleanup.
     pub async fn reconcile(
@@ -152,7 +228,23 @@ impl MutationRun {
             .chain(plan.mutants.iter().map(|mutant| mutant.record))
             .collect();
         registry.begin_experiment(&identity, &resources)?;
-        let result = mutation_run::execute(docker, registry, self.permit, cancel, progress).await;
+        let lifecycle = ExecutionLifecycle {
+            registry,
+            id: identity.id(),
+        };
+        lifecycle.authorize_consumed()?;
+        let result = mutation_run::execute_tracked(
+            docker,
+            registry,
+            self.permit,
+            cancel,
+            progress,
+            Some(lifecycle),
+        )
+        .await;
+        if registry.experiment_state(identity.id())? != State::Terminal {
+            return Err(RegistryError::Transition);
+        }
         let report = mutation_results::Report::from_evidence(result);
         registry.finish_experiment(
             identity.id(),
@@ -189,8 +281,21 @@ impl RuntimeRun {
             .identity()
             .map_err(|_| RegistryError::Corrupt)?;
         registry.begin_experiment(&identity, &plan.resource_ids())?;
-        let result =
-            runtime::execute(docker, registry, plan, self.permit, cancel, progress).await?;
+        let lifecycle = ExecutionLifecycle {
+            registry,
+            id: identity.id(),
+        };
+        lifecycle.authorize_consumed()?;
+        let result = runtime::execution::execute_tracked(
+            docker,
+            registry,
+            plan,
+            self.permit,
+            cancel,
+            progress,
+            Some(lifecycle),
+        )
+        .await?;
         let report = runtime_results::Report::classify(result);
         registry.finish_experiment(
             identity.id(),
@@ -209,6 +314,28 @@ impl RuntimeRun {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn coordinator_preparation_and_discard_record_authoritative_states() {
+        let folder = tempfile::tempdir().unwrap();
+        let registry = Registry::open(folder.path()).unwrap();
+        let plan =
+            Coordinator::prepare_mutation(&registry, mutation_plan::Fixture::Python, &[]).unwrap();
+        let id = plan.id();
+        assert_eq!(
+            registry.experiment_state(id).unwrap(),
+            State::AwaitingAuthorization
+        );
+        assert!(
+            registry
+                .advance_experiment(id, Event::Start, Instant::now())
+                .is_err()
+        );
+        Coordinator::discard_prepared(&registry, id, || plan.discard(&registry)).unwrap();
+        assert_eq!(registry.experiment_state(id).unwrap(), State::Terminal);
+        assert!(registry.record_experiment_approval(id).is_err());
+        assert!(registry.pending().unwrap().is_empty());
+    }
 
     #[test]
     fn reservation_is_exclusive_until_released() {

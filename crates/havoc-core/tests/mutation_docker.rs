@@ -20,7 +20,7 @@ async fn runs_owned_python_javascript_and_typescript_mutation_fixtures() {
     let docker = Docker::open(&registry).unwrap();
     let coordinator = Coordinator::default();
     for fixture in Fixture::ALL {
-        let plan = Plan::prepare(&registry, fixture, &[]).unwrap();
+        let plan = Coordinator::prepare_mutation(&registry, fixture, &[]).unwrap();
         let approval = MutationAuthorizations::default();
         approval.record_native_approval(&plan).unwrap();
         let (_cancel, requests) = watch::channel(false);
