@@ -5,7 +5,7 @@ use havoc_core::{
     mutation::Mutation,
     mutation_plan::{Fixture, MAX_MUTANTS, Plan},
     mutation_results::Report,
-    mutation_run::{self, MutationAuthorizations, Progress},
+    mutation_run::{MutationAuthorizations, Progress},
     safety::{AuthorizationState, ResourceId},
 };
 use serde::{Deserialize, Serialize};
@@ -225,10 +225,9 @@ pub async fn start_mutation(
         .clone()
         .ok_or("Local isolation storage is unavailable.")?;
     let provider = Docker::open(&registry).map_err(|error| error.to_string())?;
-    let permit = lab
-        .mutations
-        .approvals
-        .consume(plan)
+    let run = lab
+        .experiments
+        .admit_mutation(&lab.mutations.approvals, plan)
         .map_err(|error| error.to_string())?;
     let (cancel, requests) = watch::channel(false);
     let (complete, done) = watch::channel(false);
@@ -245,9 +244,7 @@ pub async fn start_mutation(
     lab.mutations.progress = Some(reading);
     let inner = Arc::clone(&state.inner);
     async_runtime::spawn(async move {
-        let report = Report::from_evidence(
-            mutation_run::execute(&provider, &registry, permit, requests, progress).await,
-        );
+        let report = run.execute(&provider, &registry, requests, progress).await;
         let mut lab = inner.lock().await;
         lab.recovery_pending = !report.cleanup_verified;
         lab.mutations.results = Some(report);

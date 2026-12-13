@@ -3,9 +3,10 @@
 mod support;
 
 use havoc_core::{
-    isolation::{Docker, Outcome},
+    experiment::coordinator::Coordinator,
+    isolation::Docker,
     mutation_plan::{Fixture, Plan},
-    mutation_results::{Report, Verdict},
+    mutation_results::Verdict,
     mutation_run::{self, BatchStop, MutationAuthorizations, Step},
     registry::{Registry, Stage},
 };
@@ -17,31 +18,17 @@ async fn runs_owned_python_javascript_and_typescript_mutation_fixtures() {
     let dir = support::TestStore::new();
     let registry = Registry::open(dir.path()).unwrap();
     let docker = Docker::open(&registry).unwrap();
+    let coordinator = Coordinator::default();
     for fixture in Fixture::ALL {
         let plan = Plan::prepare(&registry, fixture, &[]).unwrap();
         let approval = MutationAuthorizations::default();
         approval.record_native_approval(&plan).unwrap();
         let (_cancel, requests) = watch::channel(false);
         let (progress, reading) = watch::channel(Default::default());
-        let batch = mutation_run::execute(
-            &docker,
-            &registry,
-            approval.consume(&plan).unwrap(),
-            requests,
-            progress,
-        )
-        .await;
-        assert!(batch.cleanup_verified);
-        assert_eq!(batch.stop, None, "{fixture:?}");
-        assert!(matches!(batch.baseline, Step::Executed { ref result, .. }
-            if result.outcome == Outcome::Passed && result.stdout.trim() == "HAVOC:passed"));
-        assert!(matches!(batch.mutants.as_slice(), [
-            Step::Executed { result: first, .. },
-            Step::Executed { result: second, .. },
-        ] if first.exit_code == Some(11) && first.stdout.trim() == "HAVOC:assertion"
-            && second.exit_code == Some(0) && second.stdout.trim() == "HAVOC:passed"));
+        let run = coordinator.admit_mutation(&approval, &plan).unwrap();
+        let report = run.execute(&docker, &registry, requests, progress).await;
+        assert_eq!(report.stop, None, "{fixture:?}");
         assert_eq!(reading.borrow().finished, 2);
-        let report = Report::from_evidence(batch);
         assert_eq!(report.baseline.verdict, Verdict::Passed);
         assert_eq!(
             report

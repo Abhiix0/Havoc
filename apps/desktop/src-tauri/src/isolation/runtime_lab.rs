@@ -3,7 +3,7 @@ use std::sync::{Arc, atomic::Ordering};
 use havoc_core::{
     isolation::Docker,
     runtime::{
-        self, Fault, Fixture, PreparedRuntime, RuntimeAuthorizations, RuntimePlan, RuntimeProgress,
+        Fault, Fixture, PreparedRuntime, RuntimeAuthorizations, RuntimePlan, RuntimeProgress,
     },
     runtime_results::Report,
     safety::{AuthorizationState, ResourceId},
@@ -208,16 +208,16 @@ pub async fn start_runtime(
     {
         return Err(BUSY.into());
     }
-    let plan = lab.runtime.current(request.id)?.plan();
+    let prepared = lab.runtime.current(request.id)?;
+    let plan = prepared.plan();
     let registry = lab
         .registry
         .clone()
         .ok_or("Local isolation storage is unavailable.")?;
     let docker = Docker::open(&registry).map_err(|e| e.to_string())?;
-    let permit = lab
-        .runtime
-        .approvals
-        .consume(plan)
+    let run = lab
+        .experiments
+        .admit_runtime(&lab.runtime.approvals, prepared)
         .map_err(|e| e.to_string())?;
     lab.runtime.active = Some(plan.clone());
     let prepared = lab.runtime.prepared.take().ok_or(STALE)?;
@@ -233,10 +233,10 @@ pub async fn start_runtime(
     });
     let inner = Arc::clone(&state.inner);
     async_runtime::spawn(async move {
-        let report = runtime::execute(&docker, &registry, prepared, permit, requests, progress)
+        let report = run
+            .execute(&docker, &registry, prepared, requests, progress)
             .await
-            .ok()
-            .map(Report::classify);
+            .ok();
         let mut lab = inner.lock().await;
         lab.recovery_pending = report
             .as_ref()

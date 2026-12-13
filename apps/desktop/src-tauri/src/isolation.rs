@@ -7,6 +7,7 @@ use std::sync::{
 };
 
 use havoc_core::{
+    experiment::coordinator::Coordinator,
     isolation::{Docker, EngineStatus, FixtureResult},
     project::ProjectRoot,
     registry::{Registry, ensure_child},
@@ -51,6 +52,7 @@ struct Lab {
     recovery_pending: bool,
     mutations: mutations::MutationLab,
     runtime: runtime_lab::RuntimeLab,
+    experiments: Coordinator,
 }
 
 struct Prepared {

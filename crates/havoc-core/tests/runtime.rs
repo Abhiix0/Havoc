@@ -3,7 +3,8 @@
 mod support;
 
 use havoc_core::{
-    isolation::{Docker, Outcome},
+    experiment::coordinator::{AdmissionError, Coordinator},
+    isolation::Docker,
     registry::{Registry, Stage},
     runtime::{self, Fault, Fixture, PreparedRuntime, RuntimeAuthorizations, RuntimeProgress},
     runtime_results::{Recovery, Report, RequestKind, Verdict},
@@ -19,26 +20,34 @@ async fn real_runtime_faults_activate_and_clean_up() {
     docker.status().await.unwrap();
     let original = std::path::Path::new("src/runtime_fixture.py");
     let before = std::fs::read(original).unwrap();
+    let coordinator = Coordinator::default();
     for fault in Fault::ALL {
         let prepared = PreparedRuntime::prepare(&registry, Fixture::Defensive, fault).unwrap();
         let authorizations = RuntimeAuthorizations::default();
+        assert!(matches!(
+            coordinator.admit_runtime(&authorizations, &prepared),
+            Err(AdmissionError::Rejected(_))
+        ));
         authorizations
             .record_native_approval(prepared.plan())
             .unwrap();
-        let permit = authorizations.consume(prepared.plan()).unwrap();
+        let run = coordinator
+            .admit_runtime(&authorizations, &prepared)
+            .unwrap();
+        assert!(matches!(
+            coordinator.admit_runtime(&authorizations, &prepared),
+            Err(AdmissionError::Busy)
+        ));
         let (_cancel, receiver) = watch::channel(false);
         let (progress, _) = watch::channel(RuntimeProgress::Baseline);
-        let evidence = runtime::execute(&docker, &registry, prepared, permit, receiver, progress)
+        let report = run
+            .execute(&docker, &registry, prepared, receiver, progress)
             .await
             .unwrap();
-        if !evidence.cleanup_verified {
+        if !report.cleanup_verified {
             panic!("{fault:?}: cleanup could not be verified; durable recovery records retained");
         }
-        let baseline = evidence.baseline.as_ref().unwrap();
-        assert_eq!(baseline.outcome, Outcome::Passed, "{baseline:?}");
-        let result = evidence.fault.as_ref().unwrap();
-        assert_eq!(result.outcome, Outcome::Passed, "{result:?}");
-        let payload: serde_json::Value = serde_json::from_str(&result.stdout).unwrap();
+        let payload = serde_json::to_value(report.fault.timeline.as_ref().unwrap()).unwrap();
         let applied: Vec<_> = payload["faults"]
             .as_array()
             .unwrap()
@@ -47,7 +56,6 @@ async fn real_runtime_faults_activate_and_clean_up() {
             .map(|event| event["request"].as_u64().unwrap() as u8)
             .collect();
         assert_eq!(applied, fault.schedule().requests, "{fault:?}");
-        let report = Report::classify(evidence);
         assert_eq!(report.baseline.verdict, Verdict::Resilient);
         let metrics = report.baseline.metrics.unwrap();
         assert_eq!((metrics.successful, metrics.attempted), (5, 5));

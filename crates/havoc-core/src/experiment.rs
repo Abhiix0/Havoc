@@ -3,6 +3,9 @@
 #[path = "experiment_lifecycle.rs"]
 pub mod lifecycle;
 
+#[path = "experiment_coordinator.rs"]
+pub mod coordinator;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
