@@ -97,6 +97,13 @@ pub struct RuntimePlan {
 }
 
 impl RuntimePlan {
+    pub(crate) fn selection(&self) -> crate::experiment::Selection {
+        crate::experiment::Selection::RuntimeFault {
+            fixture: self.fixture,
+            fault: self.schedule.fault,
+        }
+    }
+
     pub fn id(&self) -> ResourceId {
         self.id
     }
