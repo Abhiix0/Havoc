@@ -5,6 +5,7 @@ import { ExecutionLab } from "./ExecutionLab";
 import { SafetyLab } from "./SafetyLab";
 import { MutationLab } from "./MutationLab";
 import { RuntimeLab } from "./RuntimeLab";
+import { ExperimentHistory } from "./ExperimentHistory";
 import type { ProjectReport } from "./projectContract";
 
 type Connection =
@@ -65,8 +66,6 @@ export function App() {
         <ProjectExplorer onSelection={setProject} />
         <ExecutionLab />
         <SafetyLab />
-        <MutationLab project={project} />
-        <RuntimeLab />
 
         <section className="backend" aria-labelledby="backend-heading">
           <h2 id="backend-heading">Backend information</h2>
@@ -89,6 +88,14 @@ export function App() {
               </div>
             </dl>
           )}
+        </section>
+
+        <section aria-labelledby="experiments-heading">
+          <h2 id="experiments-heading">Experiments</h2>
+          <p>Execute approved HAVOC fixtures. Imported projects support read-only mutation discovery.</p>
+          <MutationLab project={project} />
+          <RuntimeLab />
+          <ExperimentHistory />
         </section>
       </main>
     </div>

@@ -3,6 +3,25 @@ import { invoke } from "@tauri-apps/api/core";
 import { isRuntimeOptions, isRuntimeView, type Fault, type Fixture as RuntimeFixture, type RuntimeOptions, type RuntimeView } from "./runtimeContract";
 import { isFixtureOptions as isMutationFixtureOptions, isMutationDiscovery, isMutationView, type Discovery, type Fixture, type FixtureOption as MutationFixtureOption, type MutationView } from "./mutationContract";
 import { isProjectReport, type ProjectReport } from "./projectContract";
+import { isExperimentEntry, isExperimentHistory, isRecoveryView } from "./experimentContract";
+
+export async function experimentHistory(offset: number) {
+  const response = await invoke<unknown>("experiment_history", { offset });
+  if (!isExperimentHistory(response)) throw new Error("Malformed experiment history.");
+  return response;
+}
+
+export async function experimentDetail(id: string) {
+  const response = await invoke<unknown>("experiment_detail", { request: { id } });
+  if (!isExperimentEntry(response) || response.plan.id !== id) throw new Error("Malformed experiment record.");
+  return response;
+}
+
+export async function experimentRecovery() {
+  const response = await invoke<unknown>("experiment_recovery");
+  if (!isRecoveryView(response)) throw new Error("Malformed experiment recovery status.");
+  return response;
+}
 
 export interface AppInfo {
   productName: string;

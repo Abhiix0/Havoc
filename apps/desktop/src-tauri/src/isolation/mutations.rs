@@ -246,9 +246,7 @@ pub async fn start_mutation(
     async_runtime::spawn(async move {
         let report = run.execute(&provider, &registry, requests, progress).await;
         let mut lab = inner.lock().await;
-        lab.recovery_pending = report
-            .as_ref()
-            .map_or(true, |report| !report.cleanup_verified);
+        lab.recovery_pending = !matches!(&report, Ok(report) if report.cleanup_verified);
         lab.mutations.results = report.ok();
         lab.mutations.prepared = None;
         lab.mutations.progress = None;

@@ -8,6 +8,7 @@ use std::sync::{
 
 use havoc_core::{
     experiment::coordinator::{Coordinator, RecoveryBlocker},
+    experiment::history::Entry,
     isolation::{Docker, EngineStatus, FixtureResult},
     project::ProjectRoot,
     registry::{Registry, ensure_child},
@@ -97,6 +98,64 @@ pub struct PlanRequest {
 #[serde(deny_unknown_fields)]
 pub struct FixtureRequest {
     scenario: FixtureScenario,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecoveryView {
+    blocked: bool,
+    blockers: Vec<RecoveryBlocker>,
+    issue: Option<String>,
+}
+
+#[tauri::command]
+pub async fn experiment_recovery(state: State<'_, IsolationState>) -> Result<RecoveryView, String> {
+    let lab = state.inner.lock().await;
+    Ok(RecoveryView {
+        blocked: lab.recovery_pending,
+        blockers: lab.recovery_blockers.clone(),
+        issue: lab.recovery_pending.then(|| lab.issue.clone()).flatten(),
+    })
+}
+
+#[tauri::command]
+pub async fn experiment_history(
+    offset: u32,
+    state: State<'_, IsolationState>,
+) -> Result<Vec<Entry>, String> {
+    if offset > 10_000 {
+        return Err("Experiment history offset is outside the supported range.".into());
+    }
+    let registry = state
+        .inner
+        .lock()
+        .await
+        .registry
+        .clone()
+        .ok_or("Experiment history is unavailable.")?;
+    async_runtime::spawn_blocking(move || registry.experiment_history(offset, 20))
+        .await
+        .map_err(|_| "Could not read experiment history.")?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn experiment_detail(
+    request: PlanRequest,
+    state: State<'_, IsolationState>,
+) -> Result<Entry, String> {
+    let registry = state
+        .inner
+        .lock()
+        .await
+        .registry
+        .clone()
+        .ok_or("Experiment history is unavailable.")?;
+    async_runtime::spawn_blocking(move || registry.experiment_detail(request.id))
+        .await
+        .map_err(|_| "Could not read the experiment record.")?
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "This experiment is no longer available.".into())
 }
 
 impl Lab {
