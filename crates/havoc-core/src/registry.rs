@@ -32,7 +32,7 @@ pub enum Stage {
 }
 
 impl Stage {
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Intent => "intent",
             Self::Prepared => "prepared",
@@ -167,19 +167,24 @@ impl Registry {
             )?;
         } else if version == 1 {
             db.execute_batch("BEGIN IMMEDIATE; ALTER TABLE records ADD COLUMN image TEXT; PRAGMA user_version=2; COMMIT;")?;
-        } else if version != 2 {
+        } else if !matches!(version, 2 | 3) {
             return Err(RegistryError::Corrupt);
         }
-        Ok(Self {
+        if version < 3 {
+            db.execute_batch(crate::experiment::history::MIGRATE)?;
+        }
+        let registry = Self {
             db: Mutex::new(db),
             snapshots,
             config_dir,
             _lock: lock,
             _root: root,
-        })
+        };
+        registry.mark_interrupted_experiments()?;
+        Ok(registry)
     }
 
-    fn db(&self) -> Result<MutexGuard<'_, Connection>, RegistryError> {
+    pub(crate) fn db(&self) -> Result<MutexGuard<'_, Connection>, RegistryError> {
         self.db.lock().map_err(|_| RegistryError::Unavailable)
     }
 
@@ -237,7 +242,12 @@ impl Registry {
         )?;
             records.push(record);
         }
-        tx.execute("DELETE FROM records WHERE stage='cleaned' AND id NOT IN (SELECT id FROM records WHERE stage='cleaned' ORDER BY created_at DESC,id DESC LIMIT 64)", [])?;
+        tx.execute(
+            "DELETE FROM records WHERE stage='cleaned'
+             AND NOT EXISTS (SELECT 1 FROM experiment_resources WHERE resource_id=records.id)
+             AND id NOT IN (SELECT id FROM records WHERE stage='cleaned' ORDER BY created_at DESC,id DESC LIMIT 64)",
+            [],
+        )?;
         tx.commit()?;
         Ok(records)
     }

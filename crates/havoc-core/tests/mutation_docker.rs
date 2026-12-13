@@ -26,7 +26,10 @@ async fn runs_owned_python_javascript_and_typescript_mutation_fixtures() {
         let (_cancel, requests) = watch::channel(false);
         let (progress, reading) = watch::channel(Default::default());
         let run = coordinator.admit_mutation(&approval, &plan).unwrap();
-        let report = run.execute(&docker, &registry, requests, progress).await;
+        let report = run
+            .execute(&docker, &registry, requests, progress)
+            .await
+            .unwrap();
         assert_eq!(report.stop, None, "{fixture:?}");
         assert_eq!(reading.borrow().finished, 2);
         assert_eq!(report.baseline.verdict, Verdict::Passed);
@@ -41,6 +44,9 @@ async fn runs_owned_python_javascript_and_typescript_mutation_fixtures() {
         assert_eq!(report.score.percent, Some(50.0));
         assert_eq!(report.score.denominator, 2);
         assert!(report.cleanup_verified);
+        let entry = registry.experiment_detail(report.id).unwrap().unwrap();
+        assert!(entry.conclusion.is_some());
+        assert_eq!(entry.unresolved_resources, 0);
         assert!(registry.pending().unwrap().is_empty());
     }
 }

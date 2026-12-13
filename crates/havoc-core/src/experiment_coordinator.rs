@@ -6,10 +6,11 @@ use std::sync::{
 use thiserror::Error;
 use tokio::sync::watch;
 
+use super::{PlanRef, history::Conclusion};
 use crate::{
     isolation::{Docker, IsolationError},
     mutation_plan, mutation_results, mutation_run,
-    registry::Registry,
+    registry::{Registry, RegistryError},
     runtime, runtime_results,
     safety::{Rejection, ResourceId},
 };
@@ -89,9 +90,29 @@ impl MutationRun {
         registry: &Registry,
         cancel: watch::Receiver<bool>,
         progress: watch::Sender<mutation_run::Progress>,
-    ) -> mutation_results::Report {
+    ) -> Result<mutation_results::Report, RegistryError> {
+        let plan = self.permit.plan();
+        let identity = PlanRef::SourceMutation(plan)
+            .identity()
+            .map_err(|_| RegistryError::Corrupt)?;
+        let resources: Vec<_> = std::iter::once(plan.baseline_record)
+            .chain(plan.mutants.iter().map(|mutant| mutant.record))
+            .collect();
+        registry.begin_experiment(&identity, &resources)?;
         let result = mutation_run::execute(docker, registry, self.permit, cancel, progress).await;
-        mutation_results::Report::from_evidence(result)
+        let report = mutation_results::Report::from_evidence(result);
+        registry.finish_experiment(
+            identity.id(),
+            &Conclusion::SourceMutation {
+                baseline: report.baseline.verdict,
+                mutants: report
+                    .mutants
+                    .iter()
+                    .map(|mutant| mutant.observation.verdict)
+                    .collect(),
+            },
+        )?;
+        Ok(report)
     }
 }
 
@@ -108,9 +129,27 @@ impl RuntimeRun {
         cancel: watch::Receiver<bool>,
         progress: watch::Sender<runtime::RuntimeProgress>,
     ) -> Result<runtime_results::Report, IsolationError> {
-        runtime::execute(docker, registry, plan, self.permit, cancel, progress)
-            .await
-            .map(runtime_results::Report::classify)
+        if plan.plan() != self.permit.plan() {
+            return Err(Rejection::PlanChanged.into());
+        }
+        let identity = PlanRef::RuntimeFault(plan.plan())
+            .identity()
+            .map_err(|_| RegistryError::Corrupt)?;
+        registry.begin_experiment(&identity, &plan.resource_ids())?;
+        let result =
+            runtime::execute(docker, registry, plan, self.permit, cancel, progress).await?;
+        let report = runtime_results::Report::classify(result);
+        registry.finish_experiment(
+            identity.id(),
+            &Conclusion::RuntimeFault {
+                baseline: report.baseline.verdict,
+                fault: report.fault.verdict,
+                recovery: report.recovery,
+                baseline_metrics: report.baseline.metrics,
+                fault_metrics: report.fault.metrics,
+            },
+        )?;
+        Ok(report)
     }
 }
 

@@ -1,6 +1,6 @@
 //! Classify only observations the fixed fixture protocol can substantiate.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     isolation::{FixtureResult, Outcome},
@@ -9,7 +9,7 @@ use crate::{
     safety::ResourceId,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Verdict {
     Passed,

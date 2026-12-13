@@ -92,6 +92,9 @@ async fn real_runtime_faults_activate_and_clean_up() {
         if fault.schedule().restore_service {
             assert_eq!(report.recovery, Recovery::HavocRestoration);
         }
+        let entry = registry.experiment_detail(report.id).unwrap().unwrap();
+        assert!(entry.conclusion.is_some());
+        assert_eq!(entry.unresolved_resources, 0);
         assert!(registry.pending().unwrap().is_empty());
     }
     assert_eq!(std::fs::read(original).unwrap(), before);

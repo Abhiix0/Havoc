@@ -6,6 +6,9 @@ pub mod lifecycle;
 #[path = "experiment_coordinator.rs"]
 pub mod coordinator;
 
+#[path = "experiment_history.rs"]
+pub mod history;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -43,6 +46,10 @@ pub struct PlanIdentity {
 impl PlanIdentity {
     pub fn id(&self) -> ResourceId {
         self.id
+    }
+
+    pub fn selection(&self) -> Selection {
+        self.selection
     }
 
     pub fn validate(&self) -> bool {

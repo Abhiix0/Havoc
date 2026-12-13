@@ -82,6 +82,10 @@ impl PreparedRuntime {
         &self.plan
     }
 
+    pub(crate) fn resource_ids(&self) -> [ResourceId; 2] {
+        self.records
+    }
+
     pub fn discard(&self, registry: &Registry) -> Result<(), RuntimeError> {
         discard(registry, self.records)
     }
