@@ -74,6 +74,10 @@ impl Lifecycle {
         self.state
     }
 
+    pub(crate) fn cleanup(&self) -> Cleanup {
+        self.cleanup
+    }
+
     pub fn transition(
         &mut self,
         event: Event,

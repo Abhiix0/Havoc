@@ -95,6 +95,14 @@ async fn real_runtime_faults_activate_and_clean_up() {
         let entry = registry.experiment_detail(report.id).unwrap().unwrap();
         assert!(entry.conclusion.is_some());
         assert_eq!(entry.unresolved_resources, 0);
+        let detail =
+            serde_json::to_value(registry.experiment_evidence(report.id).unwrap().unwrap())
+                .unwrap();
+        assert_eq!(detail["observations"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            detail["observations"][1]["evidence"]["approvedFault"]["fault"],
+            fault.key()
+        );
         assert!(registry.pending().unwrap().is_empty());
     }
     assert_eq!(std::fs::read(original).unwrap(), before);
@@ -180,6 +188,17 @@ async fn cancellation_and_interruption_reconcile_owned_resources() {
             let entry = registry.experiment_detail(id).unwrap().unwrap();
             assert!(entry.interrupted && entry.conclusion.is_none());
             assert_eq!(entry.unresolved_resources, 0);
+            let history =
+                serde_json::to_value(registry.experiment_evidence(id).unwrap().unwrap()).unwrap();
+            let transitions = history["transitions"].as_array().unwrap();
+            assert_eq!(
+                transitions.last().unwrap()["lifecycle"]["outcome"],
+                "interrupted"
+            );
+            assert_eq!(
+                transitions.last().unwrap()["lifecycle"]["cleanup"],
+                "verified"
+            );
             assert!(registry.pending().unwrap().is_empty());
             return;
         }

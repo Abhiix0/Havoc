@@ -126,7 +126,7 @@ pub(crate) fn tests_passed(result: &FixtureResult) -> bool {
     matches!(interpret(result, true), (Verdict::Passed, _, _))
 }
 
-fn classify(step: &Step, baseline: bool) -> Observation {
+pub(crate) fn classify(step: &Step, baseline: bool) -> Observation {
     let mut observation = Observation {
         verdict: Verdict::NotRun,
         reason: "No test execution was started.",

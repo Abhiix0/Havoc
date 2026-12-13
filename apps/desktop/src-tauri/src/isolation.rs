@@ -9,6 +9,7 @@ use std::sync::{
 use havoc_core::{
     experiment::coordinator::{Coordinator, RecoveryBlocker},
     experiment::history::Entry,
+    experiment::observations::Detail,
     isolation::{Docker, EngineStatus, FixtureResult},
     project::ProjectRoot,
     registry::{Registry, ensure_child},
@@ -143,7 +144,7 @@ pub async fn experiment_history(
 pub async fn experiment_detail(
     request: PlanRequest,
     state: State<'_, IsolationState>,
-) -> Result<Entry, String> {
+) -> Result<Detail, String> {
     let registry = state
         .inner
         .lock()
@@ -151,7 +152,7 @@ pub async fn experiment_detail(
         .registry
         .clone()
         .ok_or("Experiment history is unavailable.")?;
-    async_runtime::spawn_blocking(move || registry.experiment_detail(request.id))
+    async_runtime::spawn_blocking(move || registry.experiment_evidence(request.id))
         .await
         .map_err(|_| "Could not read the experiment record.")?
         .map_err(|e| e.to_string())?
@@ -514,10 +515,14 @@ pub fn intercept_exit(app: &AppHandle, event: &RunEvent) -> bool {
                         let _ = registry.cleanup_prepared(prepared.record);
                     }
                     if let Some(plan) = mutation {
-                        let _ = plan.discard(registry);
+                        let _ = Coordinator::discard_prepared(registry, plan.id(), || {
+                            plan.discard(registry)
+                        });
                     }
                     if let Some(plan) = runtime {
-                        let _ = plan.discard(registry);
+                        let _ = Coordinator::discard_prepared(registry, plan.plan().id(), || {
+                            plan.discard(registry)
+                        });
                     }
                 }
                 None

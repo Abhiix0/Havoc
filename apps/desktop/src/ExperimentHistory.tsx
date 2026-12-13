@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { experimentDetail, experimentHistory, experimentRecovery, recoverIsolation } from "./ipc";
-import type { ExperimentEntry, RecoveryView } from "./experimentContract";
+import type { ExperimentDetail, ExperimentEntry, RecoveryView } from "./experimentContract";
 
 const PAGE_SIZE = 20;
 
@@ -13,7 +13,7 @@ function label(entry: ExperimentEntry) {
 export function ExperimentHistory() {
   const [page, setPage] = useState<{ offset: number; entries: ExperimentEntry[] }>();
   const [recovery, setRecovery] = useState<RecoveryView>();
-  const [entry, setEntry] = useState<ExperimentEntry>();
+  const [entry, setEntry] = useState<ExperimentDetail>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
 
@@ -90,6 +90,31 @@ export function ExperimentHistory() {
             entry.completedAt === null ? "Execution has no terminal record yet." : "Execution record finalized."}</p>
           <p>{entry.unresolvedResources === 0 ? "Cleanup verified." :
             `${entry.unresolvedResources} resource records still require cleanup.`}</p>
+          {entry.transitions.length > 0 && <p>
+            Lifecycle {entry.transitions.map(({ lifecycle }) => lifecycle.outcome ?? lifecycle.state).join(" → ")}
+          </p>}
+          {entry.observations.length === 0 && <p>No stage observations were recorded.</p>}
+          {entry.observations.map(({ evidenceId, stage, evidence }) => (
+            <details key={evidenceId}>
+              <summary>{stage === 0 ? "Baseline" : `Stage ${stage}`} · {evidence.completeness} evidence</summary>
+              <p>Evidence reference <code>{evidenceId}</code></p>
+              {evidence.family === "sourceMutation" ? <>
+                <p>{evidence.verdict}{evidence.assertion && ` · ${evidence.assertion}`}</p>
+                {evidence.diff && <p><code>{evidence.diff.mutation.path}:{evidence.diff.mutation.location.line}</code>
+                  {" · "}{evidence.diff.mutation.operator}{" · "}
+                  <code>{evidence.diff.mutation.original}</code>{" → "}<code>{evidence.diff.mutation.replacement}</code>
+                </p>}
+              </> : <>
+                <p>{evidence.observation.verdict} · {evidence.restoration}</p>
+                {evidence.approvedFault && <p>Approved fault {evidence.approvedFault.fault} at requests {evidence.approvedFault.requests.join(", ")}</p>}
+                {evidence.observation.timeline && <ul>{evidence.observation.timeline.requests.map((request) => (
+                  <li key={`${request.index}:${request.attempt}`}>
+                    Request {request.index}, attempt {request.attempt}, {request.kind}, {request.durationMs} ms
+                  </li>
+                ))}</ul>}
+              </>}
+            </details>
+          ))}
           {entry.conclusion && <p>Baseline {entry.conclusion.baseline}</p>}
           {entry.conclusion?.family === "sourceMutation" && <p>Mutant verdicts {entry.conclusion.mutants.join(", ")}</p>}
           {entry.conclusion?.family === "runtimeFault" && (

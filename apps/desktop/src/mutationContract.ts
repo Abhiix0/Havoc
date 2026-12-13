@@ -91,7 +91,7 @@ const baseMutation = record<Mutation>({
 const mutation: Check<Mutation> = (value): value is Mutation => baseMutation(value)
   && value.range.start < value.range.end && value.location.line > 0 && value.location.column > 0;
 const snapshot = record<Snapshot>({ id, digest: hash });
-const diff = record<Diff>({ mutation, changedHash: hash });
+export const diff = record<Diff>({ mutation, changedHash: hash });
 const limits = record<Limits>({ cpuMillis: uint, memoryMib: uint, pids: uint, tmpMib: uint, timeoutMs: uint, outputBytes: uint });
 const plan = record<Plan>({
   id, fixture, scope: record({ id, kind: oneOf("fixture") }), baseline: snapshot,

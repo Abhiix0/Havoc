@@ -105,13 +105,28 @@ pub struct Metrics {
     pub total_request_ms: u64,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Stage {
     pub verdict: Verdict,
     pub timeline: Option<Timeline>,
     pub metrics: Option<Metrics>,
     pub cleanup_verified: Option<bool>,
+}
+
+impl Stage {
+    pub(crate) fn recovery(&self) -> Recovery {
+        if matches!(
+            self.verdict,
+            Verdict::Resilient | Verdict::Degraded | Verdict::Failed
+        ) {
+            self.timeline
+                .as_ref()
+                .map_or(Recovery::Unverified, recovery)
+        } else {
+            Recovery::Unverified
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -137,17 +152,7 @@ impl Report {
         if baseline.verdict != Verdict::Resilient && fault.timeline.is_some() {
             fault.verdict = Verdict::Inconclusive;
         }
-        let recovery = if matches!(
-            fault.verdict,
-            Verdict::Resilient | Verdict::Degraded | Verdict::Failed
-        ) {
-            fault
-                .timeline
-                .as_ref()
-                .map_or(Recovery::Unverified, recovery)
-        } else {
-            Recovery::Unverified
-        };
+        let recovery = fault.recovery();
         Self {
             id: evidence.id,
             fixture: evidence.fixture,
@@ -164,7 +169,11 @@ pub(crate) fn baseline_passed(result: &FixtureResult, fixture: Fixture) -> bool 
     stage(Some(result), fixture, None).verdict == Verdict::Resilient
 }
 
-fn stage(result: Option<&FixtureResult>, fixture: Fixture, schedule: Option<Schedule>) -> Stage {
+pub(crate) fn stage(
+    result: Option<&FixtureResult>,
+    fixture: Fixture,
+    schedule: Option<Schedule>,
+) -> Stage {
     let Some(result) = result else {
         return Stage {
             verdict: Verdict::NotRun,

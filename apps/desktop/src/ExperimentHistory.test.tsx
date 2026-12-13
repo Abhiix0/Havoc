@@ -21,7 +21,7 @@ afterEach(cleanup);
 test("opens interrupted history and shows pending recovery without a workload verdict", async () => {
   bridge.mockImplementation(async (command) => {
     if (command === "experiment_history") return [entry];
-    if (command === "experiment_detail") return entry;
+    if (command === "experiment_detail") return { ...entry, observations: [], transitions: [] };
     if (command === "experiment_recovery") return { blocked: true, blockers: [], issue: null };
     throw new Error("Unexpected command");
   });

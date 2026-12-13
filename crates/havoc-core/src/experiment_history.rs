@@ -120,11 +120,39 @@ impl Registry {
     }
 
     pub(crate) fn experiment_state(&self, id: ResourceId) -> Result<State, RegistryError> {
+        self.latest_lifecycle(id).map(|lifecycle| lifecycle.state())
+    }
+
+    fn latest_lifecycle(&self, id: ResourceId) -> Result<Lifecycle, RegistryError> {
         let encoded: String = self.db()?.query_row(
             "SELECT lifecycle FROM experiment_lifecycle WHERE experiment_id=?1 ORDER BY sequence DESC LIMIT 1",
             [id.to_string()], |row| row.get(0),
         )?;
-        Ok(decode::<Lifecycle>(&encoded)?.state())
+        decode::<Lifecycle>(&encoded)
+    }
+
+    pub(crate) fn reconcile_lifecycle(&self, resource: ResourceId) -> Result<(), RegistryError> {
+        let Some(id) = self.experiment_for_resource(resource)? else {
+            return Ok(());
+        };
+        let Some(entry) = self.experiment_detail(id)? else {
+            return Ok(());
+        };
+        if entry.unresolved_resources == 0 {
+            let lifecycle = {
+                let db = self.db()?;
+                let present: bool = db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM experiment_lifecycle WHERE experiment_id=?1)",
+                    [id.to_string()],
+                    |row| row.get(0),
+                )?;
+                present
+            };
+            if lifecycle && self.latest_lifecycle(id)?.cleanup() == Cleanup::RecoveryRequired {
+                self.advance_experiment(id, Event::Reconciled, Instant::now())?;
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn stop_experiment(
@@ -284,6 +312,14 @@ impl Registry {
         )? == 1;
         if removed {
             transaction.execute(
+                "DELETE FROM experiment_observations WHERE experiment_id=?1",
+                [&id],
+            )?;
+            transaction.execute(
+                "DELETE FROM experiment_lifecycle WHERE experiment_id=?1",
+                [&id],
+            )?;
+            transaction.execute(
                 "DELETE FROM experiment_resources WHERE experiment_id=?1",
                 [id],
             )?;
@@ -372,7 +408,7 @@ mod tests {
             .db()
             .unwrap()
             .execute_batch(
-                "DROP TABLE experiment_lifecycle; DROP TABLE experiment_resources;
+                "DROP TABLE experiment_observations; DROP TABLE experiment_lifecycle; DROP TABLE experiment_resources;
                  DROP TABLE experiments; PRAGMA user_version=2;",
             )
             .unwrap();

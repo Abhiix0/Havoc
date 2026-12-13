@@ -167,7 +167,7 @@ impl Registry {
             )?;
         } else if version == 1 {
             db.execute_batch("BEGIN IMMEDIATE; ALTER TABLE records ADD COLUMN image TEXT; PRAGMA user_version=2; COMMIT;")?;
-        } else if !matches!(version, 2..=4) {
+        } else if !matches!(version, 2..=5) {
             return Err(RegistryError::Corrupt);
         }
         if version < 3 {
@@ -175,6 +175,9 @@ impl Registry {
         }
         if version < 4 {
             db.execute_batch(crate::experiment::history::MIGRATE_LIFECYCLE)?;
+        }
+        if version < 5 {
+            db.execute_batch(crate::experiment::observations::MIGRATE)?;
         }
         let registry = Self {
             db: Mutex::new(db),

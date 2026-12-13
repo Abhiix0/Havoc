@@ -47,6 +47,12 @@ async fn runs_owned_python_javascript_and_typescript_mutation_fixtures() {
         let entry = registry.experiment_detail(report.id).unwrap().unwrap();
         assert!(entry.conclusion.is_some());
         assert_eq!(entry.unresolved_resources, 0);
+        let detail =
+            serde_json::to_value(registry.experiment_evidence(report.id).unwrap().unwrap())
+                .unwrap();
+        assert_eq!(detail["observations"].as_array().unwrap().len(), 3);
+        assert_eq!(detail["observations"][1]["evidence"]["verdict"], "killed");
+        assert_eq!(detail["transitions"][6]["lifecycle"]["cleanup"], "verified");
         assert!(registry.pending().unwrap().is_empty());
     }
 }

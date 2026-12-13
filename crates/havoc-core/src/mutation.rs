@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tree_sitter::{Node, Tree};
 
@@ -17,7 +17,7 @@ const MAX_DRAFTS: usize = 64;
 const MAX_NODES: usize = 16_384;
 const MAX_EXPRESSION_BYTES: usize = 160;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Operator {
     Comparison,
@@ -27,7 +27,7 @@ pub enum Operator {
     BooleanReturn,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Mutation {
     pub id: String,

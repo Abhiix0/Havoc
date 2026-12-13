@@ -12,7 +12,7 @@ const hash: Check<string> = (value): value is string => typeof value === "string
 const fixture = oneOf(...fixtures);
 const fault = oneOf(...faults);
 const snapshot = record({ id, digest: hash });
-const schedule = record({ fault, requests: array(uint, 2), delayMs: uint, restoreService: boolean });
+export const schedule = record({ fault, requests: array(uint, 2), delayMs: uint, restoreService: boolean });
 const limits = record({ cpuMillis: uint, memoryMib: uint, pids: uint, tmpMib: uint, timeoutMs: uint, outputBytes: uint });
 const plan = record({ id, fixture, baseline: snapshot, faultSnapshot: snapshot, image: record({ id: text, reference: text }),
   topology: text, network: oneOf("disabled"), schedule, observationRequests: uint, limits, totalMs: uint });
@@ -25,7 +25,7 @@ const event = record({ request: uint, state: oneOf("scheduled", "activated", "sk
 const timeline = record({ requests: array(request, 10), faults: array(event, 10), application: array(availability, 5),
   restorations: array(record({ afterRequest: uint, durationMs: uint }), 1) });
 const metrics = record({ attempted: uint, successful: uint, failures: uint, retries: uint, totalRequestMs: uint });
-const stage = record({ verdict, timeline: nullable(timeline), metrics: nullable(metrics), cleanupVerified: nullable(boolean) });
+export const stage = record({ verdict, timeline: nullable(timeline), metrics: nullable(metrics), cleanupVerified: nullable(boolean) });
 const report = record({ id, fixture, schedule, baseline: stage, fault: stage,
   recovery: oneOf("havocRestoration", "observedAfterFault", "noLossObserved", "unverified"), cleanupVerified: boolean });
 

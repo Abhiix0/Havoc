@@ -7,7 +7,7 @@ use std::{
 };
 
 use cap_std::fs::Dir;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 use tree_sitter::{Node, ParseOptions, Parser, Tree};
@@ -24,7 +24,7 @@ pub(crate) const MAX_FILE_BYTES: usize = 128 * 1024;
 const MAX_SOURCE_BYTES: usize = 1024 * 1024;
 const MAX_PARSE_CALLBACKS: usize = 8_192;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Language {
     Python,
@@ -50,7 +50,7 @@ impl Language {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Location {
     /// One-based line and Unicode scalar column.

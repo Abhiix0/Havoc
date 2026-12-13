@@ -284,7 +284,19 @@ pub(crate) async fn execute_tracked(
         )
         .await;
     let passed = crate::runtime_results::baseline_passed(&baseline, prepared.plan.fixture);
+    let mut evidence_stored = Ok(());
+    if let Some(run) = &lifecycle {
+        evidence_stored = run.registry.record_stage(
+            run.id,
+            0,
+            &crate::experiment::observations::StageEvidence::runtime(
+                None,
+                crate::runtime_results::stage(Some(&baseline), prepared.plan.fixture, None),
+            ),
+        );
+    }
     let fault = if passed
+        && evidence_stored.is_ok()
         && !*cancellation.borrow()
         && cancellation.has_changed().is_ok()
         && Instant::now() < deadline
@@ -309,11 +321,23 @@ pub(crate) async fn execute_tracked(
     } else {
         None
     };
+    if let (Some(run), Some(result)) = (&lifecycle, &fault) {
+        let schedule = Some(prepared.plan.schedule);
+        evidence_stored = run.registry.record_stage(
+            run.id,
+            1,
+            &crate::experiment::observations::StageEvidence::runtime(
+                schedule,
+                crate::runtime_results::stage(Some(result), prepared.plan.fixture, schedule),
+            ),
+        );
+    }
     progress.send_replace(RuntimeProgress::Cleanup);
     let terminal = lifecycle.as_ref().map(|run| {
         use crate::isolation::Outcome;
         let latest = fault.as_ref().unwrap_or(&baseline).outcome;
         let outcome = match latest {
+            _ if evidence_stored.is_err() => RunOutcome::Failed,
             Outcome::Cancelled => RunOutcome::Cancelled,
             Outcome::TimedOut => RunOutcome::TimedOut,
             Outcome::Rejected => RunOutcome::Rejected,
@@ -333,6 +357,7 @@ pub(crate) async fn execute_tracked(
         }
         registry.record_experiment_cleanup(run.id, cleanup_verified)?;
     }
+    evidence_stored?;
     Ok(RuntimeEvidence {
         id: prepared.plan.id,
         fixture: prepared.plan.fixture,

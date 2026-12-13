@@ -1,5 +1,6 @@
 import { array, boolean, nullable, oneOf, record, text, type Check } from "./ipcValidation";
-import { faults, fixtures } from "./runtimeContract";
+import { faults, fixtures, schedule, stage } from "./runtimeContract";
+import { diff } from "./mutationContract";
 
 const uint: Check<number> = (value): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -41,6 +42,33 @@ export const isExperimentEntry: Check<ExperimentEntry> = (value): value is Exper
   entry(value) && (value.conclusion === null ||
     (!value.interrupted && value.conclusion.family === value.plan.selection.family));
 export const isExperimentHistory = array(isExperimentEntry, 20);
+
+const completeness = oneOf("complete", "partial", "missing");
+const integer: Check<number> = (value): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value);
+const stageEvidence = either(
+  record({ family: oneOf("sourceMutation"), diff: nullable(diff), verdict: mutationVerdict,
+    assertion: nullable(text), durationMs: nullable(uint), exitCode: nullable(integer),
+    cleanupVerified: nullable(boolean), completeness }),
+  record({ family: oneOf("runtimeFault"), approvedFault: nullable(schedule),
+    observation: stage, restoration: oneOf("havocRestoration", "observedAfterFault", "noLossObserved", "unverified"),
+    completeness }),
+);
+const observation = record({ evidenceId: text, stage: uint, recordedAt: uint, evidence: stageEvidence });
+const transition = record({
+  sequence: uint, observedAt: uint,
+  lifecycle: record({
+    state: oneOf("draft", "preparing", "awaitingAuthorization", "authorized", "runningBaseline",
+      "runningExperiment", "cancelling", "cleaningUp", "terminal"),
+    outcome: nullable(oneOf("completed", "failed", "cancelled", "timedOut", "rejected", "interrupted")),
+    cleanup: oneOf("pending", "verified", "recoveryRequired"),
+  }),
+});
+const details = record({ observations: array(observation, 7), transitions: array(transition, 17) });
+export type ExperimentDetail = ExperimentEntry & (typeof details extends Check<infer T> ? T : never);
+export const isExperimentDetail: Check<ExperimentDetail> = (value): value is ExperimentDetail =>
+  isExperimentEntry(value) && details(value) && value.observations.every(({ evidenceId, stage, evidence }) =>
+    stage <= 6 && evidenceId === `${value.plan.id}:${stage}` && evidence.family === value.plan.selection.family);
 
 export const isRecoveryView = record({
   blocked: boolean,

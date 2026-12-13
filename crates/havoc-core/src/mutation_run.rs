@@ -236,6 +236,20 @@ async fn run_batch(
         result: baseline,
         duration_ms: elapsed(baseline_start),
     };
+    if lifecycle.is_some_and(|run| {
+        run.registry
+            .record_stage(
+                run.id,
+                0,
+                &crate::experiment::observations::StageEvidence::mutation(
+                    None,
+                    crate::mutation_results::classify(&evidence.baseline, true),
+                ),
+            )
+            .is_err()
+    }) {
+        return Some(BatchStop::Preparation);
+    }
     progress.send_modify(|state| state.baseline_finished = true);
     if advance.is_some() {
         return advance;
@@ -254,6 +268,9 @@ async fn run_batch(
         if let Err(error) = plan.materialize_mutant(registry, index) {
             if matches!(error, PlanError::Edit(EditError::InvalidSyntax)) {
                 *result = Step::Invalid;
+                if store_mutant(lifecycle, plan, index, result).is_err() {
+                    return Some(BatchStop::Preparation);
+                }
                 progress.send_modify(|state| state.finished += 1);
                 continue;
             }
@@ -269,12 +286,34 @@ async fn run_batch(
             result: run,
             duration_ms: elapsed(started),
         };
+        if store_mutant(lifecycle, plan, index, result).is_err() {
+            return Some(BatchStop::Preparation);
+        }
         progress.send_modify(|state| state.finished += 1);
         if stop.is_some() {
             return stop;
         }
     }
     None
+}
+
+fn store_mutant(
+    lifecycle: Option<&ExecutionLifecycle<'_>>,
+    plan: &Plan,
+    index: usize,
+    step: &Step,
+) -> Result<(), crate::registry::RegistryError> {
+    if let Some(run) = lifecycle {
+        run.registry.record_stage(
+            run.id,
+            index + 1,
+            &crate::experiment::observations::StageEvidence::mutation(
+                Some(plan.mutants[index].diff.clone()),
+                crate::mutation_results::classify(step, false),
+            ),
+        )?;
+    }
+    Ok(())
 }
 
 fn step_stop(

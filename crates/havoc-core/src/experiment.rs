@@ -9,6 +9,9 @@ pub mod coordinator;
 #[path = "experiment_history.rs"]
 pub mod history;
 
+#[path = "experiment_evidence.rs"]
+pub mod observations;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 

@@ -169,6 +169,8 @@ impl Coordinator {
                 action: "Retry safe recovery. If creation stays unresolved, investigate the resource identity with the Docker engine owner.",
                 blocks_new_experiments: true,
             });
+            } else {
+                registry.reconcile_lifecycle(record.id)?;
             }
         }
         Ok(blocked)

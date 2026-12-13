@@ -161,7 +161,7 @@ pub struct TestSpec {
     pub network: NetworkPolicy,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceDiff {
     pub mutation: Mutation,
