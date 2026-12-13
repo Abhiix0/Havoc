@@ -31,3 +31,5 @@ flowchart TD
 | Local persistence | SQLite is the selected local store for experiment records and evidence. Redact before storage and restrict report disclosure. |
 
 The [decision record](DECISIONS.md) keeps crate boundaries, interface coordination, isolation details and experiment schemas open.
+
+The fixture coordinator in `havoc-core` shares an active-run reservation across mutation and runtime experiments. Tauri still owns native confirmations and delegates exact-plan approval consumption to the core. Each adapter retains its existing workload gates and verdict types. The registry commits experiment intent before Docker starts, and history reads cleanup status from resource ownership rows. On restart, unfinished experiment records are marked interrupted and safe resource reconciliation runs separately.

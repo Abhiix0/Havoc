@@ -46,6 +46,8 @@ In **Mutation Lab**, choose a built-in fixture, prepare a plan, review and appro
 
 For **Runtime Lab**, select an application and fault, prepare the plan, review the request indexes and limits, then approve in the Windows dialog before starting. The runtime fixture uses the same pinned Python image as Safety Lab. The baseline and fault workloads use independent containers and snapshots.
 
+Under **Experiments**, use **Load history** to review local fixture results, interruptions and pending cleanup. History retains a plan fingerprint and family-specific summary. Imported projects remain available for read-only discovery.
+
 ```powershell
 cargo test --locked -p havoc-core --test runtime -- --ignored --test-threads=1
 ```

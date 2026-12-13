@@ -15,7 +15,7 @@
 
 ## Proposed
 
-- Phase 07 will wrap the existing mutation and runtime engines with a shared experiment lifecycle. The family adapters retain their baseline gates, verdicts, and bounded evidence. Both use the existing single-use approval primitive and Docker stage checks. Experiment history records outcomes separately from the resource registry, which remains the authority for cleanup. An empty Docker listing leaves an unacknowledged create unresolved.
+- Phase 07 shares fixture admission and recovery. The existing family adapters retain baseline gates, verdicts and bounded evidence. Both use the existing single-use approval primitive and Docker stage checks. Local history stores summaries separately from resource ownership. The registry remains the authority for cleanup. An empty Docker listing leaves an unacknowledged create unresolved.
 - Imported execution requires independent validation of a restricted Python unittest workflow. The fixture coordinator alone does not authorize imported workloads.
 
 - Windows-first distribution.

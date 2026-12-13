@@ -27,3 +27,5 @@ The Mutation Lab uses the same container controls. A single native approval bind
 The Runtime Lab runs its proxy and managed dependency on container loopback while Docker networking remains disabled. Plans bind both snapshots, the fixture, fault schedule, image and budgets. A managed dependency outage remains in effect through the current observation and its bounded retry. HAVOC verifies readiness before the next observation and reports that restart as HAVOC-driven restoration. Fault application, behaviour, recovery and verified cleanup are reported separately.
 
 The host Execution Lab uses process supervision. The Safety Lab relies on Docker Desktop and the host for isolation. Snapshot exclusions cover known sensitive names and locations. They cannot detect every secret.
+
+Experiment history stores fixture verdicts and structured summaries locally. Approvals are held in memory. Deleting completed history requires verified cleanup and leaves the ownership records under registry control. An interrupted experiment has no application verdict inferred from cleanup. Imported execution remains disabled.
