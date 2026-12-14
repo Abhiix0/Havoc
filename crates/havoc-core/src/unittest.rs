@@ -1,0 +1,219 @@
+//! Bounded observations for trusted project code sharing the runner's interpreter.
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    isolation::{FixtureResult, Outcome},
+    mutation_plan::{Fixture, TestSpec},
+    mutation_results::Verdict,
+};
+
+const MAX_TESTS: usize = 64;
+const MAX_EVIDENCE: usize = 16 * 1024;
+const PREFIX: &str = "HAVOC_UNITTEST_V1:";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Discovery {
+    ProjectRoot,
+    TestsDirectory,
+}
+
+impl Discovery {
+    pub fn path(self) -> &'static str {
+        match self {
+            Self::ProjectRoot => ".",
+            Self::TestsDirectory => "tests",
+        }
+    }
+
+    pub fn specification(self) -> TestSpec {
+        let mut tests = Fixture::Python.tests();
+        tests.arguments = [
+            "-I",
+            "-B",
+            "-u",
+            "-c",
+            include_str!("unittest_runner.py"),
+            self.path(),
+        ]
+        .map(str::to_owned)
+        .into();
+        tests
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Status {
+    Complete,
+    Incomplete,
+    DiscoveryError,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TestOutcome {
+    Passed,
+    AssertionFailure,
+    Error,
+    ImportError,
+    Skipped,
+    ExpectedFailure,
+    UnexpectedSuccess,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Evidence {
+    pub status: Status,
+    pub discovered: Vec<String>,
+    pub executed: Vec<(String, Option<TestOutcome>)>,
+}
+
+pub fn parse(result: &FixtureResult) -> Option<Evidence> {
+    if !result.cleanup_verified
+        || result.error.is_some()
+        || result.outcome != Outcome::Passed
+        || result.exit_code != Some(0)
+        || result.truncated
+        || !result.stderr.is_empty()
+    {
+        return None;
+    }
+    parse_frame(&result.stdout)
+}
+
+fn parse_frame(output: &str) -> Option<Evidence> {
+    if output.len() > MAX_EVIDENCE {
+        return None;
+    }
+    let frame = output.strip_suffix('\n')?.strip_prefix(PREFIX)?;
+    if frame.contains(['\r', '\n']) {
+        return None;
+    }
+    let evidence: Evidence = serde_json::from_str(frame).ok()?;
+    if evidence.discovered.len() > MAX_TESTS
+        || evidence.executed.len() > evidence.discovered.len()
+        || evidence.discovered.iter().any(|id| !valid_id(id))
+        || !evidence.discovered.windows(2).all(|pair| pair[0] < pair[1])
+        || !evidence
+            .executed
+            .windows(2)
+            .all(|pair| pair[0].0 < pair[1].0)
+        || evidence
+            .executed
+            .iter()
+            .any(|(id, _)| evidence.discovered.binary_search(id).is_err())
+        || (evidence.status == Status::Complete && !evidence.complete())
+    {
+        return None;
+    }
+    Some(evidence)
+}
+
+fn valid_id(id: &str) -> bool {
+    id.len() <= 160
+        && id.contains('.')
+        && id.split('.').all(|part| {
+            let mut bytes = part.bytes();
+            bytes
+                .next()
+                .is_some_and(|byte| byte == b'_' || byte.is_ascii_alphabetic())
+                && bytes.all(|byte| byte == b'_' || byte.is_ascii_alphanumeric())
+        })
+}
+
+impl Evidence {
+    fn complete(&self) -> bool {
+        self.status == Status::Complete
+            && self.discovered.len() == self.executed.len()
+            && self.executed.iter().all(|(_, outcome)| outcome.is_some())
+    }
+
+    pub fn baseline_passed(&self) -> bool {
+        self.complete()
+            && self
+                .executed
+                .iter()
+                .any(|(_, outcome)| *outcome == Some(TestOutcome::Passed))
+            && self.executed.iter().all(|(_, outcome)| {
+                matches!(
+                    outcome,
+                    Some(TestOutcome::Passed | TestOutcome::Skipped | TestOutcome::ExpectedFailure)
+                )
+            })
+    }
+
+    pub fn compare(&self, mutant: &Self) -> Verdict {
+        if !self.baseline_passed() || !mutant.complete() || self.discovered != mutant.discovered {
+            return Verdict::Inconclusive;
+        }
+        let mut killed = false;
+        for ((id, before), (current, after)) in self.executed.iter().zip(&mutant.executed) {
+            if id != current {
+                return Verdict::Inconclusive;
+            }
+            match (before, after) {
+                (Some(TestOutcome::Passed), Some(TestOutcome::AssertionFailure)) => killed = true,
+                _ if before == after => {}
+                _ => return Verdict::Inconclusive,
+            }
+        }
+        if killed {
+            Verdict::Killed
+        } else {
+            Verdict::Survived
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(outcome: &str) -> String {
+        format!(
+            "{PREFIX}{{\"status\":\"complete\",\"discovered\":[\"test_api.Test.test_case\"],\"executed\":[[\"test_api.Test.test_case\",\"{outcome}\"]]}}\n"
+        )
+    }
+
+    #[test]
+    fn accepts_only_comparable_completed_test_observations() {
+        let baseline = parse_frame(&frame("passed")).unwrap();
+        assert!(baseline.baseline_passed());
+        for (outcome, verdict) in [
+            ("passed", Verdict::Survived),
+            ("assertionFailure", Verdict::Killed),
+            ("importError", Verdict::Inconclusive),
+            ("error", Verdict::Inconclusive),
+            ("unexpectedSuccess", Verdict::Inconclusive),
+            ("skipped", Verdict::Inconclusive),
+        ] {
+            let test = parse_frame(&frame(outcome)).unwrap();
+            assert_eq!(baseline.compare(&test), verdict);
+            assert_eq!(test.baseline_passed(), outcome == "passed");
+        }
+        let changed = parse_frame(&frame("passed").replace("test_case", "test_changed")).unwrap();
+        assert_eq!(baseline.compare(&changed), Verdict::Inconclusive);
+    }
+
+    #[test]
+    fn denies_zero_tests_and_rejects_malformed_or_misleading_output() {
+        let empty =
+            format!("{PREFIX}{{\"status\":\"complete\",\"discovered\":[],\"executed\":[]}}\n");
+        assert!(!parse_frame(&empty).unwrap().baseline_passed());
+        assert!(parse_frame(&format!("application says pass\n{}", frame("passed"))).is_none());
+        assert!(parse_frame(&format!("{}{}", frame("passed"), frame("passed"))).is_none());
+        assert!(parse_frame(&frame("passed").replace("\"passed\"", "null")).is_none());
+        assert!(
+            parse_frame(&frame("passed").replace("\"discovered\"", "\"unexpected\"")).is_none()
+        );
+        assert!(
+            parse_frame(&frame("passed").replace(
+                "[[\"test_api.Test.test_case\",\"passed\"]]",
+                "[[\"test_api.Test.unknown\",\"passed\"]]",
+            ))
+            .is_none()
+        );
+    }
+}
