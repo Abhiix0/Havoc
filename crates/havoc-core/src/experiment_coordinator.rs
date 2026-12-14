@@ -104,6 +104,19 @@ pub struct RecoveryBlocker {
 }
 
 impl Coordinator {
+    pub fn prepare_imported_mutation(
+        registry: &Registry,
+        project: &crate::project::ProjectRoot,
+        discovery: crate::unittest::Discovery,
+        selected: &[String],
+    ) -> Result<mutation_plan::Plan, mutation_plan::PlanError> {
+        let id = prepare_intent(registry)?;
+        let plan =
+            mutation_plan::Plan::prepare_imported(registry, project, discovery, selected, id);
+        complete_preparation(registry, id, plan.is_ok())?;
+        plan
+    }
+
     pub fn prepare_mutation(
         registry: &Registry,
         fixture: mutation_plan::Fixture,

@@ -7,6 +7,7 @@ use thiserror::Error;
 
 use crate::{
     mutation::{self, EditError, Mutation},
+    project::ProjectRoot,
     registry::{Record, Registry, RegistryError},
     safety::{
         FIXTURE_IMAGE, FIXTURE_IMAGE_ID, ImageIdentity, NetworkPolicy, ProjectScope, ResourceId,
@@ -14,6 +15,7 @@ use crate::{
     },
     snapshot::{self, SnapshotError},
     source::{Language, hash},
+    unittest,
 };
 
 pub const MAX_MUTANTS: usize = 6;
@@ -183,6 +185,8 @@ pub struct PlannedMutant {
 pub struct Plan {
     pub(crate) id: ResourceId,
     pub(crate) fixture: Fixture,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) unittest: Option<unittest::Discovery>,
     pub(crate) scope: ProjectScope,
     pub(crate) baseline: SnapshotIdentity,
     pub(crate) tests: TestSpec,
@@ -197,6 +201,10 @@ pub struct Plan {
 
 #[derive(Debug, Error)]
 pub enum PlanError {
+    #[error(
+        "Select a dependency-free Python project and an existing supported unittest discovery directory."
+    )]
+    UnsupportedProject,
     #[error("The fixture mutation selection is invalid or stale.")]
     InvalidSelection,
     #[error("The snapshot does not match the immutable plan.")]
@@ -212,6 +220,10 @@ pub enum PlanError {
 }
 
 impl Plan {
+    pub fn imported(&self) -> bool {
+        self.unittest.is_some()
+    }
+
     pub fn id(&self) -> ResourceId {
         self.id
     }
@@ -223,16 +235,29 @@ impl Plan {
     pub fn confirmation_text(&self) -> String {
         use std::fmt::Write;
         let limits = self.tests.limits;
+        let workload = self.unittest.map_or_else(
+            || {
+                format!(
+                    "{:?} fixture / {:?} arguments",
+                    self.fixture, self.tests.arguments
+                )
+            },
+            |discovery| {
+                format!(
+                    "trusted local Python unittest / {} / test_*.py / runner SHA-256 {}",
+                    discovery.path(),
+                    hash(include_bytes!("unittest_runner.py"))
+                )
+            },
+        );
         let mut text = format!(
-            "Authorize one {:?} fixture batch?\nPlan {} / fixture scope {}\nBaseline {} (SHA-256 {})\nImage {}\nCommand {} {:?}\nNetwork disabled. {} millicores, {} MiB memory, {} processes, {} MiB temporary storage.\n{} ms and {} bytes per stream per test. Up to {} mutants, {} ms for the batch.\n",
-            self.fixture,
+            "Authorize one {workload} batch?\nPlan {} / project scope {}\nBaseline {} (SHA-256 {})\nImage {}\nExecutable {}\nNetwork disabled. {} millicores, {} MiB memory, {} processes, {} MiB temporary storage.\n{} ms and {} bytes per stream per test. Up to {} mutants, {} ms for the batch.\n",
             self.id,
             self.scope.id,
             self.baseline.id,
             self.baseline.digest,
             self.tests.image.reference,
             self.tests.executable,
-            self.tests.arguments,
             limits.cpu_millis,
             limits.memory_mib,
             limits.pids,
@@ -245,11 +270,97 @@ impl Plan {
         for mutant in &self.mutants {
             let _ = writeln!(
                 text,
-                "Edit {}\nSnapshot {} (SHA-256 {})",
-                mutant.diff.mutation.id, mutant.snapshot.id, mutant.snapshot.digest
+                "Edit {} at {}:{}\nSnapshot {} (SHA-256 {})",
+                mutant.binding,
+                mutant.diff.mutation.path,
+                mutant.diff.mutation.location.line,
+                mutant.snapshot.id,
+                mutant.snapshot.digest
             );
         }
         text
+    }
+
+    pub(crate) fn prepare_imported(
+        registry: &Registry,
+        project: &ProjectRoot,
+        discovery: unittest::Discovery,
+        selected: &[String],
+        id: ResourceId,
+    ) -> Result<Self, PlanError> {
+        if !(1..=MAX_MUTANTS).contains(&selected.len())
+            || selected.iter().any(|id| !crate::safety::valid_digest(id))
+        {
+            return Err(PlanError::InvalidSelection);
+        }
+        let records = registry.reserve_batch(selected.len() + 1)?;
+        let result = (|| {
+            let record = &records[0];
+            let snapshot =
+                registry
+                    .snapshots()
+                    .copy_project(record.snapshot, record.owner, project)?;
+            registry.prepared(record.id)?;
+            let (_, payload) = registry
+                .snapshots()
+                .owned_payload(record.snapshot, record.owner)?;
+            let root = ProjectRoot::open(&payload).map_err(|_| PlanError::UnsupportedProject)?;
+            let report = root.inspect();
+            if !report.complete
+                || report
+                    .intelligence
+                    .manifests
+                    .iter()
+                    .any(|manifest| !manifest.dependencies.is_empty())
+                || report
+                    .intelligence
+                    .frameworks
+                    .iter()
+                    .any(|framework| framework.name == "pytest")
+                || discovery == unittest::Discovery::TestsDirectory
+                    && !snapshot
+                        .inventory
+                        .directories
+                        .iter()
+                        .any(|path| path == "tests")
+            {
+                return Err(PlanError::UnsupportedProject);
+            }
+            let detected = mutation::discover(&root);
+            if detected.source.incomplete || !detected.source.warnings.is_empty() {
+                return Err(PlanError::UnsupportedProject);
+            }
+            let changes = detected
+                .candidates
+                .into_iter()
+                .filter(|mutation| {
+                    mutation.language == Language::Python && selected.contains(&mutation.id)
+                })
+                .collect::<Vec<_>>();
+            if changes.len() != selected.len() {
+                return Err(PlanError::InvalidSelection);
+            }
+            let mutants = prepare_mutants(registry, &snapshot, &records[1..], changes)?;
+            Ok(Self {
+                id,
+                fixture: Fixture::Python,
+                unittest: Some(discovery),
+                scope: snapshot.scope,
+                baseline: snapshot.identity,
+                tests: discovery.specification(),
+                mutants,
+                max_mutants: MAX_MUTANTS,
+                max_total_ms: MAX_EXPERIMENT_MS,
+                baseline_record: record.id,
+                prepared: Instant::now(),
+            })
+        })();
+        if result.is_err()
+            && clean_prepared(registry, records.iter().map(|record| record.id)).is_err()
+        {
+            return Err(PlanError::Cleanup);
+        }
+        result
     }
 
     pub fn prepare(
@@ -302,33 +413,12 @@ impl Plan {
             return Err(PlanError::SnapshotMismatch);
         }
         registry.prepared(baseline_record.id)?;
-        let mutants = records[1..]
-            .iter()
-            .zip(changes)
-            .map(|(record, mutation)| {
-                let binding = mutation_binding(&snapshot.identity, &mutation)?;
-                let (snapshot, changed_hash) = registry.snapshots().derive_mutant(
-                    &snapshot,
-                    record.snapshot,
-                    record.owner,
-                    &mutation,
-                )?;
-                registry.prepared(record.id)?;
-                Ok(PlannedMutant {
-                    binding,
-                    diff: SourceDiff {
-                        mutation,
-                        changed_hash,
-                    },
-                    snapshot: snapshot.identity,
-                    record: record.id,
-                })
-            })
-            .collect::<Result<_, PlanError>>()?;
+        let mutants = prepare_mutants(registry, &snapshot, &records[1..], changes)?;
 
         Ok(Self {
             id,
             fixture,
+            unittest: None,
             scope,
             baseline: snapshot.identity,
             tests: fixture.tests(),
@@ -368,6 +458,37 @@ impl Plan {
                 .chain(self.mutants.iter().map(|mutant| mutant.record)),
         )
     }
+}
+
+fn prepare_mutants(
+    registry: &Registry,
+    snapshot: &snapshot::Snapshot,
+    records: &[Record],
+    changes: Vec<Mutation>,
+) -> Result<Vec<PlannedMutant>, PlanError> {
+    records
+        .iter()
+        .zip(changes)
+        .map(|(record, mutation)| {
+            let binding = mutation_binding(&snapshot.identity, &mutation)?;
+            let (snapshot, changed_hash) = registry.snapshots().derive_mutant(
+                snapshot,
+                record.snapshot,
+                record.owner,
+                &mutation,
+            )?;
+            registry.prepared(record.id)?;
+            Ok(PlannedMutant {
+                binding,
+                diff: SourceDiff {
+                    mutation,
+                    changed_hash,
+                },
+                snapshot: snapshot.identity,
+                record: record.id,
+            })
+        })
+        .collect()
 }
 
 pub(crate) fn mutation_binding(
@@ -424,6 +545,36 @@ fn clean_prepared(
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prepares_imported_mutants_from_the_native_capability_snapshot() {
+        let folder = tempfile::tempdir().unwrap();
+        let storage = tempfile::tempdir().unwrap();
+        let original = "def eligible(value):\n    return value >= 10\n";
+        std::fs::write(folder.path().join("subject.py"), original).unwrap();
+        std::fs::write(folder.path().join("test_subject.py"),
+            "import unittest\nfrom subject import eligible\n\nclass Tests(unittest.TestCase):\n    def test_threshold(self):\n        self.assertTrue(eligible(10))\n"
+        ).unwrap();
+        let project = ProjectRoot::open(folder.path()).unwrap();
+        let candidate = mutation::discover(&project).candidates.remove(0);
+        let registry = Registry::open(storage.path()).unwrap();
+        let plan = crate::experiment::coordinator::Coordinator::prepare_imported_mutation(
+            &registry,
+            &project,
+            unittest::Discovery::ProjectRoot,
+            &[candidate.id],
+        )
+        .unwrap();
+        assert!(plan.imported());
+        assert_eq!(plan.scope.kind, ScopeKind::Imported);
+        assert_eq!(plan.mutants[0].diff.mutation.path, "subject.py");
+        plan.verify_baseline(&registry).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(folder.path().join("subject.py")).unwrap(),
+            original
+        );
+        plan.discard(&registry).unwrap();
+    }
 
     #[test]
     fn snapshots_keep_baseline_unchanged_and_mutants_independent() {
