@@ -40,6 +40,14 @@ impl From<DiscoveryError> for ProjectError {
 }
 
 impl ProjectState {
+    pub(crate) fn selected_local(&self) -> Result<Arc<ProjectRoot>, ProjectError> {
+        let session = self.lock()?;
+        if session.busy {
+            return Err(ProjectError::Busy);
+        }
+        session.selection.clone().ok_or(ProjectError::NoProject)
+    }
+
     fn lock(&self) -> Result<MutexGuard<'_, Session>, ProjectError> {
         self.0.lock().map_err(|_| ProjectError::InspectionFailed)
     }

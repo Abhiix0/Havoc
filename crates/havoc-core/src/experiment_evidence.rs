@@ -33,6 +33,8 @@ COMMIT;";
 )]
 pub enum StageEvidence {
     SourceMutation {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unittest: Option<crate::unittest::Evidence>,
         diff: Option<SourceDiff>,
         verdict: mutation_results::Verdict,
         assertion: Option<String>,
@@ -61,6 +63,7 @@ impl StageEvidence {
             _ => Completeness::Partial,
         };
         Self::SourceMutation {
+            unittest: None,
             diff,
             verdict: observation.verdict,
             assertion: observation.evidence.map(str::to_owned),
@@ -69,6 +72,25 @@ impl StageEvidence {
             cleanup_verified: observation.cleanup_verified,
             completeness,
         }
+    }
+
+    pub(crate) fn mutation_stage(
+        diff: Option<SourceDiff>,
+        imported: bool,
+        step: &crate::mutation_run::Step,
+        baseline: Option<&crate::mutation_run::Step>,
+    ) -> Self {
+        let mut evidence = Self::mutation(
+            diff,
+            mutation_results::classify_workload(step, baseline, imported),
+        );
+        if imported
+            && let crate::mutation_run::Step::Executed { result, .. } = step
+            && let Self::SourceMutation { unittest, .. } = &mut evidence
+        {
+            *unittest = crate::unittest::parse(result);
+        }
+        evidence
     }
 
     pub(crate) fn runtime(schedule: Option<Schedule>, observation: runtime_results::Stage) -> Self {
@@ -252,6 +274,7 @@ mod tests {
         registry.record_stage(plan.id(), 0, &evidence).unwrap();
         assert!(registry.record_stage(plan.id(), 0, &evidence).is_err());
         let oversized = StageEvidence::SourceMutation {
+            unittest: None,
             diff: None,
             verdict: mutation_results::Verdict::Inconclusive,
             assertion: Some("x".repeat(17_000)),

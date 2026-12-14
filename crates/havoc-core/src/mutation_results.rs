@@ -75,7 +75,8 @@ pub struct Report {
 
 impl Report {
     pub fn from_evidence(batch: BatchEvidence) -> Self {
-        let baseline = classify(&batch.baseline, true);
+        let imported = batch.plan.imported();
+        let baseline = classify_workload(&batch.baseline, None, imported);
         let mutants = batch
             .plan
             .mutants
@@ -83,7 +84,7 @@ impl Report {
             .zip(batch.mutants)
             .map(|(mutant, step)| MutantResult {
                 diff: mutant.diff,
-                observation: classify(&step, false),
+                observation: classify_workload(&step, Some(&batch.baseline), imported),
             })
             .collect::<Vec<_>>();
         let score = score(mutants.iter().map(|mutant| mutant.observation.verdict));
@@ -97,6 +98,46 @@ impl Report {
             cleanup_verified: batch.cleanup_verified,
         }
     }
+}
+
+pub(crate) fn classify_workload(
+    step: &Step,
+    baseline: Option<&Step>,
+    imported: bool,
+) -> Observation {
+    let mut observation = classify(step, baseline.is_none());
+    if !imported {
+        return observation;
+    }
+    let Step::Executed { result, .. } = step else {
+        return observation;
+    };
+    if matches!(observation.verdict, Verdict::TimedOut | Verdict::Cancelled) {
+        return observation;
+    }
+    observation.evidence = None;
+    observation.verdict = match (baseline, crate::unittest::parse(result)) {
+        (None, Some(tests)) if tests.baseline_passed() => Verdict::Passed,
+        (None, Some(tests))
+            if tests.status == crate::unittest::Status::Complete
+                && tests.executed.iter().any(|(_, outcome)| {
+                    *outcome == Some(crate::unittest::TestOutcome::AssertionFailure)
+                }) =>
+        {
+            Verdict::TestFailed
+        }
+        (Some(Step::Executed { result, .. }), Some(tests)) => crate::unittest::parse(result)
+            .map_or(Verdict::Inconclusive, |baseline| baseline.compare(&tests)),
+        _ => Verdict::Inconclusive,
+    };
+    observation.reason = match observation.verdict {
+        Verdict::Passed => "The runner observed passing unittest cases.",
+        Verdict::TestFailed => "The baseline has a unittest assertion failure.",
+        Verdict::Killed => "Comparable unittest execution observed a new assertion failure.",
+        Verdict::Survived => "Comparable unittest execution preserved the baseline outcomes.",
+        _ => "The unittest run did not establish comparable passing or assertion evidence.",
+    };
+    observation
 }
 
 pub fn score(verdicts: impl IntoIterator<Item = Verdict>) -> Score {

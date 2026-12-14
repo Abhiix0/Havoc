@@ -120,7 +120,7 @@ impl ProjectRoot {
         &self.directory
     }
 
-    pub(crate) fn canonical_path(&self) -> &Path {
+    pub fn canonical_path(&self) -> &Path {
         Path::new(&self.root)
     }
 

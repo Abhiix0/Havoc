@@ -33,7 +33,7 @@ type Limits = { cpuMillis: number; memoryMib: number; pids: number; tmpMib: numb
 interface Plan {
   id: string;
   fixture: Fixture;
-  scope: { id: string; kind: "fixture" };
+  scope: { id: string; kind: "fixture" | "imported" };
   baseline: Snapshot;
   tests: { image: { id: string; reference: string }; executable: string; arguments: string[]; limits: Limits; network: "disabled" };
   mutants: { diff: Diff; snapshot: Snapshot }[];
@@ -94,7 +94,7 @@ const snapshot = record<Snapshot>({ id, digest: hash });
 export const diff = record<Diff>({ mutation, changedHash: hash });
 const limits = record<Limits>({ cpuMillis: uint, memoryMib: uint, pids: uint, tmpMib: uint, timeoutMs: uint, outputBytes: uint });
 const plan = record<Plan>({
-  id, fixture, scope: record({ id, kind: oneOf("fixture") }), baseline: snapshot,
+  id, fixture, scope: record({ id, kind: oneOf("fixture", "imported") }), baseline: snapshot,
   tests: record({ image: record({ id: text, reference: text }), executable: text, arguments: array(text, 8), limits, network: oneOf("disabled") }),
   mutants: array(record({ diff, snapshot }), 6), maxMutants: uint, maxTotalMs: uint,
 });

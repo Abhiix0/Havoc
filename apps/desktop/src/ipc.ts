@@ -165,7 +165,7 @@ export async function listMutationFixtures(): Promise<MutationFixtureOption[]> {
   return response;
 }
 
-async function readMutation(command: string, request?: { id: string } | { fixture: Fixture; selected: string[] }): Promise<MutationView> {
+async function readMutation(command: string, request?: { id: string } | { fixture: Fixture; selected: string[]; unittest?: UnittestDiscovery }): Promise<MutationView> {
   const response = await invoke<unknown>(command, request ? { request } : undefined);
   if (!isMutationView(response)) throw new Error("Unexpected mutation response.");
   return response;
@@ -173,6 +173,9 @@ async function readMutation(command: string, request?: { id: string } | { fixtur
 
 export const mutationStatus = () => readMutation("mutation_status");
 export const prepareMutation = (fixture: Fixture, selected: string[]) => readMutation("prepare_mutation", { fixture, selected });
+export type UnittestDiscovery = "projectRoot" | "testsDirectory";
+export const prepareImportedMutation = (unittest: UnittestDiscovery, selected: string[]) =>
+  readMutation("prepare_mutation", { fixture: "python", unittest, selected });
 export const authorizeMutation = (id: string) => readMutation("authorize_mutation", { id });
 export const startMutation = (id: string) => readMutation("start_mutation", { id });
 export const cancelMutation = (id: string) => readMutation("cancel_mutation", { id });

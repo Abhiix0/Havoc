@@ -7,7 +7,9 @@ use havoc_core::{
     mutation_plan::{Fixture, MAX_MUTANTS, Plan},
     mutation_results::Report,
     mutation_run::{MutationAuthorizations, Progress},
+    project::ProjectRoot,
     safety::{AuthorizationState, ResourceId},
+    unittest::Discovery,
 };
 use serde::{Deserialize, Serialize};
 use tauri::{State, WebviewWindow, async_runtime};
@@ -18,12 +20,26 @@ use super::{Active, ActiveKind, BUSY, IsolationState, PlanRequest, STALE, confir
 #[derive(Default)]
 pub(super) struct MutationLab {
     pub(super) prepared: Option<Plan>,
+    project: Option<Arc<ProjectRoot>>,
     results: Option<Report>,
     approvals: MutationAuthorizations,
     progress: Option<watch::Receiver<Progress>>,
 }
 
 impl MutationLab {
+    fn check_scope(&self, project: &crate::project::ProjectState) -> Result<(), String> {
+        if let Some(scope) = &self.project
+            && !project
+                .selected_local()
+                .is_ok_and(|current| Arc::ptr_eq(&current, scope))
+        {
+            return Err(
+                "The selected project changed. Discard this plan and prepare a new one.".into(),
+            );
+        }
+        Ok(())
+    }
+
     fn current(&self, id: ResourceId) -> Result<&Plan, String> {
         self.prepared
             .as_ref()
@@ -70,11 +86,13 @@ pub struct FixtureOption {
 pub struct PrepareRequest {
     fixture: Fixture,
     selected: Vec<String>,
+    unittest: Option<Discovery>,
 }
 
 impl PrepareRequest {
     fn validate(&self) -> Result<(), String> {
-        if self.selected.len() > MAX_MUTANTS
+        if self.unittest.is_some() && (self.fixture != Fixture::Python || self.selected.is_empty())
+            || self.selected.len() > MAX_MUTANTS
             || self.selected.iter().any(|id| {
                 id.len() != 64
                     || !id
@@ -111,8 +129,17 @@ pub async fn mutation_status(state: State<'_, IsolationState>) -> Result<Mutatio
 pub async fn prepare_mutation(
     request: PrepareRequest,
     state: State<'_, IsolationState>,
+    project: State<'_, crate::project::ProjectState>,
 ) -> Result<MutationView, String> {
     request.validate()?;
+    let scope = request
+        .unittest
+        .map(|_| {
+            project
+                .selected_local()
+                .map_err(|_| "Select a local Python project.")
+        })
+        .transpose()?;
     let mut lab = state.inner.lock().await;
     if state.exiting.load(Ordering::Acquire)
         || lab.active.is_some()
@@ -134,17 +161,28 @@ pub async fn prepare_mutation(
         .await
         .map_err(|error| error.to_string())?;
     let previous = lab.mutations.prepared.take();
+    lab.mutations.project = None;
+    let prepared_scope = scope.clone();
     let result = async_runtime::spawn_blocking(move || {
         if let Some(previous) = previous {
             Coordinator::discard_prepared(&registry, previous.id(), || {
                 previous.discard(&registry)
             })?;
         }
-        Coordinator::prepare_mutation(&registry, request.fixture, &request.selected)
+        match (prepared_scope, request.unittest) {
+            (Some(project), Some(discovery)) => Coordinator::prepare_imported_mutation(
+                &registry,
+                &project,
+                discovery,
+                &request.selected,
+            ),
+            _ => Coordinator::prepare_mutation(&registry, request.fixture, &request.selected),
+        }
     })
     .await;
     match result {
         Ok(Ok(plan)) => {
+            lab.mutations.project = scope;
             lab.mutations.prepared = Some(plan);
             lab.mutations.results = None;
         }
@@ -178,6 +216,7 @@ pub async fn discard_mutation(
         .clone()
         .ok_or("Local isolation storage is unavailable.")?;
     lab.mutations.prepared = None;
+    lab.mutations.project = None;
     let result = async_runtime::spawn_blocking(move || {
         Coordinator::discard_prepared(&registry, plan.id(), || plan.discard(&registry))
     })
@@ -194,18 +233,27 @@ pub async fn authorize_mutation(
     request: PlanRequest,
     window: WebviewWindow,
     state: State<'_, IsolationState>,
+    project: State<'_, crate::project::ProjectState>,
 ) -> Result<MutationView, String> {
     let mut lab = state.inner.try_lock().map_err(|_| BUSY)?;
     if lab.active.is_some() || lab.recovery_pending || state.exiting.load(Ordering::Acquire) {
         return Err(BUSY.into());
     }
     let plan = lab.mutations.current(request.id)?;
-    let preview = plan.confirmation_text();
+    lab.mutations.check_scope(&project)?;
+    let mut preview = plan.confirmation_text();
+    if let Some(scope) = &lab.mutations.project {
+        preview = format!(
+            "Selected project: {}\n{preview}",
+            scope.canonical_path().display()
+        );
+    }
     let accepted = confirm_plan(window, "Authorize HAVOC mutation experiment", preview).await?;
     if state.exiting.load(Ordering::Acquire) {
         return Err(BUSY.into());
     }
     if accepted {
+        lab.mutations.check_scope(&project)?;
         lab.mutations
             .approvals
             .record_native_approval(plan)
@@ -221,6 +269,7 @@ pub async fn authorize_mutation(
             .clone()
             .ok_or("Local isolation storage is unavailable.")?;
         let plan = lab.mutations.prepared.take().ok_or(STALE)?;
+        lab.mutations.project = None;
         if let Err(error) =
             Coordinator::reject_prepared(&registry, plan.id(), || plan.discard(&registry))
         {
@@ -236,6 +285,7 @@ pub async fn start_mutation(
     request: PlanRequest,
     state: State<'_, IsolationState>,
     host: State<'_, crate::lab::LabState>,
+    project: State<'_, crate::project::ProjectState>,
 ) -> Result<MutationView, String> {
     let mut lab = state.inner.lock().await;
     if lab.active.is_some() || lab.recovery_pending || state.exiting.load(Ordering::Acquire) {
@@ -245,6 +295,7 @@ pub async fn start_mutation(
         return Err(BUSY.into());
     }
     let plan = lab.mutations.current(request.id)?;
+    lab.mutations.check_scope(&project)?;
     let registry = lab
         .registry
         .clone()
@@ -274,6 +325,7 @@ pub async fn start_mutation(
         lab.recovery_pending = !matches!(&report, Ok(report) if report.cleanup_verified);
         lab.mutations.results = report.ok();
         lab.mutations.prepared = None;
+        lab.mutations.project = None;
         lab.mutations.progress = None;
         lab.active = None;
         complete.send_replace(true);

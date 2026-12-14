@@ -46,10 +46,26 @@ export const isExperimentHistory = array(isExperimentEntry, 20);
 const completeness = oneOf("complete", "partial", "missing");
 const integer: Check<number> = (value): value is number =>
   typeof value === "number" && Number.isSafeInteger(value);
+const testOutcome = oneOf("passed", "assertionFailure", "error", "importError", "skipped", "expectedFailure", "unexpectedSuccess");
+const testIdentity: Check<string> = (value): value is string => typeof value === "string"
+  && value.length <= 160 && /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+$/.test(value);
+type TestOutcome = typeof testOutcome extends Check<infer T> ? T : never;
+const testExecution: Check<[string, TestOutcome | null]> = (value): value is [string, TestOutcome | null] =>
+    Array.isArray(value) && value.length === 2 && testIdentity(value[0]) && (value[1] === null || testOutcome(value[1]));
+const unittestEvidence = record({
+  status: oneOf("complete", "incomplete", "discoveryError"),
+  discovered: array(testIdentity, 64),
+  executed: array(testExecution, 64),
+});
+const mutationStageBase = record({ family: oneOf("sourceMutation"), diff: nullable(diff), verdict: mutationVerdict,
+  assertion: nullable(text), durationMs: nullable(uint), exitCode: nullable(integer),
+  cleanupVerified: nullable(boolean), completeness });
+type MutationStage = (typeof mutationStageBase extends Check<infer T> ? T : never) &
+  { unittest?: typeof unittestEvidence extends Check<infer T> ? T : never };
+const mutationStage: Check<MutationStage> = (value): value is MutationStage =>
+  mutationStageBase(value) && (!("unittest" in value) || unittestEvidence(value.unittest));
 const stageEvidence = either(
-  record({ family: oneOf("sourceMutation"), diff: nullable(diff), verdict: mutationVerdict,
-    assertion: nullable(text), durationMs: nullable(uint), exitCode: nullable(integer),
-    cleanupVerified: nullable(boolean), completeness }),
+  mutationStage,
   record({ family: oneOf("runtimeFault"), approvedFault: nullable(schedule),
     observation: stage, restoration: oneOf("havocRestoration", "observedAfterFault", "noLossObserved", "unverified"),
     completeness }),

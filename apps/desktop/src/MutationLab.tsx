@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   authorizeMutation, cancelMutation, discardMutation, discoverProjectMutations,
   listMutationFixtures, mutationStatus, prepareMutation, startMutation,
+  prepareImportedMutation, type UnittestDiscovery,
 } from "./ipc";
 import {
   fixtures, operators, type Discovery, type Fixture, type FixtureOption,
@@ -92,7 +93,8 @@ export function MutationLab({ project }: { project: { root: string; name: string
     <section className="backend" aria-labelledby="mutation-heading">
       <h2 id="mutation-heading">Mutation Lab</h2>
       {project
-        ? <ProjectMutations key={project.root} name={project.name} />
+        ? <ProjectMutations key={project.root} name={project.name} locked={locked || !view || Boolean(view.recoveryPending)}
+          prepare={(discovery, ids) => update(() => prepareImportedMutation(discovery, ids))} />
         : <p>Open a project to discover supported mutation candidates. Imported-project discovery is read-only.</p>}
       <h3>Isolated HAVOC fixtures</h3>
       <p>Run the built-in assertions against a baseline and selected single-edit mutants.</p>
@@ -124,12 +126,14 @@ export function MutationLab({ project }: { project: { root: string; name: string
       {busy && <p role="status">Updating mutation lab…</p>}
       {plan && (
         <>
-          <h3>{fixtureName[plan.fixture]} experiment plan</h3>
+          <h3>{plan.scope.kind === "imported" ? "Imported Python unittest" : fixtureName[plan.fixture]} experiment plan</h3>
           <dl className="versions">
             <div><dt>Mutants</dt><dd>{plan.mutants.length} selected, limit {plan.maxMutants}</dd></div>
             <div><dt>Baseline snapshot</dt><dd><code>{plan.baseline.id}</code></dd></div>
             <div><dt>Image</dt><dd style={{ overflowWrap: "anywhere" }}><code>{plan.tests.image.reference}</code></dd></div>
-            <div><dt>Test command</dt><dd><code>{[plan.tests.executable, ...plan.tests.arguments].join(" ")}</code></dd></div>
+            <div><dt>Test command</dt><dd><code>{plan.scope.kind === "imported"
+              ? `${plan.tests.executable} · HAVOC unittest runner · ${plan.tests.arguments.at(-1)}/test_*.py`
+              : [plan.tests.executable, ...plan.tests.arguments].join(" ")}</code></dd></div>
             <div><dt>Network</dt><dd>Disabled</dd></div>
             <div><dt>Limits</dt><dd>{plan.tests.limits.cpuMillis} millicores, {plan.tests.limits.memoryMib} MiB memory,
               {" "}{plan.tests.limits.pids} processes, {plan.tests.limits.tmpMib} MiB temporary storage,
@@ -185,17 +189,23 @@ function OperatorFilter({ id, value, onChange }: { id: string; value: Filter; on
     </select></>;
 }
 
-function ProjectMutations({ name }: { name: string }) {
+function ProjectMutations({ name, locked, prepare }: {
+  name: string; locked: boolean;
+  prepare: (discovery: UnittestDiscovery, ids: string[]) => Promise<void>;
+}) {
   const [report, setReport] = useState<Discovery>();
   const [filter, setFilter] = useState<Filter>("all");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [selected, setSelected] = useState<string[]>([]);
+  const [configuration, setConfiguration] = useState<UnittestDiscovery>("projectRoot");
   const generation = useRef(0);
   useEffect(() => () => { generation.current += 1; }, []);
 
   async function discover() {
     const ticket = ++generation.current;
     setReport(undefined);
+    setSelected([]);
     setError("");
     setBusy(true);
     try {
@@ -210,7 +220,7 @@ function ProjectMutations({ name }: { name: string }) {
 
   return (
     <div>
-      <h3>{name} · discovery only</h3>
+      <h3>{name} · local project</h3>
       <button type="button" disabled={busy} onClick={() => void discover()}>Discover project mutations</button>
       {busy && <p role="status">Parsing eligible project sources…</p>}
       {error && <p role="alert">{error}</p>}
@@ -220,7 +230,25 @@ function ProjectMutations({ name }: { name: string }) {
         <OperatorFilter id="project-operator" value={filter} onChange={setFilter} />
         {report.candidates.length === 0 && <p>No supported mutations found.</p>}
         <ul>{report.candidates.filter((edit) => filter === "all" || edit.operator === filter)
-          .map((edit) => <li key={edit.id}><EditPreview edit={edit} /></li>)}</ul>
+          .map((edit) => <li key={edit.id}>
+            {edit.language === "python" && <label><input type="checkbox" checked={selected.includes(edit.id)}
+              disabled={locked || selected.length >= 6 && !selected.includes(edit.id)}
+              onChange={({ target }) => setSelected((prior) => target.checked ? [...prior, edit.id] : prior.filter((id) => id !== edit.id))} />
+              {" "}Select {edit.path}:{edit.location.line}:{edit.location.column}
+            </label>}
+            <EditPreview edit={edit} />
+          </li>)}</ul>
+        {report.candidates.some((edit) => edit.language === "python") && <>
+          <label htmlFor="unittest-discovery">Unittest discovery </label>
+          <select id="unittest-discovery" value={configuration} disabled={locked}
+            onChange={({ target }) => setConfiguration(target.value === "testsDirectory" ? "testsDirectory" : "projectRoot")}>
+            <option value="projectRoot">Project root (test_*.py)</option>
+            <option value="testsDirectory">tests/ (test_*.py)</option>
+          </select>
+          <p>Use trusted, dependency-free Python development code.</p>
+          <button type="button" disabled={locked || selected.length === 0 || report.source.incomplete}
+            onClick={() => void prepare(configuration, selected)}>Prepare imported Python experiment</button>
+        </>}
         {report.source.warnings.length > 0 && (
           <details><summary>Discovery warnings</summary>
             <ul>{report.source.warnings.map((warning, index) => (

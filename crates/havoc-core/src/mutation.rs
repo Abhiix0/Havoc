@@ -325,7 +325,7 @@ fn excluded_node(kind: &str) -> bool {
     )
 }
 
-fn test_or_declaration(path: &str) -> bool {
+pub(crate) fn test_or_declaration(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     let leaf = lower.rsplit('/').next().unwrap_or_default();
     let stem = leaf.rsplit_once('.').map_or(leaf, |(stem, _)| stem);

@@ -92,7 +92,7 @@ export function App() {
 
         <section aria-labelledby="experiments-heading">
           <h2 id="experiments-heading">Experiments</h2>
-          <p>Execute approved HAVOC fixtures. Imported projects support read-only mutation discovery.</p>
+          <p>Run approved HAVOC fixtures or mutation experiments for supported local Python unittest projects.</p>
           <MutationLab project={project} />
           <RuntimeLab />
           <ExperimentHistory />

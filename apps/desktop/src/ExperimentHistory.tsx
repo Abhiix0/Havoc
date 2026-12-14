@@ -100,6 +100,10 @@ export function ExperimentHistory() {
               <p>Evidence reference <code>{evidenceId}</code></p>
               {evidence.family === "sourceMutation" ? <>
                 <p>{evidence.verdict}{evidence.assertion && ` · ${evidence.assertion}`}</p>
+                {evidence.unittest && <>
+                  <p>Unittest: {evidence.unittest.discovered.length} discovered, {evidence.unittest.executed.length} started · {evidence.unittest.status}</p>
+                  <ul>{evidence.unittest.executed.map(([test, outcome]) => <li key={test}>{test} · {outcome ?? "unfinished"}</li>)}</ul>
+                </>}
                 {evidence.diff && <p><code>{evidence.diff.mutation.path}:{evidence.diff.mutation.location.line}</code>
                   {" · "}{evidence.diff.mutation.operator}{" · "}
                   <code>{evidence.diff.mutation.original}</code>{" → "}<code>{evidence.diff.mutation.replacement}</code>

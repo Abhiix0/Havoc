@@ -78,10 +78,20 @@ fn validate(plan: &Plan, now: Instant) -> Result<(), Rejection> {
     if now.saturating_duration_since(plan.prepared) >= MAX_PLAN_AGE {
         return Err(Rejection::StalePlan);
     }
-    if plan.scope.kind != ScopeKind::Fixture {
-        return Err(Rejection::ImportedExecution);
-    }
-    if plan.tests != plan.fixture.tests()
+    let expected = match (plan.scope.kind, plan.unittest) {
+        (ScopeKind::Fixture, None) => plan.fixture.tests(),
+        (ScopeKind::Imported, Some(discovery))
+            if plan.fixture == crate::mutation_plan::Fixture::Python
+                && plan.mutants.iter().all(|mutant| {
+                    mutant.diff.mutation.language == crate::source::Language::Python
+                        && !crate::mutation::test_or_declaration(&mutant.diff.mutation.path)
+                }) =>
+        {
+            discovery.specification()
+        }
+        _ => return Err(Rejection::ImportedExecution),
+    };
+    if plan.tests != expected
         || plan.max_mutants != MAX_MUTANTS
         || plan.max_total_ms != MAX_EXPERIMENT_MS
         || !(1..=MAX_MUTANTS).contains(&plan.mutants.len())
@@ -89,10 +99,11 @@ fn validate(plan: &Plan, now: Instant) -> Result<(), Rejection> {
         return Err(Rejection::PlanChanged);
     }
     if !valid_digest(&plan.baseline.digest)
-        || plan
-            .mutants
-            .iter()
-            .any(|mutant| !valid_digest(&mutant.snapshot.digest))
+        || plan.mutants.iter().any(|mutant| {
+            !valid_digest(&mutant.snapshot.digest)
+                || !crate::mutation_plan::mutation_binding(&plan.baseline, &mutant.diff.mutation)
+                    .is_ok_and(|expected| expected == mutant.binding)
+        })
     {
         return Err(Rejection::InvalidSnapshot);
     }
@@ -240,9 +251,11 @@ async fn run_batch(
             .record_stage(
                 run.id,
                 0,
-                &crate::experiment::observations::StageEvidence::mutation(
+                &crate::experiment::observations::StageEvidence::mutation_stage(
                     None,
-                    crate::mutation_results::classify(&evidence.baseline, true),
+                    plan.imported(),
+                    &evidence.baseline,
+                    None,
                 ),
             )
             .is_err()
@@ -273,7 +286,7 @@ async fn run_batch(
             result: run,
             duration_ms: elapsed(started),
         };
-        if store_mutant(lifecycle, plan, index, result).is_err() {
+        if store_mutant(lifecycle, plan, index, result, &evidence.baseline).is_err() {
             return Some(BatchStop::Preparation);
         }
         progress.send_modify(|state| state.finished += 1);
@@ -289,14 +302,17 @@ fn store_mutant(
     plan: &Plan,
     index: usize,
     step: &Step,
+    baseline: &Step,
 ) -> Result<(), crate::registry::RegistryError> {
     if let Some(run) = lifecycle {
         run.registry.record_stage(
             run.id,
             index + 1,
-            &crate::experiment::observations::StageEvidence::mutation(
+            &crate::experiment::observations::StageEvidence::mutation_stage(
                 Some(plan.mutants[index].diff.clone()),
-                crate::mutation_results::classify(step, false),
+                plan.imported(),
+                step,
+                Some(baseline),
             ),
         )?;
     }
@@ -318,7 +334,13 @@ fn step_stop(
     if let Some(reason) = blocked(approval, cancel) {
         return Some(reason);
     }
-    if baseline && !crate::mutation_results::tests_passed(result) {
+    if baseline
+        && !(if approval.plan().imported() {
+            crate::unittest::parse(result).is_some_and(|evidence| evidence.baseline_passed())
+        } else {
+            crate::mutation_results::tests_passed(result)
+        })
+    {
         return Some(BatchStop::BaselineFailed);
     }
     if result.outcome == Outcome::Rejected {

@@ -24,6 +24,8 @@ pub const SCHEMA_VERSION: u32 = 1;
 pub enum Selection {
     SourceMutation {
         fixture: mutation_plan::Fixture,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unittest: Option<crate::unittest::Discovery>,
     },
     RuntimeFault {
         fixture: runtime::Fixture,
@@ -73,6 +75,7 @@ impl PlanRef<'_> {
                 plan.id(),
                 Selection::SourceMutation {
                     fixture: plan.fixture,
+                    unittest: plan.unittest,
                 },
                 serde_json::to_vec(plan)?,
             ),
