@@ -13,7 +13,7 @@ use crate::{
         ResourceLimits, ScopeKind, SnapshotIdentity,
     },
     snapshot::{self, SnapshotError},
-    source::{self, Language},
+    source::{Language, hash},
 };
 
 pub const MAX_MUTANTS: usize = 6;
@@ -171,6 +171,7 @@ pub struct SourceDiff {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlannedMutant {
+    pub binding: String,
     pub diff: SourceDiff,
     pub snapshot: SnapshotIdentity,
     #[serde(skip)]
@@ -280,7 +281,7 @@ impl Plan {
         registry: &Registry,
         fixture: Fixture,
         records: &[Record],
-        changes: Vec<(Mutation, String)>,
+        changes: Vec<Mutation>,
         id: ResourceId,
     ) -> Result<Self, PlanError> {
         let scope = ProjectScope {
@@ -304,17 +305,22 @@ impl Plan {
         let mutants = records[1..]
             .iter()
             .zip(changes)
-            .map(|(record, (mutation, changed))| {
+            .map(|(record, mutation)| {
+                let binding = mutation_binding(&snapshot.identity, &mutation)?;
+                let (snapshot, changed_hash) = registry.snapshots().derive_mutant(
+                    &snapshot,
+                    record.snapshot,
+                    record.owner,
+                    &mutation,
+                )?;
+                registry.prepared(record.id)?;
                 Ok(PlannedMutant {
+                    binding,
                     diff: SourceDiff {
                         mutation,
-                        changed_hash: source::hash(changed.as_bytes()),
+                        changed_hash,
                     },
-                    snapshot: snapshot::expected_payload(
-                        record.snapshot,
-                        scope,
-                        &fixture.files(&changed),
-                    )?,
+                    snapshot: snapshot.identity,
                     record: record.id,
                 })
             })
@@ -355,30 +361,6 @@ impl Plan {
         Ok(path)
     }
 
-    pub fn materialize_mutant(&self, registry: &Registry, index: usize) -> Result<(), PlanError> {
-        let mutant = self.mutants.get(index).ok_or(PlanError::InvalidSelection)?;
-        let record = registry.get(mutant.record)?;
-        let (_, _, baseline) = self.fixture.source();
-        let changed = mutant.diff.mutation.apply(baseline)?;
-        let files = self.fixture.files(&changed);
-        if mutant.diff.changed_hash != source::hash(changed.as_bytes())
-            || mutant.snapshot != snapshot::expected_payload(record.snapshot, self.scope, &files)?
-        {
-            return Err(PlanError::SnapshotMismatch);
-        }
-        let actual = registry.snapshots().create_owned_payload(
-            record.snapshot,
-            record.owner,
-            self.scope,
-            &files,
-        )?;
-        if actual.identity != mutant.snapshot {
-            return Err(PlanError::SnapshotMismatch);
-        }
-        registry.prepared(record.id)?;
-        Ok(())
-    }
-
     pub fn discard(&self, registry: &Registry) -> Result<(), PlanError> {
         clean_prepared(
             registry,
@@ -388,25 +370,32 @@ impl Plan {
     }
 }
 
-fn changes(fixture: Fixture, selected: &[String]) -> Result<Vec<(Mutation, String)>, PlanError> {
+pub(crate) fn mutation_binding(
+    baseline: &SnapshotIdentity,
+    mutation: &Mutation,
+) -> Result<String, PlanError> {
+    let bytes =
+        serde_json::to_vec(&(baseline, mutation)).map_err(|_| PlanError::InvalidSelection)?;
+    Ok(hash(&bytes))
+}
+
+fn changes(fixture: Fixture, selected: &[String]) -> Result<Vec<Mutation>, PlanError> {
     let candidates = fixture.candidates()?;
     if selected.len() > MAX_MUTANTS {
         return Err(PlanError::InvalidSelection);
     }
-    let (_, _, baseline) = fixture.source();
-    let mut changes: Vec<(Mutation, String)> = Vec::new();
+    let mut changes: Vec<Mutation> = Vec::new();
     for candidate in candidates {
         if !selected.is_empty() && !selected.contains(&candidate.id) {
             continue;
         }
         if changes
             .iter()
-            .any(|(prior, _)| mutation::overlaps(&prior.range, &candidate.range))
+            .any(|prior| mutation::overlaps(&prior.range, &candidate.range))
         {
             return Err(PlanError::InvalidSelection);
         }
-        let copy = candidate.apply(baseline)?;
-        changes.push((candidate, copy));
+        changes.push(candidate);
     }
     if changes.is_empty()
         || changes.len() > MAX_MUTANTS
@@ -445,13 +434,16 @@ mod tests {
             .verify_payload(&registry, plan.baseline_record, &plan.baseline)
             .unwrap();
         let original = std::fs::read(baseline.join("subject.py")).unwrap();
-        for (index, mutant) in plan.mutants.iter().enumerate() {
-            plan.materialize_mutant(&registry, index).unwrap();
+        for mutant in &plan.mutants {
             let path = plan
                 .verify_payload(&registry, mutant.record, &mutant.snapshot)
                 .unwrap();
             let changed = std::fs::read(path.join("subject.py")).unwrap();
-            assert_eq!(source::hash(&changed), mutant.diff.changed_hash);
+            assert_eq!(hash(&changed), mutant.diff.changed_hash);
+            assert_eq!(
+                mutant.binding,
+                mutation_binding(&plan.baseline, &mutant.diff.mutation).unwrap()
+            );
             assert_eq!(
                 std::fs::read(baseline.join("subject.py")).unwrap(),
                 original

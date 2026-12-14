@@ -194,6 +194,68 @@ impl SnapshotStore {
         ))
     }
 
+    /// Copy a verified baseline and replace exactly one regular file in the new payload.
+    pub(crate) fn derive_mutant(
+        &self,
+        baseline: &Snapshot,
+        id: ResourceId,
+        owner: ResourceId,
+        edit: &crate::mutation::Mutation,
+    ) -> Result<(Snapshot, String), crate::mutation_plan::PlanError> {
+        if self.verify(baseline.identity.id, baseline.owner)? != *baseline {
+            return Err(SnapshotError::Integrity.into());
+        }
+        let directory = child(self.0.directory(), &baseline.identity.id.to_string())?;
+        let source = child(&directory, PAYLOAD)?;
+        let (filename, parents) = split_snapshot_path(&edit.path)?;
+        let mut parent = source.try_clone().map_err(SnapshotError::from)?;
+        for component in parents {
+            parent = child(&parent, component)?;
+        }
+        let mut original = String::new();
+        open_file(&parent, filename)?
+            .take(crate::source::MAX_FILE_BYTES as u64 + 1)
+            .read_to_string(&mut original)
+            .map_err(SnapshotError::from)?;
+        if original.len() > crate::source::MAX_FILE_BYTES {
+            return Err(SnapshotError::Limit.into());
+        }
+        let changed = edit.apply(&original)?;
+        let changed_hash = crate::source::hash(changed.as_bytes());
+        let mut expected = baseline.inventory.clone();
+        let expected_file = expected
+            .files
+            .iter_mut()
+            .find(|file| file.path == edit.path && file.sha256 == edit.source_hash)
+            .ok_or(SnapshotError::Integrity)?;
+        expected_file.bytes = changed.len() as u64;
+        expected_file.sha256.clone_from(&changed_hash);
+        let expected_identity = identity(id, baseline.scope, &expected)?;
+        let mutant = self.create(id, owner, baseline.scope, |payload| {
+            let mut state = Scan {
+                replacement: Some((
+                    edit.path.clone(),
+                    edit.source_hash.clone(),
+                    changed.into_bytes(),
+                )),
+                ..Scan::default()
+            };
+            state.walk(&source, Some(payload), "", 0, false)?;
+            if state.inventory.files != expected.files
+                || state.inventory.directories != expected.directories
+            {
+                return Err(SnapshotError::Integrity);
+            }
+            Ok(expected)
+        })?;
+        if mutant.identity != expected_identity
+            || self.verify(baseline.identity.id, baseline.owner)? != *baseline
+        {
+            return Err(SnapshotError::Integrity.into());
+        }
+        Ok((mutant, changed_hash))
+    }
+
     fn create(
         &self,
         id: ResourceId,
@@ -415,6 +477,7 @@ pub(crate) fn open_file(directory: &Dir, filename: &str) -> Result<File, Snapsho
 
 #[derive(Default)]
 struct Scan {
+    replacement: Option<(String, String, Vec<u8>)>,
     entries: usize,
     bytes: u64,
     inventory: Inventory,
@@ -511,6 +574,10 @@ impl Scan {
         mut target: Option<File>,
         path: String,
     ) -> Result<(), SnapshotError> {
+        let replacement = self
+            .replacement
+            .as_ref()
+            .filter(|(name, _, _)| *name == path);
         let initial = file.metadata()?;
         if initial.len() > MAX_FILE || self.bytes + initial.len() > MAX_TOTAL {
             return Err(SnapshotError::Limit);
@@ -528,7 +595,9 @@ impl Scan {
                 return Err(SnapshotError::Limit);
             }
             sha.update(&chunk[..n]);
-            if let Some(output) = &mut target {
+            if replacement.is_none()
+                && let Some(output) = &mut target
+            {
                 output.write_all(&chunk[..n])?;
             }
         }
@@ -538,6 +607,21 @@ impl Scan {
             || initial.modified()? != current.modified()?
         {
             return Err(SnapshotError::SourceChanged);
+        }
+        if let Some((_, source_hash, replacement)) = replacement {
+            if format!("{:x}", sha.finalize()) != *source_hash {
+                return Err(SnapshotError::SourceChanged);
+            }
+            length = replacement.len() as u64;
+            if length > MAX_FILE || self.bytes + length > MAX_TOTAL {
+                return Err(SnapshotError::Limit);
+            }
+            target
+                .as_mut()
+                .ok_or(SnapshotError::Integrity)?
+                .write_all(replacement)?;
+            sha = Sha256::new();
+            sha.update(replacement);
         }
         if let Some(output) = target {
             output.sync_all()?;
@@ -550,6 +634,15 @@ impl Scan {
         });
         Ok(())
     }
+}
+
+fn split_snapshot_path(path: &str) -> Result<(&str, Vec<&str>), SnapshotError> {
+    let mut components: Vec<_> = path.split('/').collect();
+    for component in &components {
+        portable_key(component)?;
+    }
+    let filename = components.pop().ok_or(SnapshotError::UnsafeName)?;
+    Ok((filename, components))
 }
 
 fn portable_key(name: &str) -> Result<String, SnapshotError> {

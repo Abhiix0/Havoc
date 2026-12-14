@@ -11,8 +11,7 @@ use crate::{
         lifecycle::{Event, Outcome as RunOutcome},
     },
     isolation::{Docker, FixtureResult, Outcome},
-    mutation::EditError,
-    mutation_plan::{MAX_EXPERIMENT_MS, MAX_MUTANTS, Plan, PlanError},
+    mutation_plan::{MAX_EXPERIMENT_MS, MAX_MUTANTS, Plan},
     registry::Registry,
     safety::{
         ApprovalStore, AuthorizationState, MAX_PLAN_AGE, Rejection, ResourceId, ScopeKind,
@@ -264,18 +263,6 @@ async fn run_batch(
     for (index, result) in evidence.mutants.iter_mut().enumerate() {
         if let Some(reason) = blocked(approval, cancel) {
             return Some(reason);
-        }
-        if let Err(error) = plan.materialize_mutant(registry, index) {
-            if matches!(error, PlanError::Edit(EditError::InvalidSyntax)) {
-                *result = Step::Invalid;
-                if store_mutant(lifecycle, plan, index, result).is_err() {
-                    return Some(BatchStop::Preparation);
-                }
-                progress.send_modify(|state| state.finished += 1);
-                continue;
-            }
-            *result = Step::Rejected;
-            return Some(BatchStop::Preparation);
         }
         let started = Instant::now();
         let run = docker
