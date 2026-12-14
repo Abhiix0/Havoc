@@ -32,8 +32,21 @@ export function MutationLab({ project }: { project: { root: string; name: string
   const [selection, setSelection] = useState<string[]>([]);
   const [view, setView] = useState<MutationView>();
   const [busy, setBusy] = useState(false);
+  const [importPreparing, setImportPreparing] = useState(false);
+  const [preparationId, setPreparationId] = useState<string>();
   const [error, setError] = useState("");
   const generation = useRef(0);
+
+  useEffect(() => {
+    if (!importPreparing) return;
+    let live = true;
+    const timer = window.setInterval(() => {
+      void mutationStatus().then((next) => {
+        if (live && next.preparing) setPreparationId(next.preparing);
+      }, () => {});
+    }, 120);
+    return () => { live = false; window.clearInterval(timer); };
+  }, [importPreparing]);
 
   useEffect(() => {
     let live = true;
@@ -94,7 +107,12 @@ export function MutationLab({ project }: { project: { root: string; name: string
       <h2 id="mutation-heading">Mutation Lab</h2>
       {project
         ? <ProjectMutations key={project.root} name={project.name} locked={locked || !view || Boolean(view.recoveryPending)}
-          prepare={(discovery, ids) => update(() => prepareImportedMutation(discovery, ids))} />
+          prepare={async (discovery, ids) => {
+            setPreparationId(undefined);
+            setImportPreparing(true);
+            await update(() => prepareImportedMutation(discovery, ids));
+            setImportPreparing(false);
+          }} />
         : <p>Open a project to discover supported mutation candidates. Imported-project discovery is read-only.</p>}
       <h3>Isolated HAVOC fixtures</h3>
       <p>Run the built-in assertions against a baseline and selected single-edit mutants.</p>
@@ -124,6 +142,9 @@ export function MutationLab({ project }: { project: { root: string; name: string
       <button type="button" disabled={locked || !view || view.recoveryPending || selection.length === 0}
         onClick={() => void update(() => prepareMutation(fixture, selection))}>Prepare mutation plan</button>
       {busy && <p role="status">Updating mutation lab…</p>}
+      {importPreparing && preparationId && <button type="button" onClick={() => {
+        void cancelMutation(preparationId).catch((failure: unknown) => setError(errorMessage(failure)));
+      }}>Cancel preparation</button>}
       {plan && (
         <>
           <h3>{plan.scope.kind === "imported" ? "Imported Python unittest" : fixtureName[plan.fixture]} experiment plan</h3>

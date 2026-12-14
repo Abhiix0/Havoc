@@ -12,6 +12,7 @@ use std::{
     collections::BTreeSet,
     io::{self, Read, Write},
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 use thiserror::Error;
 
@@ -27,6 +28,10 @@ pub(crate) const FIXTURE_BYTES: &[u8] = include_bytes!("isolation_probe.py");
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum SnapshotError {
+    #[error("Snapshot preparation was cancelled.")]
+    Cancelled,
+    #[error("Snapshot preparation exceeded its deadline.")]
+    Deadline,
     #[error("The snapshot store or a file could not be accessed.")]
     Unavailable,
     #[error("The snapshot store must be separate from the original project.")]
@@ -47,6 +52,42 @@ pub enum SnapshotError {
     Integrity,
     #[error("Snapshot cleanup could not be verified.")]
     Cleanup,
+}
+
+pub struct Preparation {
+    cancel: tokio::sync::watch::Receiver<bool>,
+    deadline: Instant,
+    #[cfg(test)]
+    pub(crate) check_hook: Option<Box<dyn Fn() + Send>>,
+}
+
+impl Preparation {
+    pub fn new(cancel: tokio::sync::watch::Receiver<bool>) -> Self {
+        Self {
+            cancel,
+            deadline: Instant::now() + Duration::from_secs(30),
+            #[cfg(test)]
+            check_hook: None,
+        }
+    }
+
+    pub(crate) fn check(&self) -> Result<(), SnapshotError> {
+        #[cfg(test)]
+        if let Some(hook) = &self.check_hook {
+            hook();
+        }
+        if *self.cancel.borrow() || self.cancel.has_changed().is_err() {
+            Err(SnapshotError::Cancelled)
+        } else if Instant::now() >= self.deadline {
+            Err(SnapshotError::Deadline)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+pub(crate) fn check_preparation(control: Option<&Preparation>) -> Result<(), SnapshotError> {
+    control.map_or(Ok(()), Preparation::check)
 }
 
 impl From<io::Error> for SnapshotError {
@@ -113,7 +154,17 @@ impl SnapshotStore {
         owner: ResourceId,
         project: &ProjectRoot,
     ) -> Result<Snapshot, SnapshotError> {
-        self.copy_and_verify(id, owner, project, || {})
+        self.copy_and_verify(id, owner, project, None, || {})
+    }
+
+    pub(crate) fn copy_project_tracked(
+        &self,
+        id: ResourceId,
+        owner: ResourceId,
+        project: &ProjectRoot,
+        control: Option<&Preparation>,
+    ) -> Result<Snapshot, SnapshotError> {
+        self.copy_and_verify(id, owner, project, control, || {})
     }
 
     fn copy_and_verify(
@@ -121,6 +172,7 @@ impl SnapshotStore {
         id: ResourceId,
         owner: ResourceId,
         project: &ProjectRoot,
+        control: Option<&Preparation>,
         before_recheck: impl FnOnce(),
     ) -> Result<Snapshot, SnapshotError> {
         let source = normalized(project.canonical_path());
@@ -132,11 +184,15 @@ impl SnapshotStore {
             id: ResourceId::new(),
             kind: ScopeKind::Imported,
         };
-        self.create(id, owner, scope, |payload| {
-            let captured = scan(project.directory(), Some(payload), true)?;
+        self.create_tracked(id, owner, scope, control, |payload| {
+            let captured = scan_tracked(project.directory(), Some(payload), true, control)?;
             before_recheck();
-            let actual =
-                scan(project.directory(), None, true).map_err(|_| SnapshotError::SourceChanged)?;
+            let actual = scan_tracked(project.directory(), None, true, control).map_err(
+                |error| match error {
+                    SnapshotError::Cancelled | SnapshotError::Deadline => error,
+                    _ => SnapshotError::SourceChanged,
+                },
+            )?;
             if captured != actual {
                 return Err(SnapshotError::SourceChanged);
             }
@@ -201,8 +257,9 @@ impl SnapshotStore {
         id: ResourceId,
         owner: ResourceId,
         edit: &crate::mutation::Mutation,
+        control: Option<&Preparation>,
     ) -> Result<(Snapshot, String), crate::mutation_plan::PlanError> {
-        if self.verify(baseline.identity.id, baseline.owner)? != *baseline {
+        if self.verify_tracked(baseline.identity.id, baseline.owner, control)? != *baseline {
             return Err(SnapshotError::Integrity.into());
         }
         let directory = child(self.0.directory(), &baseline.identity.id.to_string())?;
@@ -231,8 +288,9 @@ impl SnapshotStore {
         expected_file.bytes = changed.len() as u64;
         expected_file.sha256.clone_from(&changed_hash);
         let expected_identity = identity(id, baseline.scope, &expected)?;
-        let mutant = self.create(id, owner, baseline.scope, |payload| {
+        let mutant = self.create_tracked(id, owner, baseline.scope, control, |payload| {
             let mut state = Scan {
+                control,
                 replacement: Some((
                     edit.path.clone(),
                     edit.source_hash.clone(),
@@ -249,7 +307,7 @@ impl SnapshotStore {
             Ok(expected)
         })?;
         if mutant.identity != expected_identity
-            || self.verify(baseline.identity.id, baseline.owner)? != *baseline
+            || self.verify_tracked(baseline.identity.id, baseline.owner, control)? != *baseline
         {
             return Err(SnapshotError::Integrity.into());
         }
@@ -263,6 +321,18 @@ impl SnapshotStore {
         scope: ProjectScope,
         write: impl FnOnce(&Dir) -> Result<Inventory, SnapshotError>,
     ) -> Result<Snapshot, SnapshotError> {
+        self.create_tracked(id, owner, scope, None, write)
+    }
+
+    fn create_tracked(
+        &self,
+        id: ResourceId,
+        owner: ResourceId,
+        scope: ProjectScope,
+        control: Option<&Preparation>,
+        write: impl FnOnce(&Dir) -> Result<Inventory, SnapshotError>,
+    ) -> Result<Snapshot, SnapshotError> {
+        check_preparation(control)?;
         let name = id.to_string();
         let root = self.0.directory();
         root.create_dir(&name).map_err(|error| {
@@ -278,7 +348,7 @@ impl SnapshotStore {
             directory.create_dir(PAYLOAD)?;
             let payload = child(&directory, PAYLOAD)?;
             let inventory = write(&payload)?;
-            let stored = scan(&payload, None, false)?;
+            let stored = scan_tracked(&payload, None, false, control)?;
             if inventory.files != stored.files || inventory.directories != stored.directories {
                 return Err(SnapshotError::Integrity);
             }
@@ -288,6 +358,7 @@ impl SnapshotStore {
                 scope,
                 inventory,
             };
+            check_preparation(control)?;
             write_metadata(&directory, MANIFEST_FILE, &snapshot)?;
             Ok(snapshot)
         })();
@@ -298,12 +369,21 @@ impl SnapshotStore {
     }
 
     pub fn verify(&self, id: ResourceId, owner: ResourceId) -> Result<Snapshot, SnapshotError> {
+        self.verify_tracked(id, owner, None)
+    }
+
+    fn verify_tracked(
+        &self,
+        id: ResourceId,
+        owner: ResourceId,
+        control: Option<&Preparation>,
+    ) -> Result<Snapshot, SnapshotError> {
         let directory = child(self.0.directory(), &id.to_string())?;
         let marker = owner_marker(&directory, id, owner)?;
         let manifest: Snapshot =
             read_metadata(&directory, MANIFEST_FILE).map_err(|_| SnapshotError::Integrity)?;
         let payload = child(&directory, PAYLOAD)?;
-        let current = scan(&payload, None, false)?;
+        let current = scan_tracked(&payload, None, false, control)?;
         if marker.scope != manifest.scope
             || manifest.owner != owner
             || current.files != manifest.inventory.files
@@ -476,7 +556,8 @@ pub(crate) fn open_file(directory: &Dir, filename: &str) -> Result<File, Snapsho
 }
 
 #[derive(Default)]
-struct Scan {
+struct Scan<'a> {
+    control: Option<&'a Preparation>,
     replacement: Option<(String, String, Vec<u8>)>,
     entries: usize,
     bytes: u64,
@@ -488,12 +569,24 @@ fn scan(
     destination: Option<&Dir>,
     exclusions: bool,
 ) -> Result<Inventory, SnapshotError> {
-    let mut state = Scan::default();
+    scan_tracked(source, destination, exclusions, None)
+}
+
+fn scan_tracked(
+    source: &Dir,
+    destination: Option<&Dir>,
+    exclusions: bool,
+    control: Option<&Preparation>,
+) -> Result<Inventory, SnapshotError> {
+    let mut state = Scan {
+        control,
+        ..Scan::default()
+    };
     state.walk(source, destination, "", 0, exclusions)?;
     Ok(state.inventory)
 }
 
-impl Scan {
+impl Scan<'_> {
     fn walk(
         &mut self,
         source: &Dir,
@@ -504,6 +597,7 @@ impl Scan {
     ) -> Result<(), SnapshotError> {
         let mut names = Vec::new();
         for entry in source.entries()? {
+            check_preparation(self.control)?;
             self.entries += 1;
             if self.entries > MAX_ENTRIES {
                 return Err(SnapshotError::Limit);
@@ -518,6 +612,7 @@ impl Scan {
         names.sort_unstable();
         let mut seen = BTreeSet::new();
         for name in names {
+            check_preparation(self.control)?;
             let key = portable_key(&name)?;
             if !seen.insert(key.clone()) {
                 return Err(SnapshotError::UnsafeName);
@@ -586,6 +681,7 @@ impl Scan {
         let mut length = 0;
         let mut chunk = [0; 8192];
         loop {
+            check_preparation(self.control)?;
             let n = file.read(&mut chunk)?;
             if n == 0 {
                 break;

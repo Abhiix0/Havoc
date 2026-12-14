@@ -1,6 +1,37 @@
 use super::*;
 
 #[test]
+fn cancellation_before_and_during_copy_cleans_owned_payload() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let original = tempfile::tempdir().unwrap();
+    let bytes = vec![b'x'; 256 * 1024];
+    std::fs::write(original.path().join("module.py"), &bytes).unwrap();
+    let project = ProjectRoot::open(original.path()).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let store = SnapshotStore::open(directory.path()).unwrap();
+    for threshold in [1, 9] {
+        let (cancel, requests) = tokio::sync::watch::channel(false);
+        let checks = AtomicUsize::new(0);
+        let mut control = Preparation::new(requests);
+        control.check_hook = Some(Box::new(move || {
+            if checks.fetch_add(1, Ordering::Relaxed) + 1 == threshold {
+                cancel.send_replace(true);
+            }
+        }));
+        let id = ResourceId::new();
+        assert_eq!(
+            store.copy_project_tracked(id, ResourceId::new(), &project, Some(&control)),
+            Err(SnapshotError::Cancelled)
+        );
+        assert!(!directory.path().join(id.to_string()).exists());
+        assert_eq!(
+            std::fs::read(original.path().join("module.py")).unwrap(),
+            bytes
+        );
+    }
+}
+
+#[test]
 fn rejects_nonportable_and_escaping_names_and_detects_case_collisions() {
     for name in [
         "..",
@@ -64,7 +95,7 @@ fn rejects_source_changes_and_removes_the_partial_snapshot() {
     let store = SnapshotStore::open(dest.path()).unwrap();
     let id = ResourceId::new();
     let owner = ResourceId::new();
-    let result = store.copy_and_verify(id, owner, &source, || {
+    let result = store.copy_and_verify(id, owner, &source, None, || {
         std::fs::write(&file, "concurrent").unwrap()
     });
     assert_eq!(result, Err(SnapshotError::SourceChanged));

@@ -67,6 +67,7 @@ struct Prepared {
 enum ActiveKind {
     Isolation,
     Mutation,
+    MutationPreparation,
     Runtime,
 }
 

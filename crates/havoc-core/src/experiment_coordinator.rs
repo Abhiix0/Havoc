@@ -110,10 +110,43 @@ impl Coordinator {
         discovery: crate::unittest::Discovery,
         selected: &[String],
     ) -> Result<mutation_plan::Plan, mutation_plan::PlanError> {
-        let id = prepare_intent(registry)?;
-        let plan =
-            mutation_plan::Plan::prepare_imported(registry, project, discovery, selected, id);
-        complete_preparation(registry, id, plan.is_ok())?;
+        Self::prepare_imported_mutation_tracked(
+            registry,
+            project,
+            discovery,
+            selected,
+            ResourceId::new(),
+            None,
+        )
+    }
+
+    pub fn prepare_imported_mutation_tracked(
+        registry: &Registry,
+        project: &crate::project::ProjectRoot,
+        discovery: crate::unittest::Discovery,
+        selected: &[String],
+        id: ResourceId,
+        control: Option<&crate::snapshot::Preparation>,
+    ) -> Result<mutation_plan::Plan, mutation_plan::PlanError> {
+        registry.advance_experiment(id, Event::Prepare, Instant::now())?;
+        let plan = mutation_plan::Plan::prepare_imported(
+            registry, project, discovery, selected, id, control,
+        );
+        match &plan {
+            Err(mutation_plan::PlanError::Snapshot(
+                error @ (crate::snapshot::SnapshotError::Cancelled
+                | crate::snapshot::SnapshotError::Deadline),
+            )) => {
+                let outcome = if *error == crate::snapshot::SnapshotError::Cancelled {
+                    Outcome::Cancelled
+                } else {
+                    Outcome::TimedOut
+                };
+                registry.stop_experiment(id, outcome)?;
+                registry.record_experiment_cleanup(id, registry.pending()?.is_empty())?;
+            }
+            _ => complete_preparation(registry, id, plan.is_ok())?,
+        }
         plan
     }
 

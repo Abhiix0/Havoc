@@ -13,7 +13,7 @@ use crate::{
         FIXTURE_IMAGE, FIXTURE_IMAGE_ID, ImageIdentity, NetworkPolicy, ProjectScope, ResourceId,
         ResourceLimits, ScopeKind, SnapshotIdentity,
     },
-    snapshot::{self, SnapshotError},
+    snapshot::{self, Preparation, SnapshotError, check_preparation},
     source::{Language, hash},
     unittest,
 };
@@ -287,25 +287,30 @@ impl Plan {
         discovery: unittest::Discovery,
         selected: &[String],
         id: ResourceId,
+        control: Option<&Preparation>,
     ) -> Result<Self, PlanError> {
         if !(1..=MAX_MUTANTS).contains(&selected.len())
             || selected.iter().any(|id| !crate::safety::valid_digest(id))
         {
             return Err(PlanError::InvalidSelection);
         }
+        check_preparation(control)?;
         let records = registry.reserve_batch(selected.len() + 1)?;
         let result = (|| {
             let record = &records[0];
-            let snapshot =
-                registry
-                    .snapshots()
-                    .copy_project(record.snapshot, record.owner, project)?;
+            let snapshot = registry.snapshots().copy_project_tracked(
+                record.snapshot,
+                record.owner,
+                project,
+                control,
+            )?;
             registry.prepared(record.id)?;
             let (_, payload) = registry
                 .snapshots()
                 .owned_payload(record.snapshot, record.owner)?;
             let root = ProjectRoot::open(&payload).map_err(|_| PlanError::UnsupportedProject)?;
             let report = root.inspect();
+            check_preparation(control)?;
             if !report.complete
                 || report
                     .intelligence
@@ -327,6 +332,7 @@ impl Plan {
                 return Err(PlanError::UnsupportedProject);
             }
             let detected = mutation::discover(&root);
+            check_preparation(control)?;
             if detected.source.incomplete || !detected.source.warnings.is_empty() {
                 return Err(PlanError::UnsupportedProject);
             }
@@ -340,7 +346,8 @@ impl Plan {
             if changes.len() != selected.len() {
                 return Err(PlanError::InvalidSelection);
             }
-            let mutants = prepare_mutants(registry, &snapshot, &records[1..], changes)?;
+            let mutants = prepare_mutants(registry, &snapshot, &records[1..], changes, control)?;
+            check_preparation(control)?;
             Ok(Self {
                 id,
                 fixture: Fixture::Python,
@@ -413,7 +420,7 @@ impl Plan {
             return Err(PlanError::SnapshotMismatch);
         }
         registry.prepared(baseline_record.id)?;
-        let mutants = prepare_mutants(registry, &snapshot, &records[1..], changes)?;
+        let mutants = prepare_mutants(registry, &snapshot, &records[1..], changes, None)?;
 
         Ok(Self {
             id,
@@ -465,17 +472,20 @@ fn prepare_mutants(
     snapshot: &snapshot::Snapshot,
     records: &[Record],
     changes: Vec<Mutation>,
+    control: Option<&Preparation>,
 ) -> Result<Vec<PlannedMutant>, PlanError> {
     records
         .iter()
         .zip(changes)
         .map(|(record, mutation)| {
+            check_preparation(control)?;
             let binding = mutation_binding(&snapshot.identity, &mutation)?;
             let (snapshot, changed_hash) = registry.snapshots().derive_mutant(
                 snapshot,
                 record.snapshot,
                 record.owner,
                 &mutation,
+                control,
             )?;
             registry.prepared(record.id)?;
             Ok(PlannedMutant {
@@ -545,6 +555,59 @@ fn clean_prepared(
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cancellation_at_mutant_boundaries_does_not_publish_a_plan() {
+        for threshold in [2, 3] {
+            let folder = tempfile::tempdir().unwrap();
+            let storage = tempfile::tempdir().unwrap();
+            let registry = Registry::open(storage.path()).unwrap();
+            let original = Fixture::Python.source().2;
+            std::fs::write(folder.path().join("subject.py"), original).unwrap();
+            let project = ProjectRoot::open(folder.path()).unwrap();
+            let selected = mutation::discover(&project)
+                .candidates
+                .into_iter()
+                .map(|value| value.id)
+                .collect::<Vec<_>>();
+            let snapshots = storage.path().join("snapshots");
+            let (cancel, requests) = tokio::sync::watch::channel(false);
+            let mut control = Preparation::new(requests);
+            control.check_hook = Some(Box::new(move || {
+                let completed = std::fs::read_dir(&snapshots)
+                    .unwrap()
+                    .flatten()
+                    .filter(|entry| entry.path().join("manifest.json").is_file())
+                    .count();
+                if completed == threshold {
+                    cancel.send_replace(true);
+                }
+            }));
+            let id = ResourceId::new();
+            let result =
+                crate::experiment::coordinator::Coordinator::prepare_imported_mutation_tracked(
+                    &registry,
+                    &project,
+                    unittest::Discovery::ProjectRoot,
+                    &selected,
+                    id,
+                    Some(&control),
+                );
+            assert!(matches!(
+                result,
+                Err(PlanError::Snapshot(SnapshotError::Cancelled))
+            ));
+            assert_eq!(
+                registry.experiment_state(id).unwrap(),
+                crate::experiment::lifecycle::State::Terminal
+            );
+            assert!(registry.pending().unwrap().is_empty());
+            assert_eq!(
+                std::fs::read_to_string(folder.path().join("subject.py")).unwrap(),
+                original
+            );
+        }
+    }
 
     #[test]
     fn prepares_imported_mutants_from_the_native_capability_snapshot() {

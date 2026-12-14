@@ -9,6 +9,7 @@ use havoc_core::{
     mutation_run::{MutationAuthorizations, Progress},
     project::ProjectRoot,
     safety::{AuthorizationState, ResourceId},
+    snapshot::Preparation,
     unittest::Discovery,
 };
 use serde::{Deserialize, Serialize};
@@ -24,6 +25,7 @@ pub(super) struct MutationLab {
     results: Option<Report>,
     approvals: MutationAuthorizations,
     progress: Option<watch::Receiver<Progress>>,
+    preparing: Option<ResourceId>,
 }
 
 impl MutationLab {
@@ -61,6 +63,7 @@ impl MutationLab {
             progress: self.progress.as_ref().map(|receiver| *receiver.borrow()),
             result: self.results.clone(),
             recovery_pending,
+            preparing: self.preparing,
         })
     }
 }
@@ -73,6 +76,8 @@ pub struct MutationView {
     progress: Option<Progress>,
     result: Option<Report>,
     recovery_pending: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    preparing: Option<ResourceId>,
 }
 
 #[derive(Serialize)]
@@ -140,6 +145,16 @@ pub async fn prepare_mutation(
                 .map_err(|_| "Select a local Python project.")
         })
         .transpose()?;
+    if let (Some(scope), Some(discovery)) = (&scope, request.unittest) {
+        return prepare_imported_job(
+            &state,
+            project.inner().clone(),
+            Arc::clone(scope),
+            discovery,
+            request.selected,
+        )
+        .await;
+    }
     let mut lab = state.inner.lock().await;
     if state.exiting.load(Ordering::Acquire)
         || lab.active.is_some()
@@ -162,22 +177,13 @@ pub async fn prepare_mutation(
         .map_err(|error| error.to_string())?;
     let previous = lab.mutations.prepared.take();
     lab.mutations.project = None;
-    let prepared_scope = scope.clone();
     let result = async_runtime::spawn_blocking(move || {
         if let Some(previous) = previous {
             Coordinator::discard_prepared(&registry, previous.id(), || {
                 previous.discard(&registry)
             })?;
         }
-        match (prepared_scope, request.unittest) {
-            (Some(project), Some(discovery)) => Coordinator::prepare_imported_mutation(
-                &registry,
-                &project,
-                discovery,
-                &request.selected,
-            ),
-            _ => Coordinator::prepare_mutation(&registry, request.fixture, &request.selected),
-        }
+        Coordinator::prepare_mutation(&registry, request.fixture, &request.selected)
     })
     .await;
     match result {
@@ -199,6 +205,100 @@ pub async fn prepare_mutation(
         }
     }
     lab.mutations.view(lab.recovery_pending)
+}
+
+async fn prepare_imported_job(
+    state: &IsolationState,
+    project: crate::project::ProjectState,
+    scope: Arc<ProjectRoot>,
+    discovery: Discovery,
+    selected: Vec<String>,
+) -> Result<MutationView, String> {
+    let mut lab = state.inner.lock().await;
+    if state.exiting.load(Ordering::Acquire)
+        || lab.active.is_some()
+        || lab.recovery_pending
+        || lab.prepared.is_some()
+        || lab.runtime.prepared.is_some()
+        || lab.mutations.prepared.is_some()
+    {
+        return Err(BUSY.into());
+    }
+    let registry = lab
+        .registry
+        .clone()
+        .ok_or("Check Docker and recover resources in the Safety Lab first.")?;
+    let id = ResourceId::new();
+    let (cancel, requests) = watch::channel(false);
+    let (complete, done) = watch::channel(false);
+    lab.active = Some(Active {
+        plan: id,
+        kind: ActiveKind::MutationPreparation,
+        cancel,
+        done,
+    });
+    lab.mutations.preparing = Some(id);
+    lab.mutations.results = None;
+    let inner = Arc::clone(&state.inner);
+    drop(lab);
+    async_runtime::spawn(async move {
+        let result = async {
+            Docker::open(&registry)
+                .map_err(|error| error.to_string())?
+                .mutation_runtime(Fixture::Python)
+                .await
+                .map_err(|error| error.to_string())?;
+            let storage = Arc::clone(&registry);
+            let source = Arc::clone(&scope);
+            let control = Preparation::new(requests.clone());
+            async_runtime::spawn_blocking(move || {
+                Coordinator::prepare_imported_mutation_tracked(
+                    &storage,
+                    &source,
+                    discovery,
+                    &selected,
+                    id,
+                    Some(&control),
+                )
+                .map_err(|error| error.to_string())
+            })
+            .await
+            .map_err(|_| "Mutation preparation was interrupted.".to_owned())?
+        }
+        .await;
+        let mut lab = inner.lock().await;
+        lab.active = None;
+        lab.mutations.preparing = None;
+        let result = match result {
+            Ok(plan)
+                if *requests.borrow()
+                    || !project
+                        .selected_local()
+                        .is_ok_and(|current| Arc::ptr_eq(&current, &scope)) =>
+            {
+                Coordinator::discard_prepared(&registry, id, || plan.discard(&registry))
+                    .map_err(|error| error.to_string())
+                    .and(Err(
+                        "Mutation preparation was cancelled or the project changed.".into(),
+                    ))
+            }
+            Ok(plan) => {
+                lab.mutations.project = Some(scope);
+                lab.mutations.prepared = Some(plan);
+                Ok(())
+            }
+            Err(error) => Err(error),
+        };
+        if result.is_err() {
+            lab.recovery_pending = registry
+                .pending()
+                .map_or(true, |records| !records.is_empty());
+        }
+        complete.send_replace(true);
+        result.and_then(|()| lab.mutations.view(lab.recovery_pending))
+    })
+    .await
+    .map_err(|_| "Mutation preparation was interrupted.".to_owned())?
 }
 
 #[tauri::command]
@@ -342,7 +442,12 @@ pub async fn cancel_mutation(
     let active = lab
         .active
         .as_ref()
-        .filter(|active| active.kind == ActiveKind::Mutation && active.plan == request.id)
+        .filter(|active| {
+            matches!(
+                active.kind,
+                ActiveKind::Mutation | ActiveKind::MutationPreparation
+            ) && active.plan == request.id
+        })
         .ok_or(STALE)?;
     active.cancel.send_replace(true);
     lab.mutations.view(lab.recovery_pending)

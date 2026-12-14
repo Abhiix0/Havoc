@@ -62,6 +62,7 @@ interface Report {
   cleanupVerified: boolean;
 }
 export interface MutationView {
+  preparing?: string;
   plan: Plan | null;
   authorization: "required" | "approved" | "expired" | "consumed";
   progress: { baselineFinished: boolean; finished: number; total: number } | null;
@@ -109,11 +110,12 @@ const report = record<Report>({
   stop: nullable(oneOf("baselineFailed", "cancelled", "deadline", "authorization", "preparation", "cleanup")), cleanupVerified: boolean,
 });
 const progress = record<NonNullable<MutationView["progress"]>>({ baselineFinished: boolean, finished: uint, total: uint });
-const view = record<MutationView>({
+const view = record<Omit<MutationView, "preparing">>({
   plan: nullable(plan), authorization: oneOf("required", "approved", "expired", "consumed"),
   progress: nullable(progress), result: nullable(report), recoveryPending: boolean,
 });
 export const isMutationView: Check<MutationView> = (value): value is MutationView => view(value)
+  && (!("preparing" in value) || id(value.preparing))
   && (!value.progress || Boolean(value.plan && value.progress.total === value.plan.mutants.length
     && value.progress.finished <= value.progress.total))
   && (!value.result || value.result.score.denominator === value.result.score.counts.killed + value.result.score.counts.survived);
