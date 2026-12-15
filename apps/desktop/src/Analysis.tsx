@@ -8,105 +8,345 @@ import { discoverProjectMutations, readSource } from "./ipc";
 import { operators, type Discovery, type Mutation } from "./mutationContract";
 import "./analysis.css";
 
-export function Diff({edit}:{edit:Mutation}) {
-  return <div className="stack">
-    <h2>{edit.path} · {edit.location.line}:{edit.location.column}</h2>
-    <div className="diff"><pre>− {edit.original}</pre><pre>+ {edit.replacement}</pre></div>
-    <Facts values={{Operator:words(edit.operator),Mutation:<code>{edit.id}</code>,"Source SHA-256":<code>{edit.sourceHash}</code>}}/>
-  </div>;
+export function Diff({ edit }: { edit: Mutation }) {
+  return (
+    <div className="stack">
+      <h2>
+        {edit.path} · {edit.location.line}:{edit.location.column}
+      </h2>
+      <div className="diff">
+        <pre>− {edit.original}</pre>
+        <pre>+ {edit.replacement}</pre>
+      </div>
+      <Facts
+        values={{
+          Operator: words(edit.operator),
+          Mutation: <code>{edit.id}</code>,
+          "Source SHA-256": <code>{edit.sourceHash}</code>,
+        }}
+      />
+    </div>
+  );
 }
 
-function syntax(line:string) {
-  const tokens=line.split(/(#.*|\/\/.*|"[^"]*"|'[^']*'|\b(?:def|class|const|function|let|return|export|async|await|import|from|if|else|elif|for|in|while|try|except|throw|true|false|True|False|None|assert|\d+)\b)/g);
-  return tokens.map((token,i)=>i%2?<span key={i} className={/^(#|\/\/)/.test(token)?"muted":/^["'0-9]/.test(token)?"attention":"recovery"}>{token}</span>:token);
+function syntax(line: string) {
+  const tokens = line.split(
+    /(#.*|\/\/.*|"[^"]*"|'[^']*'|\b(?:def|class|const|function|let|return|export|async|await|import|from|if|else|elif|for|in|while|try|except|throw|true|false|True|False|None|assert|\d+)\b)/g,
+  );
+  return tokens.map((token, i) =>
+    i % 2 ? (
+      <span
+        key={i}
+        className={/^(#|\/\/)/.test(token) ? "muted" : /^["'0-9]/.test(token) ? "attention" : "recovery"}
+      >
+        {token}
+      </span>
+    ) : (
+      token
+    ),
+  );
 }
-export function Source({project,path,scan,open}:{project:ProjectReport;path:string;scan?:Discovery;open:OpenTab}) {
-  const [data,setData]=useState<Awaited<ReturnType<typeof readSource>>>();
-  const [query,search]=useState("");
-  const [note,notify]=useState("");
-  useEffect(()=>{
-    let live=true;
-    setData(undefined);
-    void readSource(project.projectId??"",path).then(data=>{if(live)setData(data);},()=>{if(live)setData(null);});
-    return ()=>{live=false;};
-  },[project,path]);
-  const edits=scan?.candidates.filter(m=>m.path===path)??[];
-  if(!data)return <Empty>{data===null?"Preview unavailable. Only parsed, eligible Python, JavaScript, TypeScript and TSX sources up to 128 KiB are available.":"Loading read-only source…"}</Empty>;
-  const lines=data.content.split("\n");
-  const visible=lines.slice(0,5000).map((line,i)=>({line,n:i+1})).filter(({line})=>line.toLowerCase().includes(query.toLowerCase()));
-  return <div className="stack"><h2>{path}</h2>
-    <div className="row"><input type="search" placeholder="Find in source" aria-label="Find in source" value={query} onChange={e=>search(e.target.value)}/>
-      <button onClick={()=>void navigator.clipboard.writeText(data.content).then(()=>notify("Copied"),()=>notify("Copy unavailable"))}>Copy source</button>
-      <small>{visible.length} lines · {data.file.bytes} bytes · Read only {note}</small></div>
-    {lines.length>5000&&<p className="attention">Preview and search truncated to 5,000 lines. Copy includes the full loaded source.</p>}
-    {edits.some(m=>m.sourceHash!==data.file.sha256)&&<p className="attention">Discovery is stale. Rediscover to refresh markers.</p>}
-    <div className="source">{visible.map(({line,n})=><div key={n}><span className="gutter">{n}</span>
-      <code>{syntax(line)}</code>{edits.filter(m=>m.sourceHash===data.file.sha256&&m.location.line===n).map(m=>
-        <button key={m.id} onClick={()=>open({type:"Diff",edit:m})}>{words(m.operator)} · {m.location.column}</button>)}</div>)}</div>
-    {!visible.length&&<Empty>No matching lines.</Empty>}
-  </div>;
-}
-
-export const sections=["Intelligence","Source","Test Candidates","Mutations"] as const;
-export type Section=typeof sections[number];
-export function Analysis({project,section,choose,scan,discovered,selected,select,open,transfer,inspect,locked}:{
-  project:ProjectReport; section:Section;choose:(value:Section)=>void;scan?:Discovery;discovered:(value?:Discovery)=>void;
-  selected:Mutation[];select:(value:Mutation[])=>void;open:OpenTab;transfer:()=>void;inspect:(node:ReactNode)=>void;locked:boolean;
+export function Source({
+  project,
+  path,
+  scan,
+  open,
+}: {
+  project: ProjectReport;
+  path: string;
+  scan?: Discovery;
+  open: OpenTab;
 }) {
-  const [busy,wait]=useState(false);
-  const [error,fail]=useState(false);
-  const [filter,filterBy]=useState("");
-  const [query,search]=useState("");
-  const [source,find]=useState("");
-  const tests=project.intelligence.candidates.filter(c=>c.kind==="test");
-  const files=project.entries.filter(e=>e.kind==="file"&&/\.(py|[cm]?[jt]s|[jt]sx)$/i.test(e.path)&&e.path.toLowerCase().includes(source.toLowerCase()));
-  const visible=scan?.candidates.filter(m=>(!filter||m.operator===filter)&&[m.path,m.id,m.original,m.replacement].join(" ").toLowerCase().includes(query.toLowerCase()))??[];
-  const ids=new Set(selected.map(m=>m.id));
-  const selectable=visible.filter(m=>m.language==="python"&&!ids.has(m.id));
-  const live=useRef(true);
-  useEffect(()=>()=>{live.current=false;},[]);
-  async function discover(){
-    discovered(); wait(true); fail(false);
-    try { const value=await discoverProjectMutations(); if(!live.current)return; if(value) discovered(value); else fail(true); }
-    catch {fail(true);}
-    finally {wait(false);}
+  const [data, setData] = useState<Awaited<ReturnType<typeof readSource>>>();
+  const [query, search] = useState("");
+  const [note, notify] = useState("");
+  useEffect(() => {
+    let live = true;
+    setData(undefined);
+    void readSource(project.projectId ?? "", path).then(
+      (data) => {
+        if (live) setData(data);
+      },
+      () => {
+        if (live) setData(null);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [project, path]);
+  const edits = scan?.candidates.filter((m) => m.path === path) ?? [];
+  if (!data)
+    return (
+      <Empty>
+        {data === null
+          ? "Preview unavailable. Only parsed, eligible Python, JavaScript, TypeScript and TSX sources up to 128 KiB are available."
+          : "Loading read-only source…"}
+      </Empty>
+    );
+  const lines = data.content.split("\n");
+  const visible = lines
+    .slice(0, 5000)
+    .map((line, i) => ({ line, n: i + 1 }))
+    .filter(({ line }) => line.toLowerCase().includes(query.toLowerCase()));
+  return (
+    <div className="stack">
+      <h2>{path}</h2>
+      <div className="row">
+        <input
+          type="search"
+          placeholder="Find in source"
+          aria-label="Find in source"
+          value={query}
+          onChange={(e) => search(e.target.value)}
+        />
+        <button
+          onClick={() =>
+            void navigator.clipboard.writeText(data.content).then(
+              () => notify("Copied"),
+              () => notify("Copy unavailable"),
+            )
+          }
+        >
+          Copy source
+        </button>
+        <small>
+          {visible.length} lines · {data.file.bytes} bytes · Read only {note}
+        </small>
+      </div>
+      {lines.length > 5000 && (
+        <p className="attention">
+          Preview and search truncated to 5,000 lines. Copy includes the full loaded source.
+        </p>
+      )}
+      {edits.some((m) => m.sourceHash !== data.file.sha256) && (
+        <p className="attention">Discovery is stale. Rediscover to refresh markers.</p>
+      )}
+      <div className="source">
+        {visible.map(({ line, n }) => (
+          <div key={n}>
+            <span className="gutter">{n}</span>
+            <code>{syntax(line)}</code>
+            {edits
+              .filter((m) => m.sourceHash === data.file.sha256 && m.location.line === n)
+              .map((m) => (
+                <button key={m.id} onClick={() => open({ type: "Diff", edit: m })}>
+                  {words(m.operator)} · {m.location.column}
+                </button>
+              ))}
+          </div>
+        ))}
+      </div>
+      {!visible.length && <Empty>No matching lines.</Empty>}
+    </div>
+  );
+}
+
+export const sections = ["Intelligence", "Source", "Test Candidates", "Mutations"] as const;
+export type Section = (typeof sections)[number];
+export function Analysis({
+  project,
+  section,
+  choose,
+  scan,
+  discovered,
+  selected,
+  select,
+  open,
+  transfer,
+  inspect,
+  locked,
+}: {
+  project: ProjectReport;
+  section: Section;
+  choose: (value: Section) => void;
+  scan?: Discovery;
+  discovered: (value?: Discovery) => void;
+  selected: Mutation[];
+  select: (value: Mutation[]) => void;
+  open: OpenTab;
+  transfer: () => void;
+  inspect: (node: ReactNode) => void;
+  locked: boolean;
+}) {
+  const [busy, wait] = useState(false);
+  const [error, fail] = useState(false);
+  const [filter, filterBy] = useState("");
+  const [query, search] = useState("");
+  const [source, find] = useState("");
+  const tests = project.intelligence.candidates.filter((c) => c.kind === "test");
+  const files = project.entries.filter(
+    (e) =>
+      e.kind === "file" &&
+      /\.(py|[cm]?[jt]s|[jt]sx)$/i.test(e.path) &&
+      e.path.toLowerCase().includes(source.toLowerCase()),
+  );
+  const visible =
+    scan?.candidates.filter(
+      (m) =>
+        (!filter || m.operator === filter) &&
+        [m.path, m.id, m.original, m.replacement].join(" ").toLowerCase().includes(query.toLowerCase()),
+    ) ?? [];
+  const ids = new Set(selected.map((m) => m.id));
+  const selectable = visible.filter((m) => m.language === "python" && !ids.has(m.id));
+  const live = useRef(true);
+  useEffect(
+    () => () => {
+      live.current = false;
+    },
+    [],
+  );
+  async function discover() {
+    discovered();
+    wait(true);
+    fail(false);
+    try {
+      const value = await discoverProjectMutations();
+      if (!live.current) return;
+      if (value) discovered(value);
+      else fail(true);
+    } catch {
+      fail(true);
+    } finally {
+      wait(false);
+    }
   }
-  return <div className="stack">
-    <Choices label="Analysis sections" items={sections} value={section} onChange={choose}/>
-    {section==="Intelligence"&&<><Capabilities project={project}/><ProjectIntelligence report={project}/></>}
-    {section==="Source"&&<>
-      <input type="search" aria-label="Filter source files" placeholder="Filter source files" value={source} onChange={e=>find(e.target.value)}/>
-      {files.map(file=><button className="file quiet" key={file.path} onClick={()=>open({type:"Source",path:file.path})}>{file.path}</button>)}
-      {!files.length&&<Empty>No matching supported file names in the scanned tree.</Empty>}</>}
-    {section==="Test Candidates"&&<>
-      <p>Detection is unverified. Only dependency-free Python unittest with test_*.py at the root or in tests/ can be prepared for Linux containers with external networking disabled.</p>
-      {!tests.length&&<Empty>No candidate detected.</Empty>}
-      {tests.map((c,i)=><Panel key={i} title={c.name+" · "+c.confidence}>{c.evidence.map((e,j)=><p key={j}><code>{e.path}</code> · {e.detail}</p>)}</Panel>)}</>}
-    {section==="Mutations"&&<>
-      <div className="row"><button className="primary" disabled={busy||locked} onClick={()=>void discover()}>Discover project mutations</button>
-        <span>{selected.length} / 6 selected</span>
-        <button disabled={locked||!selected.length||!scan||scan.source.incomplete||!!scan.source.warnings.length} onClick={transfer}>Configure Experiment</button></div>
-      <small>Only Python candidates can transfer to imported unittest experiments. Source files stay unchanged.</small>
-      {busy&&<progress aria-label="Parsing eligible project sources"/>}
-      {error&&<p role="alert">Discovery unavailable. Refresh the project and retry.</p>}
-      {scan&&<>
-        <p>{scan.source.files.length} files parsed · {scan.candidates.length} candidates {scan.truncated&&"· Candidate list truncated"}</p>
-        {scan.source.incomplete&&<p className="attention">Incomplete source discovery. Preparation unavailable.</p>}
-        {scan.source.warnings.map((w,i)=><p key={i} className="attention">{w.path} · {w.issue.kind==="parse"?w.issue.detail.kind:w.issue.kind}</p>)}
-        <div className="row"><input type="search" aria-label="Find mutations" placeholder="Path, ID or expression" value={query} onChange={e=>search(e.target.value)}/>
-          <select aria-label="Operator" value={filter} onChange={e=>filterBy(e.target.value)}><option value="">All operators</option>
-            {operators.map(o=><option key={o} value={o}>{words(o)}</option>)}</select>
-          <button disabled={locked||!selectable.length||selected.length>=6} onClick={()=>select([...selected,...selectable].slice(0,6))}>Select visible (up to 6)</button>
-          <button disabled={locked||!selected.length} onClick={()=>select([])}>Clear</button></div>
-        {!visible.length&&<Empty>No matching candidates.</Empty>}
-        {visible.map(edit=><div key={edit.id} className="row candidate">
-          <input type="checkbox" aria-label={"Select "+edit.id} checked={ids.has(edit.id)} disabled={locked||edit.language!=="python"||(!ids.has(edit.id)&&selected.length>=6)}
-            onChange={e=>select(e.target.checked?[...selected,edit]:selected.filter(m=>m.id!==edit.id))}/>
-          <button className="quiet file" onClick={()=>inspect(<Diff edit={edit}/>)}>
-            {edit.path}:{edit.location.line}:{edit.location.column} · {words(edit.operator)}
-            <code>{edit.original} → {edit.replacement}</code></button>
-          <button onClick={()=>open({type:"Diff",edit})}>View diff</button></div>)}
-      </>}
-    </>}
-  </div>;
+  return (
+    <div className="stack">
+      <Choices label="Analysis sections" items={sections} value={section} onChange={choose} />
+      {section === "Intelligence" && (
+        <>
+          <Capabilities project={project} />
+          <ProjectIntelligence report={project} />
+        </>
+      )}
+      {section === "Source" && (
+        <>
+          <input
+            type="search"
+            aria-label="Filter source files"
+            placeholder="Filter source files"
+            value={source}
+            onChange={(e) => find(e.target.value)}
+          />
+          {files.map((file) => (
+            <button
+              className="file quiet"
+              key={file.path}
+              onClick={() => open({ type: "Source", path: file.path })}
+            >
+              {file.path}
+            </button>
+          ))}
+          {!files.length && <Empty>No matching supported file names in the scanned tree.</Empty>}
+        </>
+      )}
+      {section === "Test Candidates" && (
+        <>
+          <p>
+            Detection is unverified. Only dependency-free Python unittest with test_*.py at the root or in
+            tests/ can be prepared for Linux containers with external networking disabled.
+          </p>
+          {!tests.length && <Empty>No candidate detected.</Empty>}
+          {tests.map((c, i) => (
+            <Panel key={i} title={c.name + " · " + c.confidence}>
+              {c.evidence.map((e, j) => (
+                <p key={j}>
+                  <code>{e.path}</code> · {e.detail}
+                </p>
+              ))}
+            </Panel>
+          ))}
+        </>
+      )}
+      {section === "Mutations" && (
+        <>
+          <div className="row">
+            <button className="primary" disabled={busy || locked} onClick={() => void discover()}>
+              Discover project mutations
+            </button>
+            <span>{selected.length} / 6 selected</span>
+            <button
+              disabled={
+                locked || !selected.length || !scan || scan.source.incomplete || !!scan.source.warnings.length
+              }
+              onClick={transfer}
+            >
+              Configure Experiment
+            </button>
+          </div>
+          <small>
+            Only Python candidates can transfer to imported unittest experiments. Source files stay unchanged.
+          </small>
+          {busy && <progress aria-label="Parsing eligible project sources" />}
+          {error && <p role="alert">Discovery unavailable. Refresh the project and retry.</p>}
+          {scan && (
+            <>
+              <p>
+                {scan.source.files.length} files parsed · {scan.candidates.length} candidates{" "}
+                {scan.truncated && "· Candidate list truncated"}
+              </p>
+              {scan.source.incomplete && (
+                <p className="attention">Incomplete source discovery. Preparation unavailable.</p>
+              )}
+              {scan.source.warnings.map((w, i) => (
+                <p key={i} className="attention">
+                  {w.path} · {w.issue.kind === "parse" ? w.issue.detail.kind : w.issue.kind}
+                </p>
+              ))}
+              <div className="row">
+                <input
+                  type="search"
+                  aria-label="Find mutations"
+                  placeholder="Path, ID or expression"
+                  value={query}
+                  onChange={(e) => search(e.target.value)}
+                />
+                <select aria-label="Operator" value={filter} onChange={(e) => filterBy(e.target.value)}>
+                  <option value="">All operators</option>
+                  {operators.map((o) => (
+                    <option key={o} value={o}>
+                      {words(o)}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  disabled={locked || !selectable.length || selected.length >= 6}
+                  onClick={() => select([...selected, ...selectable].slice(0, 6))}
+                >
+                  Select visible (up to 6)
+                </button>
+                <button disabled={locked || !selected.length} onClick={() => select([])}>
+                  Clear
+                </button>
+              </div>
+              {!visible.length && <Empty>No matching candidates.</Empty>}
+              {visible.map((edit) => (
+                <div key={edit.id} className="row candidate">
+                  <input
+                    type="checkbox"
+                    aria-label={"Select " + edit.id}
+                    checked={ids.has(edit.id)}
+                    disabled={
+                      locked || edit.language !== "python" || (!ids.has(edit.id) && selected.length >= 6)
+                    }
+                    onChange={(e) =>
+                      select(e.target.checked ? [...selected, edit] : selected.filter((m) => m.id !== edit.id))
+                    }
+                  />
+                  <button className="quiet file" onClick={() => inspect(<Diff edit={edit} />)}>
+                    {edit.path}:{edit.location.line}:{edit.location.column} · {words(edit.operator)}
+                    <code>
+                      {edit.original} → {edit.replacement}
+                    </code>
+                  </button>
+                  <button onClick={() => open({ type: "Diff", edit })}>View diff</button>
+                </div>
+              ))}
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
 }

@@ -1,13 +1,65 @@
-.diff { display:grid; grid-template-columns:1fr 1fr; gap:8px }
-.diff pre { padding:12px; min-width:0; color:var(--failure); background:var(--void); border-left:2px solid }
-.diff pre+pre { color:var(--positive) }
-@container (max-width:640px) { .diff { grid-template-columns:1fr } }
-aside .diff { grid-template-columns:1fr }
-.candidate { padding-block:8px; border-bottom:var(--line) }
-.file { text-align:left; flex:1; min-width:120px }
-.file code { display:block }
-.source { overflow:auto; background:var(--void); padding-block:12px }
-.source>div { display:flex; min-height:22px; align-items:baseline; width:max-content }
-.source code { font-size:var(--source-size,13px); white-space:pre; tab-size:4 }
-.gutter { font:12px var(--mono); text-align:right; width:64px; padding-right:16px; user-select:none; color:var(--ash) }
-.source button { margin-left:16px; padding:0 8px; min-height:20px; font-size:11px }
+.diff {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.diff pre {
+  padding: 12px;
+  min-width: 0;
+  color: var(--failure);
+  background: var(--void);
+  border-left: 2px solid;
+}
+.diff pre + pre {
+  color: var(--positive);
+}
+@container (max-width:640px) {
+  .diff {
+    grid-template-columns: 1fr;
+  }
+}
+aside .diff {
+  grid-template-columns: 1fr;
+}
+.candidate {
+  padding-block: 8px;
+  border-bottom: var(--line);
+}
+.file {
+  text-align: left;
+  flex: 1;
+  min-width: 120px;
+}
+.file code {
+  display: block;
+}
+.source {
+  overflow: auto;
+  background: var(--void);
+  padding-block: 12px;
+}
+.source > div {
+  display: flex;
+  min-height: 22px;
+  align-items: baseline;
+  width: max-content;
+}
+.source code {
+  font-size: var(--source-size, 13px);
+  white-space: pre;
+  tab-size: 4;
+}
+.gutter {
+  font: 12px var(--mono);
+  text-align: right;
+  width: 64px;
+  padding-right: 16px;
+  user-select: none;
+  color: var(--ash);
+}
+.source button {
+  margin-left: 16px;
+  padding: 0 8px;
+  min-height: 20px;
+  font-size: 11px;
+}

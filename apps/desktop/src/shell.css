@@ -1,49 +1,448 @@
-.ide { display:flex; flex-direction:column; overflow:hidden }
-.top,footer,.body,.tabs,.tabs span,.dockTitle { display:flex; align-items:center }
-.top { height:40px; padding:0 12px 0 0; border-bottom:var(--line); gap:4px }
-.crumb { color:var(--ash); border-left:var(--line); padding-left:16px; margin-right:auto; white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
-.top button,nav button,.dockTitle button { display:grid; place-items:center; padding:4px 8px; flex:none }
-.top button:first-child { padding-inline:12px 16px }
-.top .primary { padding-inline:12px; margin-left:8px }
-.body { flex:1; min-height:0; align-items:stretch }
-nav { width:48px; flex:none; display:flex; flex-direction:column; padding:8px 4px; gap:4px; border-right:var(--line) }
-nav button,.dockTitle button,.tabs button,footer button { border:0; color:var(--ash); background:transparent }
-nav button { height:40px }
-nav button:last-child { margin-top:auto }
-nav [aria-current=page] { box-shadow:inset 2px 0 var(--glacier) }
-aside { flex:none; background:var(--carbon); overflow:auto }
-.dockTitle { position:sticky; top:0; background:var(--carbon); height:36px; padding:0 8px 0 16px; border-bottom:var(--line); z-index:1 }
-.dockTitle h2 { font-size:12px; font-weight:600; color:var(--frost) }
-.tools { padding:12px; gap:4px }
-.tools button { font-size:12px; padding-inline:6px }
-.tree { padding:0 8px 12px }
-.tree details>div { padding-left:12px; border-left:var(--line); margin-left:10px }
-.tree button,.tree summary { display:block; width:100%; font-size:12px; min-height:26px; padding:4px 8px; text-align:left; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; border:0 }
-.tree summary::before { content:"›"; display:inline-block; width:16px; color:var(--ash) }
-.tree details[open]>summary::before { content:"⌄" }
-.tree button { color:var(--frost); padding-left:24px }
-.tree button::before { content:"◇"; color:var(--ash); margin-right:8px }
-.center { display:flex; flex-direction:column; min-width:0; flex:1; background:var(--carbon); container-type:inline-size }
-.tabs { height:36px; flex:none; background:var(--void); border-bottom:var(--line); overflow-x:auto; scrollbar-width:thin }
-.tabs button { height:100%; min-height:28px; white-space:nowrap; padding:0 10px; border-right:var(--line); border-radius:0; font-size:12px; flex:none }
-.tabs span { height:100% }
-.tabs button[aria-pressed=true] { color:var(--glacier); box-shadow:inset 0 -2px; background:var(--graphite) }
-main { flex:1; overflow:auto; min-height:0; padding:20px 24px }
-main>h1 { margin-bottom:16px }
-.inset { padding:16px }
-.bottom { max-height:45%; background:var(--void); overflow:auto; flex:none }
-.bottom>.row { justify-content:space-between; border-bottom:var(--line) }
-.diagnostics { font:12px/1.7 var(--mono); padding:12px 20px; overflow-wrap:anywhere }
-footer { height:24px; border-top:var(--line); background:var(--graphite); overflow:hidden; font-size:11px }
-footer button { font-size:11px; padding:0 12px; min-height:22px; border-radius:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-footer button:first-child { margin-right:auto; color:var(--frost) }
-@container (max-width:660px) { main { padding:16px 20px } .tabs button { padding-inline:7px } }
-.welcome { margin:clamp(16px,10vh,112px) auto 0; max-width:760px; gap:16px }
-.welcome h1 .brand { font-size:48px; letter-spacing:-1px; gap:16px }
-.tagline { color:var(--frost); font-size:16px; margin-bottom:12px }
-.welcomeGrid { display:grid; grid-template-columns:1fr 1fr; gap:32px; margin-top:20px; border-top:var(--line); padding-top:24px }
-.recent { display:grid; text-align:left; padding:4px 0; color:var(--frost) }
-.recent small { white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
-@container (max-width:600px) { .welcomeGrid { grid-template-columns:1fr } }
-.finding { text-align:left; min-height:68px; padding:12px 16px; border:var(--line) } .finding[aria-pressed=true] {border-left:3px solid var(--glacier)}
-.history {table-layout:fixed;font-size:12px} .history button {font-size:12px;text-align:left;padding:0} .history th:first-child {width:34%} .history th:last-child {width:26%}
+.ide {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.top,
+footer,
+.body,
+.tabs,
+.tabs span,
+.dockTitle {
+  display: flex;
+  align-items: center;
+}
+.top {
+  height: 40px;
+  padding: 0 12px 0 0;
+  border-bottom: var(--line);
+  gap: 4px;
+}
+.crumb {
+  color: var(--ash);
+  border-left: var(--line);
+  padding-left: 16px;
+  margin-right: auto;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.top button,
+nav button,
+.dockTitle button {
+  display: grid;
+  place-items: center;
+  padding: 4px 8px;
+  flex: none;
+}
+.top button:first-child {
+  padding-inline: 12px 16px;
+}
+.top .primary {
+  padding-inline: 12px;
+  margin-left: 8px;
+}
+.body {
+  flex: 1;
+  min-height: 0;
+  align-items: stretch;
+}
+nav {
+  width: 48px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  padding: 8px 4px;
+  gap: 4px;
+  border-right: var(--line);
+}
+nav button,
+.dockTitle button,
+.tabs button,
+footer button {
+  border: 0;
+  color: var(--ash);
+  background: transparent;
+}
+nav button {
+  height: 40px;
+}
+nav button:last-child {
+  margin-top: auto;
+}
+nav [aria-current="page"] {
+  box-shadow: inset 2px 0 var(--glacier);
+}
+aside {
+  flex: none;
+  background: var(--carbon);
+  overflow: auto;
+}
+.dockTitle {
+  position: sticky;
+  top: 0;
+  background: var(--carbon);
+  height: 36px;
+  padding: 0 8px 0 16px;
+  border-bottom: var(--line);
+  z-index: 1;
+}
+.dockTitle h2 {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--frost);
+}
+.tools {
+  padding: 12px;
+  gap: 4px;
+}
+.tools button {
+  font-size: 12px;
+  padding-inline: 6px;
+}
+.tree {
+  padding: 0 8px 12px;
+}
+.tree details > div {
+  padding-left: 12px;
+  border-left: var(--line);
+  margin-left: 10px;
+}
+.tree button,
+.tree summary {
+  display: block;
+  width: 100%;
+  font-size: 12px;
+  min-height: 26px;
+  padding: 4px 8px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border: 0;
+}
+.tree summary::before {
+  content: "›";
+  display: inline-block;
+  width: 16px;
+  color: var(--ash);
+}
+.tree details[open] > summary::before {
+  content: "⌄";
+}
+.tree button {
+  color: var(--frost);
+  padding-left: 24px;
+}
+.tree button::before {
+  content: "◇";
+  color: var(--ash);
+  margin-right: 8px;
+}
+.center {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  background: var(--carbon);
+  container-type: inline-size;
+}
+.tabs {
+  height: 36px;
+  flex: none;
+  background: var(--void);
+  border-bottom: var(--line);
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.tabs button {
+  height: 100%;
+  min-height: 28px;
+  white-space: nowrap;
+  padding: 0 10px;
+  border-right: var(--line);
+  border-radius: 0;
+  font-size: 12px;
+  flex: none;
+}
+.tabs span {
+  height: 100%;
+}
+.tabs button[aria-pressed="true"] {
+  color: var(--glacier);
+  box-shadow: inset 0 -2px;
+  background: var(--graphite);
+}
+main {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+  padding: 20px 24px;
+}
+main > h1 {
+  margin-bottom: 16px;
+}
+.inset {
+  padding: 16px;
+}
+.bottom {
+  max-height: 45%;
+  background: var(--void);
+  overflow: auto;
+  flex: none;
+}
+.bottom > .row {
+  justify-content: space-between;
+  border-bottom: var(--line);
+}
+.diagnostics {
+  font: 12px/1.7 var(--mono);
+  padding: 12px 20px;
+  overflow-wrap: anywhere;
+}
+footer {
+  height: 24px;
+  border-top: var(--line);
+  background: var(--graphite);
+  overflow: hidden;
+  font-size: 11px;
+}
+footer button {
+  font-size: 11px;
+  padding: 0 12px;
+  min-height: 22px;
+  border-radius: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+footer button:first-child {
+  margin-right: auto;
+  color: var(--frost);
+}
+@container (max-width:660px) {
+  main {
+    padding: 16px 20px;
+  }
+  .tabs button {
+    padding-inline: 7px;
+  }
+}
+.welcome {
+  margin: clamp(16px, 10vh, 112px) auto 0;
+  max-width: 760px;
+  gap: 16px;
+}
+.welcome h1 .brand {
+  font-size: 48px;
+  letter-spacing: -1px;
+  gap: 16px;
+}
+.tagline {
+  color: var(--frost);
+  font-size: 16px;
+  margin-bottom: 12px;
+}
+.welcomeGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 32px;
+  margin-top: 20px;
+  border-top: var(--line);
+  padding-top: 24px;
+}
+.recent {
+  display: grid;
+  text-align: left;
+  padding: 4px 0;
+  color: var(--frost);
+}
+.recent small {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+@container (max-width:600px) {
+  .welcomeGrid {
+    grid-template-columns: 1fr;
+  }
+}
+.finding {
+  text-align: left;
+  min-height: 68px;
+  padding: 12px 16px;
+  border: var(--line);
+}
+.finding[aria-pressed="true"] {
+  border-left: 3px solid var(--glacier);
+}
+.history {
+  table-layout: fixed;
+  font-size: 12px;
+}
+.history button {
+  font-size: 12px;
+  text-align: left;
+  padding: 0;
+}
+.history th:first-child {
+  width: 34%;
+}
+.history th:last-child {
+  width: 26%;
+}
+.history td {
+  padding: 4px 8px;
+  height: 40px;
+}
+.history td button {
+  color: var(--frost);
+  text-align: left;
+  width: 100%;
+}
+.history td:first-child button:hover {
+  color: var(--glacier);
+}
+.history td:nth-child(3) {
+  font-size: 12px;
+}
+.history tr[aria-selected="true"] {
+  box-shadow: inset 2px 0 var(--glacier);
+}
+aside .facts > div {
+  grid-template-columns: minmax(84px, 40%) 1fr;
+}
+aside .facts dd {
+  font-size: 12px;
+}
+aside .empty {
+  border: 0;
+  background: transparent;
+}
+.tools .primary:enabled {
+  background: var(--graphite);
+  color: var(--frost);
+  border-color: #747c84;
+  font-weight: 450;
+}
+.welcome {
+  margin-top: clamp(20px, 14vh, 152px);
+}
+.welcome h1 {
+  margin-bottom: 0;
+}
+.welcome .tagline {
+  margin-top: -4px;
+}
+@media (max-height: 760px) {
+  .welcome {
+    margin-top: 16px;
+    gap: 12px;
+  }
+  .welcomeGrid {
+    margin-top: 12px;
+    padding-top: 16px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ide[data-reduced="false"] button {
+    transition:
+      background-color 120ms,
+      color 120ms;
+  }
+}
+.ide[data-reduced="true"] progress:indeterminate {
+  visibility: hidden;
+}
+.tabs button {
+  max-width: 200px;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.diagnostics button {
+  font-family: Inter, sans-serif;
+}
+aside h3 {
+  padding-top: 4px;
+}
+aside .panel {
+  padding: 12px;
+}
+.facts dd code {
+  word-break: break-all;
+}
+@container (max-width:600px) {
+  .history td {
+    padding: 4px;
+  }
+  .history th {
+    padding: 4px;
+  }
+}
+
+code,
+pre,
+.source,
+.mono,
+.diagnostics {
+  font-variant-ligatures: none;
+}
+.tools {
+  display: grid;
+  grid-template-columns: 1fr 32px 32px;
+}
+.tools button:not(:first-child) {
+  font-size: 16px;
+  border-color: var(--alloy);
+}
+.steps {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--ash);
+}
+.steps span + span::before {
+  content: "›";
+  padding-right: 12px;
+  color: var(--ash);
+}
+.steps [aria-current] {
+  color: var(--frost);
+  font-weight: 600;
+}
+aside .inset .stack {
+  gap: 8px;
+}
+aside .inset h3 {
+  color: var(--frost);
+  font-size: 13px;
+  padding-top: 8px;
+  border-top: var(--line);
+}
+aside .inset p {
+  font-size: 12px;
+  color: var(--frost);
+}
+.candidate {
+  padding-block: 4px;
+}
+.candidate + .candidate {
+  margin-top: -12px;
+}
+button:focus-visible {
+  outline-offset: -2px;
+}
+.history td button {
+  overflow-wrap: anywhere;
+}
+.tabs span:has([aria-pressed="true"]) {
+  background: var(--graphite);
+}
+@media (max-width: 1100px) {
+  .top .muted {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}

@@ -13,32 +13,57 @@ const bridge = vi.mocked(invoke);
 const id = "01234567-1234-4321-9876-123456abcdef";
 const digest = "a".repeat(64);
 const edit: Mutation = {
-  id: digest, operator: "comparison", language: "python", path: "subject.py", sourceHash: digest,
-  range: { start: 42, end: 44 }, location: { line: 2, column: 18 }, original: ">=", replacement: ">",
+  id: digest,
+  operator: "comparison",
+  language: "python",
+  path: "subject.py",
+  sourceHash: digest,
+  range: { start: 42, end: 44 },
+  location: { line: 2, column: 18 },
+  original: ">=",
+  replacement: ">",
 };
-const empty: MutationView = { plan: null, authorization: "required", progress: null, result: null, recoveryPending: false };
+const empty: MutationView = {
+  plan: null,
+  authorization: "required",
+  progress: null,
+  result: null,
+  recoveryPending: false,
+};
 const prepared: MutationView = {
   ...empty,
   plan: {
-    id, fixture: "python", scope: { id, kind: "fixture" }, baseline: { id, digest },
+    id,
+    fixture: "python",
+    scope: { id, kind: "fixture" },
+    baseline: { id, digest },
     tests: {
-      image: { id: digest, reference: "pinned-fixture" }, executable: "python3", arguments: ["check.py"],
+      image: { id: digest, reference: "pinned-fixture" },
+      executable: "python3",
+      arguments: ["check.py"],
       limits: { cpuMillis: 500, memoryMib: 64, pids: 16, tmpMib: 16, timeoutMs: 5000, outputBytes: 16384 },
       network: "disabled",
     },
     mutants: [{ diff: { mutation: edit, changedHash: digest }, snapshot: { id, digest } }],
-    maxMutants: 6, maxTotalMs: 35000,
+    maxMutants: 6,
+    maxTotalMs: 35000,
   },
 };
 const observation: Observation = {
-  verdict: "passed", reason: "Verified assertions.", evidence: "HAVOC:passed",
-  durationMs: 14, exitCode: 0, cleanupVerified: true,
+  verdict: "passed",
+  reason: "Verified assertions.",
+  evidence: "HAVOC:passed",
+  durationMs: 14,
+  exitCode: 0,
+  cleanupVerified: true,
 };
 const discovery = { candidates: [], source: { files: [], warnings: [], incomplete: false }, truncated: false };
 const project = { root: "C:/owned-project", name: "Selected project" };
 const options = [{ fixture: "python", candidates: [edit] }];
 
-beforeEach(() => { bridge.mockReset(); });
+beforeEach(() => {
+  bridge.mockReset();
+});
 afterEach(cleanup);
 
 test("loads fixture data and keeps controls disabled for malformed responses", async () => {
@@ -58,21 +83,51 @@ test("shows an unsupported project and drops a stale scan after project switchin
   let finish: (response: unknown) => void = () => {};
   bridge.mockImplementation(async (command) => {
     if (command === "list_mutation_fixtures") return options;
-    if (command === "discover_project_mutations") return new Promise((resolve) => { finish = resolve; });
+    if (command === "discover_project_mutations")
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
     return empty;
   });
-  const found=vi.fn();
-  const make=(root:string)=><Analysis key={root} project={{...project,root,complete:true,warnings:[],entries:[],
-    intelligence:{ecosystems:[],languages:[],frameworks:[],packageManagers:[],manifests:[],candidates:[],git:null}}}
-    discovered={found} choose={()=>{}} section="Mutations" selected={[]} select={()=>{}} open={()=>{}} inspect={()=>{}} transfer={()=>{}} locked={false}/>;
-  const {rerender}=render(make(project.root));
+  const found = vi.fn();
+  const make = (root: string) => (
+    <Analysis
+      key={root}
+      project={{
+        ...project,
+        root,
+        complete: true,
+        warnings: [],
+        entries: [],
+        intelligence: {
+          ecosystems: [],
+          languages: [],
+          frameworks: [],
+          packageManagers: [],
+          manifests: [],
+          candidates: [],
+          git: null,
+        },
+      }}
+      discovered={found}
+      choose={() => {}}
+      section="Mutations"
+      selected={[]}
+      select={() => {}}
+      open={() => {}}
+      inspect={() => {}}
+      transfer={() => {}}
+      locked={false}
+    />
+  );
+  const { rerender } = render(make(project.root));
   await user.click(screen.getByText("Discover project mutations"));
   expect(screen.getByRole("progressbar")).toBeTruthy();
   rerender(make("C:/other"));
-  await act(async()=>finish({...discovery,candidates:[edit]}));
+  await act(async () => finish({ ...discovery, candidates: [edit] }));
   expect(found).toHaveBeenCalledTimes(1);
   await user.click(screen.getByText("Discover project mutations"));
-  await act(async()=>finish(discovery));
+  await act(async () => finish(discovery));
   expect(found).toHaveBeenLastCalledWith(discovery);
 });
 
@@ -80,23 +135,55 @@ test("requires native approval and renders cancellation results without inventin
   const user = userEvent.setup();
   let approval = 0;
   let current = empty;
-  const running: MutationView = { ...prepared, authorization: "consumed", progress: { baselineFinished: true, finished: 0, total: 1 } };
+  const running: MutationView = {
+    ...prepared,
+    authorization: "consumed",
+    progress: { baselineFinished: true, finished: 0, total: 1 },
+  };
   bridge.mockImplementation(async (command) => {
     switch (command) {
-      case "list_mutation_fixtures": return options;
-      case "prepare_mutation": return prepared;
-      case "authorize_mutation": return ++approval === 1 ? prepared : { ...prepared, authorization: "approved" };
-      case "start_mutation": current = running; return current;
-      case "cancel_mutation": current = {
-        ...empty,
-        result: {
-          id, fixture: "python", baseline: observation,
-          mutants: [{ diff: { mutation: edit, changedHash: digest }, observation: { ...observation, verdict: "notRun", evidence: null } }],
-          score: { percent: null, denominator: 0, counts: { killed: 0, survived: 0, invalid: 0, timedOut: 0, cancelled: 0, inconclusive: 0, notRun: 1 } },
-          stop: "cancelled", cleanupVerified: true,
-        },
-      }; return current;
-      default: return current;
+      case "list_mutation_fixtures":
+        return options;
+      case "prepare_mutation":
+        return prepared;
+      case "authorize_mutation":
+        return ++approval === 1 ? prepared : { ...prepared, authorization: "approved" };
+      case "start_mutation":
+        current = running;
+        return current;
+      case "cancel_mutation":
+        current = {
+          ...empty,
+          result: {
+            id,
+            fixture: "python",
+            baseline: observation,
+            mutants: [
+              {
+                diff: { mutation: edit, changedHash: digest },
+                observation: { ...observation, verdict: "notRun", evidence: null },
+              },
+            ],
+            score: {
+              percent: null,
+              denominator: 0,
+              counts: {
+                killed: 0,
+                survived: 0,
+                invalid: 0,
+                timedOut: 0,
+                cancelled: 0,
+                inconclusive: 0,
+                notRun: 1,
+              },
+            },
+            stop: "cancelled",
+            cleanupVerified: true,
+          },
+        };
+        return current;
+      default:
+        return current;
     }
   });
   render(<MutationLab project={null} />);
@@ -117,34 +204,38 @@ test("requires native approval and renders cancellation results without inventin
   expect(bridge).toHaveBeenCalledWith("cancel_mutation", { request: { id } });
 });
 
-
-test("declining native approval never starts and requires fresh preparation", async()=>{
-  const user=userEvent.setup();
-  bridge.mockImplementation(async command=>command==="list_mutation_fixtures"?options:command==="prepare_mutation"?prepared:empty);
-  render(<MutationLab project={null}/>);
-  const button=screen.getByText("Prepare mutation plan");
-  await waitFor(()=>expect(button).toHaveProperty("disabled",false));
+test("declining native approval never starts and requires fresh preparation", async () => {
+  const user = userEvent.setup();
+  bridge.mockImplementation(async (command) =>
+    command === "list_mutation_fixtures" ? options : command === "prepare_mutation" ? prepared : empty,
+  );
+  render(<MutationLab project={null} />);
+  const button = screen.getByText("Prepare mutation plan");
+  await waitFor(() => expect(button).toHaveProperty("disabled", false));
   await user.click(button);
   await user.click(await screen.findByText("Request mutation approval"));
   expect(await screen.findByText(/Approval declined/)).toBeTruthy();
   expect(screen.queryByText("Start mutation experiment")).toBeNull();
-  expect(bridge.mock.calls.some(([command])=>command==="start_mutation")).toBe(false);
+  expect(bridge.mock.calls.some(([command]) => command === "start_mutation")).toBe(false);
 });
 
-test("a cancellation during bounded fixture preparation discards the returning plan",async()=>{
-  const user=userEvent.setup();
-  let finish!:(value:unknown)=>void;
-  bridge.mockImplementation(async command=>{
-    if(command==="list_mutation_fixtures")return options;
-    if(command==="prepare_mutation")return new Promise(resolve=>{finish=resolve;});
+test("a cancellation during bounded fixture preparation discards the returning plan", async () => {
+  const user = userEvent.setup();
+  let finish!: (value: unknown) => void;
+  bridge.mockImplementation(async (command) => {
+    if (command === "list_mutation_fixtures") return options;
+    if (command === "prepare_mutation")
+      return new Promise((resolve) => {
+        finish = resolve;
+      });
     return empty;
   });
-  render(<MutationLab project={null}/>);
-  const button=screen.getByText("Prepare mutation plan");
-  await waitFor(()=>expect(button).toHaveProperty("disabled",false));
+  render(<MutationLab project={null} />);
+  const button = screen.getByText("Prepare mutation plan");
+  await waitFor(() => expect(button).toHaveProperty("disabled", false));
   await user.click(button);
   await user.click(await screen.findByText("Cancel preparation"));
-  await act(async()=>finish(prepared));
-  expect(bridge).toHaveBeenCalledWith("discard_mutation",{request:{id}});
+  await act(async () => finish(prepared));
+  expect(bridge).toHaveBeenCalledWith("discard_mutation", { request: { id } });
   expect(screen.queryByText("Request mutation approval")).toBeNull();
 });

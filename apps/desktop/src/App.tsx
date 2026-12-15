@@ -16,217 +16,744 @@ import { Evidence, InvestigationReport } from "./InvestigationReport";
 import { Settings } from "./Settings";
 import "./shell.css";
 
-const panels = ["Output","Problems","Lifecycle","Recovery"] as const;
-type Bottom = typeof panels[number];
-const activities = screens.filter(s=>s!=="Welcome");
+const panels = ["Output", "Problems", "Lifecycle", "Recovery"] as const;
+type Bottom = (typeof panels)[number];
+const activities = screens.filter((s) => s !== "Welcome");
 
 export function App() {
-  const { prefs:p, change, width, error:prefError }=useLayout();
-  const [screen,show]=useState<Screen>("Welcome");
-  const [tabs,setTabs]=useState<DocumentTab[]>([]);
-  const [active,activate]=useState("");
-  const current=tabs.find(t=>tabId(t)===active);
-  const [bottom,selectBottom]=useState<Bottom>("Output");
-  const [info,connect]=useState<AppInfo|null>();
-  const [attempt,retry]=useState(0);
-  const [isolation,setIsolation]=useState<IsolationView>();
-  const [recovery,setRecovery]=useState<RecoveryView>();
-  const [issue,setIssue]=useState("");
-  const [checking,check]=useState(false);
-  const project=useProject();
-  const {state}=project;
-  const report=state.report;
-  const [peek,setPeek]=useState<"explorer"|"inspector">();
-  const [history,readHistory]=useState<ReactNode>();
-  const [reading,readFinding]=useState<ReactNode>();
-  const [context,inspect]=useState<ReactNode>();
-  const [section,choose]=useState<Section>("Intelligence");
-  const [scan,setScan]=useState<Discovery>();
-  const [selected,select]=useState<Mutation[]>([]);
-  function discovered(value?:Discovery){
-    setScan(value);select([]);inspect(undefined);
-    setTabs(old=>old.filter(t=>t.type!=="Diff"&&t.type!=="Source")); activate("");
+  const { prefs: p, change, width, error: prefError } = useLayout();
+  const [screen, show] = useState<Screen>("Welcome");
+  const [tabs, setTabs] = useState<DocumentTab[]>([]);
+  const [active, activate] = useState("");
+  const current = tabs.find((t) => tabId(t) === active);
+  const [bottom, selectBottom] = useState<Bottom>("Output");
+  const [info, connect] = useState<AppInfo | null>();
+  const [attempt, retry] = useState(0);
+  const [isolation, setIsolation] = useState<IsolationView>();
+  const [recovery, setRecovery] = useState<RecoveryView>();
+  const [issue, setIssue] = useState("");
+  const [checking, check] = useState(false);
+  const project = useProject();
+  const { state } = project;
+  const [lastReport, retain] = useState(state.report);
+  const report = state.status === "idle" || state.status === "error" ? null : (state.report ?? lastReport);
+  const [peek, setPeek] = useState<"explorer" | "inspector">();
+  const [history, readHistory] = useState<ReactNode>();
+  const [reading, readFinding] = useState<ReactNode>();
+  const [context, inspect] = useState<ReactNode>();
+  const [section, choose] = useState<Section>("Intelligence");
+  const [scan, setScan] = useState<Discovery>();
+  const [selected, select] = useState<Mutation[]>([]);
+  function discovered(value?: Discovery) {
+    setScan(value);
+    select([]);
+    inspect(undefined);
+    setTabs((old) => old.filter((t) => t.type !== "Diff"));
+    activate("");
   }
-  const [investigation,selectInvestigation]=useState<string>();
-  const [latest,setLatest]=useState<string>();
-  function findings(id:string) { selectInvestigation(id);go("Findings"); }
-  const [mutation,publishMutation]=useState<Activity>();
-  const [runtime,publishRuntime]=useState<Activity>();
-  const modes=["Source Mutation","Runtime Chaos"] as const;
-  const [mode,setMode]=useState<typeof modes[number]>("Source Mutation");
-  const [reset,draft]=useState(0);
-  const job=mutation?.locked?mutation:runtime?.locked?runtime:mode==="Source Mutation"?mutation:runtime;
-  const running=!!job?.running;
-  const locked=!!job?.locked;
-  const status=job&&(locked||job.result)?job.status:"";
-  const output=job?.id||job?.error?<><p>{job.id} {job.status}</p>
-    {job.error&&<p className="failure">{job.error}</p>}
-    {job.detail?.observations.map(o=><p key={o.stage}>{o.evidenceId} · {o.evidence.family==="sourceMutation"?o.evidence.verdict:o.evidence.observation.verdict} · {o.evidence.completeness}</p>)}</>:undefined;
-  const lifecycle=job?.detail?.transitions.map(t=><p key={t.sequence}>{t.sequence} · {t.lifecycle.state} · {t.lifecycle.outcome} · Cleanup {t.lifecycle.cleanup}</p>);
-  function configure(name:typeof mode=mode){
-    if(!locked){setMode(name);draft(n=>n+1);}
+  const [investigation, selectInvestigation] = useState<string>();
+  const [latest, setLatest] = useState<string>();
+  function findings(id: string) {
+    selectInvestigation(id);
+    go("Findings");
+  }
+  const [mutation, publishMutation] = useState<Activity>();
+  const [runtime, publishRuntime] = useState<Activity>();
+  const modes = ["Source Mutation", "Runtime Chaos"] as const;
+  const [mode, setMode] = useState<(typeof modes)[number]>("Source Mutation");
+  const [reset, draft] = useState(0);
+  const job = mutation?.locked
+    ? mutation
+    : runtime?.locked
+      ? runtime
+      : mode === "Source Mutation"
+        ? mutation
+        : runtime;
+  useEffect(() => {
+    if (mutation?.locked) setMode("Source Mutation");
+    else if (runtime?.locked) setMode("Runtime Chaos");
+  }, [mutation?.locked, runtime?.locked]);
+  const running = !!job?.running;
+  const locked = !!job?.locked;
+  const status = job && (locked || job.result) ? job.status : "";
+  const output =
+    job?.id || job?.error ? (
+      <>
+        <p>
+          {job.id} {job.status}
+        </p>
+        {job.error && <p className="failure">{job.error}</p>}
+        {job.detail?.observations.map((o) => (
+          <p key={o.stage}>
+            {o.evidenceId} ·{" "}
+            {o.evidence.family === "sourceMutation" ? o.evidence.verdict : o.evidence.observation.verdict} ·{" "}
+            {o.evidence.completeness}
+          </p>
+        ))}
+      </>
+    ) : undefined;
+  const lifecycle = job?.detail?.transitions.map((t) => (
+    <p key={t.sequence}>
+      {t.sequence} · {t.lifecycle.state} · {t.lifecycle.outcome} · Cleanup {t.lifecycle.cleanup}
+    </p>
+  ));
+  function configure(name: typeof mode = mode) {
+    if (!locked) {
+      setMode(name);
+      draft((n) => n + 1);
+    }
     go("Experiments");
   }
-  function results(id:string,again:()=>void){
-    return <div className="row"><button className="primary" onClick={()=>findings(id)}>Inspect Findings</button>
-      <button onClick={()=>open({type:"Evidence",id,reference:{kind:"stage",index:0}})}>Inspect Evidence</button>
-      <button onClick={()=>go("History")}>Open History</button>
-      <button onClick={again}>Configure Another Experiment</button>
-      {job?.recovery&&<button onClick={()=>reveal("Recovery")}>Inspect Recovery</button>}</div>;
+  function results(id: string, again: () => void) {
+    return (
+      <div className="row">
+        <button className="primary" onClick={() => findings(id)}>
+          Inspect Findings
+        </button>
+        <button onClick={() => open({ type: "Evidence", id, reference: { kind: "stage", index: 0 } })}>
+          Inspect Evidence
+        </button>
+        <button onClick={() => go("History")}>Open History</button>
+        <button onClick={again}>Configure Another Experiment</button>
+        {job?.recovery && <button onClick={() => reveal("Recovery")}>Inspect Recovery</button>}
+      </div>
+    );
   }
-  const [revision,refreshed]=useState(0);
-  const dock={results,reset,refresh:revision,blocked:!!recovery?.blocked||!!job?.recovery};
-  useEffect(()=>{
-    if(running) selectBottom("Output");
-    if(job?.result) setLatest(job.result);
-    if(job?.recovery&&!locked)reveal("Recovery");
-    if(!locked&&(job?.result||job?.recovery))void diagnose();
-  },[running,job?.result,job?.recovery,locked]);
-  const busy=locked || Boolean(recovery?.blocked) || ["opening","closing","refreshing"].includes(state.status);
+  const [revision, refreshed] = useState(0);
+  const dock = {
+    results,
+    reset,
+    refresh: revision,
+    blocked: !!recovery?.blocked || !!job?.recovery || !!(isolation && !isolation.engine),
+  };
+  useEffect(() => {
+    if (running) selectBottom("Output");
+    if (job?.result) {
+      setLatest(job.result);
+      selectInvestigation(job.result);
+    }
+    if (job?.recovery && !locked) reveal("Recovery");
+    if (!locked && (job?.result || job?.recovery)) void diagnose();
+  }, [running, job?.result, job?.recovery, locked]);
+  const busy =
+    locked || Boolean(recovery?.blocked) || ["opening", "closing", "refreshing"].includes(state.status);
 
-  function go(next:Screen) { if(next!==screen){readFinding(undefined);readHistory(undefined);} show(next); activate(""); setPeek(undefined); }
-  function open(tab:DocumentTab) {
-    setTabs(old=>old.some(t=>tabId(t)===tabId(tab)) ? old : [...old,tab]);
+  const [visits, visit] = useState<Partial<Record<Screen, boolean>>>({});
+  function go(next: Screen) {
+    if (next === "Findings" || next === "History") visit((old) => ({ ...old, [next]: true }));
+    show(next);
+    activate("");
+    setPeek(undefined);
+  }
+  function open(tab: DocumentTab) {
+    setTabs((old) => (old.some((t) => tabId(t) === tabId(tab)) ? old : [...old, tab]));
     activate(tabId(tab));
   }
-  function close(id:string) {
-    setTabs(old=>old.filter(t=>tabId(t)!==id));
-    if(active===id) activate("");
+  function close(id: string) {
+    setTabs((old) => old.filter((t) => tabId(t) !== id));
+    if (active === id) activate("");
   }
-  function reveal(name:Bottom) { selectBottom(name); change({output:true}); }
-  async function diagnose(reconcile=false) {
+  function reveal(name: Bottom) {
+    hideOutput(false);
+    selectBottom(name);
+    change({ output: true });
+  }
+  async function diagnose(reconcile = false) {
     check(true);
     try {
-      const env=await (reconcile ? recoverIsolation() : isolationStatus());
+      const env = await (reconcile ? recoverIsolation() : isolationStatus());
       setIsolation(env);
-      const view=await experimentRecovery();
-      setRecovery(view); if(reconcile)refreshed(n=>n+1); setIssue("");
-      if(view.blocked) reveal("Recovery");
-    } catch { setIssue("Isolation or recovery status unavailable."); }
-    finally { check(false); }
-  }
-  useEffect(()=>{
-    let live=true;
-    void getAppInfo().then(data=>{if(live) connect(data);},()=>{if(live) connect(null);});
-    void diagnose();
-    return ()=>{live=false;};
-  },[attempt]);
-  useEffect(()=>{
-    if(state.status==="ready" || state.status==="idle") {
-      setTabs([]); draft(n=>n+1); setLatest(undefined); discovered(); choose("Intelligence"); inspect(undefined); selectInvestigation(undefined);
-      if (p.remember&&state.report) rememberProject(state.report); go(state.report?"Overview":"Welcome");
-      if(state.report?.warnings.length) reveal("Problems");
+      const view = await experimentRecovery();
+      setRecovery(view);
+      if (reconcile) refreshed((n) => n + 1);
+      setIssue("");
+      if (view.blocked) reveal("Recovery");
+    } catch {
+      setIssue("Isolation or recovery status unavailable.");
+    } finally {
+      check(false);
     }
-    if(state.status==="error") reveal("Problems");
-  },[state]);
-  const welcome=screen==="Welcome"&&!current;
-  const room=width-50;
-  const right=!welcome && (peek==="inspector" || (!peek && p.inspector && width>=1024 && room-p.right>=560));
-  const left=!welcome && !running && (peek==="explorer" || (!peek && p.explorer && width>=1280 && room-p.left-(right?p.right:0)>=560));
-  const expanded=p.output || running;
-  function toggle(side:"explorer"|"inspector") {
-    const visible=side==="explorer"?left:right;
-    if(welcome) go(report?"Overview":"Analysis");
-    if(width<1280 || room-p.left-p.right<560) setPeek(visible?undefined:side);
-    else setPeek(undefined);
-    change({[side]:!visible});
   }
-  const opener=<button className="primary" disabled={busy} onClick={()=>void project.open()}>Open Project</button>;
-  const connection=info?"Connected to Rust":info===null?"Disconnected":"Connecting to Rust…";
-  const docker=isolation?.engine?"Docker "+isolation.engine.version:isolation?"Docker unavailable":"Docker unknown";
-  const problems=<>{job?.error&&<p>{job.error}</p>}{state.status==="error"&&<p role="alert">{state.message}</p>}
-    {report?.warnings.map((w,i)=><p key={i}>{w.code} · {w.path}</p>)}
-    {issue||isolation?.issue||(!report?.warnings.length&&state.status!=="error"?"No diagnostics reported.":"")}</>;
-  const environment=<section aria-label="Backend information">
-    {info && <Facts values={{Application:info.productName,"Application version":info.appVersion,"Core version":info.coreVersion,Isolation:docker}}/>}
-    {info===null && <><p role="alert">Could not read application information from the desktop backend.</p>
-      <button onClick={()=>{connect(undefined);retry(n=>n+1);}}>Retry connection</button></>}
-    {isolation?.issue&&<p className="attention">{isolation.issue}</p>}
-    {issue&&<p className="attention">{issue}</p>}
-  </section>;
-  const details=current?.type==="Diff"?<Diff edit={current.edit}/>:current ? <Facts values={{View:current.type,Identity:tabId(current)}}/> : (screen==="History"?history:screen==="Findings"?reading:screen==="Experiments"?job?.inspector:screen==="Analysis"?context:null) ??
-    (report?<Facts values={{Project:report.name,Root:report.root,Entries:report.entries.length,Warnings:report.warnings.length}}/>:environment);
-  return <div className="ide" data-reduced={p.reduced} style={{...{"--source-size":p.font+"px"},zoom:p.scale/100,height:10000/p.scale+"vh"}}>
-    <header className="top">
-      <button className="quiet" title="Welcome" aria-label="Welcome" onClick={()=>go("Welcome")}><Brand/></button>
-      <span className="crumb">{report?.name??"Local workspace"}</span>
-      <span className="muted">{status}</span>
-      <button className="quiet" title="Toggle bottom panel (Ctrl+J)" aria-label="Bottom panel" aria-pressed={expanded} onClick={()=>change({output:!expanded})}><Icon name="Panel"/></button>
-      <button className="quiet" title="Toggle inspector (Ctrl+Shift+E)" aria-label="Inspector" aria-pressed={right} onClick={()=>toggle("inspector")}><Icon name="Inspector"/></button>
-      <button className="primary" disabled={locked} onClick={()=>configure()}>＋ New Experiment</button>
-    </header>
-    <div className="body">
-      <nav aria-label="Workspace">
-        <button title="Explorer (Ctrl+B)" aria-label="Explorer" aria-pressed={left} onClick={()=>toggle("explorer")}><Icon name="Explorer"/></button>
-        {activities.map(name=><button key={name} title={name} aria-label={name} aria-current={screen===name?"page":undefined}
-          onClick={()=>go(name)}><Icon name={name}/></button>)}
-      </nav>
-      {left&&<><aside style={{width:p.left}} aria-label="Explorer">
-        <div className="dockTitle"><h2>Explorer</h2><button aria-label="Collapse Explorer" onClick={()=>toggle("explorer")}>×</button></div>
-        <div className="row tools">{opener}{report&&<>
-          <button disabled={busy} onClick={()=>void project.refresh()}>Refresh</button>
-          <button disabled={busy} onClick={()=>void project.close()}>Close Project</button></>}</div>
-        {report?<Tree project={report} open={open}/>:<Empty>No project selected.</Empty>}
-      </aside><Splitter label="Explorer width" edge="left" min={180} max={360} value={p.left} onChange={left=>change({left})}/></>}
-      <div className="center">
-        {!welcome&&<div className="tabs">
-          {activities.map(name=><button key={name} aria-pressed={!current&&name===screen} onClick={()=>go(name)}>{name}</button>)}
-          {tabs.map(t=><span key={tabId(t)}><button aria-pressed={active===tabId(t)} title={tabId(t)} onClick={()=>activate(tabId(t))}>{tabName(t)}</button>
-            <button aria-label={"Close "+tabName(t)} onClick={()=>close(tabId(t))}>×</button></span>)}
-        </div>}
-        <main id="workspace" tabIndex={-1}>
-          {welcome&&<Welcome opener={opener} environment={environment} reopen={id=>void project.open(id)}
-            disabled={busy} fixtures={()=>configure("Runtime Chaos")} remember={p.remember}/>}
-          {state.status==="error"&&<p role="alert">{state.message}</p>}
-          {["opening","closing","refreshing"].includes(state.status)&&<p aria-live="polite">Project · {state.status}…</p>}
-          {!current&&!welcome&&<h1>{screen}</h1>}
-          {!current&&screen==="Overview"&&(report?<Overview project={report} go={go} latest={latest} findings={findings}
-            blocked={recovery?.blocked?"Recovery required.":isolation&&!isolation.engine?"Docker unavailable.":undefined}/>:<Empty>{opener}</Empty>)}
-          <div hidden={!!current||screen!=="Analysis"}>{report?<Analysis key={report.root} project={report} section={section} choose={choose}
-            scan={scan} discovered={discovered} selected={selected} select={select} open={open}
-            transfer={()=>configure("Source Mutation")} inspect={inspect} locked={locked}/>:<Empty>{opener}</Empty>}</div>
-          <div hidden={!!current||screen!=="Experiments"}><div className="stack">
-              <Choices items={modes} value={mode} label="Experiment mode" onChange={setMode} disabled={locked}/>
-              <small>Configure　›　Execution　›　Results</small>
-              <div hidden={mode!=="Source Mutation"}><MutationLab project={report} selected={selected}
-                edit={()=>{choose("Mutations");go("Analysis");}} dock={{...dock,publish:publishMutation}}/></div>
-              <div hidden={mode!=="Runtime Chaos"}><RuntimeLab dock={{...dock,publish:publishRuntime}}/></div>
-            </div></div>
-          {screen==="History"&&<div hidden={!!current}><ExperimentHistory key={report?.root} projectId={report?.projectId} open={open} inspect={readHistory} inline={!right} findings={findings} recover={()=>reveal("Recovery")} locked={locked}/></div>}
-          {!current&&screen==="Settings"&&<Settings prefs={p} change={change} info={info} environment={environment}
-            check={()=>void diagnose()} disabled={checking||locked}/>} 
-          {screen==="Findings"&&<div hidden={!!current}><InvestigationReport key={investigation??latest??report?.root} experimentId={investigation??latest} projectId={report?.projectId} open={open} inspect={readFinding} inline={!right}/></div>}
-          {tabs.map(tab=><div key={tabId(tab)} hidden={current!==tab}>
-            {tab.type==="Source"&&report&&<Source project={report} path={tab.path} scan={scan} open={open}/>}
-            {tab.type==="Diff"&&<Diff edit={tab.edit}/>}
-            {tab.type==="Evidence"&&<Evidence id={tab.id} reference={tab.reference}/>}
-            {tab.type==="Report"&&<InvestigationReport experimentId={tab.id} document open={open}/>}
-          </div>)}
-        </main>
-        {expanded&&<><Splitter edge="bottom" label="Panel height" min={120} max={400} value={p.bottom} onChange={bottom=>change({bottom})}/>
-          <section className="bottom" style={{height:p.bottom}}>
-            <div className="row"><Choices items={panels} label="Diagnostics" value={bottom} onChange={selectBottom}/>
-              <button className="quiet" aria-label="Collapse panel" onClick={()=>change({output:false})}>×</button></div>
-            <div className="diagnostics">{bottom==="Problems"?problems:bottom==="Output"?output??"No output received.":
-              bottom==="Lifecycle"?lifecycle??"No experiment selected.":<>
-              <p>{recovery?.blocked?"Recovery required":recovery?"No recovery blockers reported.":"Recovery status unknown"}</p>
-              {recovery?.issue}{recovery?.blockers.map(b=><p key={b.resource}>{b.experiment} · {b.resource} · {b.lastKnownStage} · {b.reason} · {b.action}</p>)}
-              <button disabled={checking||locked} onClick={()=>void diagnose(true)}>Recheck Docker and recover owned resources</button>
-            </>}</div>
-          </section></>}
+  useEffect(() => {
+    let live = true;
+    void getAppInfo().then(
+      (data) => {
+        if (live) connect(data);
+      },
+      () => {
+        if (live) connect(null);
+      },
+    );
+    void diagnose();
+    return () => {
+      live = false;
+    };
+  }, [attempt]);
+  useEffect(() => {
+    if (state.status === "ready" && state.report === lastReport) return;
+    if (state.status === "ready" || state.status === "idle") {
+      retain(state.report);
+      visit({});
+      readHistory(undefined);
+      readFinding(undefined);
+      setTabs([]);
+      draft((n) => n + 1);
+      setLatest(undefined);
+      discovered();
+      choose("Intelligence");
+      inspect(undefined);
+      selectInvestigation(undefined);
+      if (p.remember && state.report) rememberProject(state.report);
+      go(state.report ? "Overview" : "Welcome");
+      if (state.report?.warnings.length) reveal("Problems");
+    }
+    if (state.status === "error") {
+      retain(null);
+      visit({});
+      readHistory(undefined);
+      readFinding(undefined);
+      setTabs([]);
+      discovered();
+      go("Welcome");
+      reveal("Problems");
+    }
+  }, [state]);
+  const welcome = screen === "Welcome" && !current;
+  const room = width - 50;
+  const right =
+    !welcome && (peek === "inspector" || (!peek && p.inspector && width >= 1024 && room - p.right >= 560));
+  const left =
+    !welcome &&
+    !running &&
+    (peek === "explorer" ||
+      (!peek && p.explorer && width >= 1280 && room - p.left - (right ? p.right : 0) >= 560));
+  const [collapseOutput, hideOutput] = useState(false);
+  useEffect(() => {
+    hideOutput(false);
+  }, [running]);
+  useEffect(() => {
+    if (screen === "Experiments" && !current) document.querySelector("main")?.scrollTo?.(0, 0);
+  }, [running, job?.id, job?.result, mode]);
+  useEffect(() => {
+    document.querySelector('aside[aria-label="Inspector"]')?.scrollTo?.(0, 0);
+  }, [active, screen, history, reading, context]);
+  const expanded = running ? !collapseOutput : p.output;
+  function toggleBottom() {
+    if (running) hideOutput(expanded);
+    else change({ output: !expanded });
+  }
+  useEffect(() => {
+    document
+      .querySelector(".tabs [aria-pressed=true]")
+      ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    document.querySelector("main")?.scrollTo?.(0, 0);
+  }, [screen, active]);
+  useEffect(() => {
+    function keys(event: KeyboardEvent) {
+      const key = event.key.toLowerCase();
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.metaKey) return;
+      const el = event.target instanceof HTMLElement ? event.target : undefined;
+      if (key === "escape") {
+        if (el?.matches('input[type="search"]')) el.blur();
+        else if (peek) setPeek(undefined);
+        else if (el?.closest("details")) el.closest("details")?.removeAttribute("open");
+        return;
+      }
+      if (!event.ctrlKey || event.repeat) return;
+      if (el?.matches("input,textarea,select,[contenteditable=true]") && !["f", "tab"].includes(key)) return;
+      if (event.shiftKey && key === "e") toggle("inspector");
+      else if (event.shiftKey && key === "f") go("Findings");
+      else if (event.shiftKey && key !== "tab") return;
+      else if (key === "o") {
+        if (!busy) void project.open();
+      } else if (key === "b") toggle("explorer");
+      else if (key === "j") toggleBottom();
+      else if (key === ",") go("Settings");
+      else if (key === "w") {
+        if (current) close(active);
+      } else if (key === "tab") {
+        const list = [...activities, ...tabs.map(tabId)];
+        const index = list.indexOf(active || screen);
+        const next = list[(index + (event.shiftKey ? -1 : 1) + list.length) % list.length];
+        if (screens.includes(next as Screen)) go(next as Screen);
+        else activate(next);
+      } else if (key === "f") {
+        const box = Array.from(document.querySelectorAll<HTMLInputElement>('main input[type="search"]')).find(
+          (item) => item.getClientRects().length,
+        );
+        if (!box) return;
+        box.focus();
+        box.select();
+      } else return;
+      event.preventDefault();
+    }
+    window.addEventListener("keydown", keys);
+    return () => window.removeEventListener("keydown", keys);
+  });
+  function toggle(side: "explorer" | "inspector") {
+    const visible = side === "explorer" ? left : right;
+    if (welcome) go(report ? "Overview" : "Analysis");
+    if (width < 1280 || room - p.left - p.right < 560) setPeek(visible ? undefined : side);
+    else setPeek(undefined);
+    change({ [side]: !visible });
+  }
+  const opener = (
+    <button
+      className="primary"
+      disabled={busy}
+      title="Open Project (Ctrl+O)"
+      onClick={() => void project.open()}
+    >
+      Open Project
+    </button>
+  );
+  const connection = info ? "Connected to Rust" : info === null ? "Disconnected" : "Connecting to Rust…";
+  const docker = isolation?.engine
+    ? "Docker " + isolation.engine.version
+    : isolation
+      ? "Docker unavailable"
+      : "Docker unknown";
+  const problems = (
+    <>
+      {job?.error && <p>{job.error}</p>}
+      {state.status === "error" && <p role="alert">{state.message}</p>}
+      {report?.warnings.map((w, i) => (
+        <p key={i}>
+          {w.code} · {w.path}
+        </p>
+      ))}
+      {issue ||
+        isolation?.issue ||
+        (!job?.error && !report?.warnings.length && state.status !== "error" ? "No diagnostics reported." : "")}
+    </>
+  );
+  const environment = (
+    <section aria-label="Backend information">
+      {info && (
+        <Facts
+          values={{
+            Application: info.productName,
+            "Application version": info.appVersion,
+            "Core version": info.coreVersion,
+            Isolation: docker,
+          }}
+        />
+      )}
+      {info === null && (
+        <>
+          <p role="alert">Could not read application information from the desktop backend.</p>
+          <button
+            onClick={() => {
+              connect(undefined);
+              retry((n) => n + 1);
+            }}
+          >
+            Retry connection
+          </button>
+        </>
+      )}
+      {isolation?.issue && <p className="attention">{isolation.issue}</p>}
+      {issue && <p className="attention">{issue}</p>}
+    </section>
+  );
+  const file = current?.type === "Source" ? scan?.source.files.find((f) => f.path === current.path) : undefined;
+  const details =
+    current?.type === "Source" ? (
+      <>
+        <h2>{current.path}</h2>
+        <small>Read only</small>
+        {file && (
+          <Facts
+            values={{
+              Language: file.language,
+              Bytes: file.bytes,
+              "Discovered SHA-256": <code>{file.sha256}</code>,
+            }}
+          />
+        )}
+        {scan?.candidates
+          .filter((m) => m.path === current.path)
+          .map((m) => (
+            <button key={m.id} onClick={() => open({ type: "Diff", edit: m })}>
+              {m.operator} · {m.location.line}:{m.location.column}
+            </button>
+          ))}
+      </>
+    ) : current?.type === "Diff" ? (
+      <Diff edit={current.edit} />
+    ) : current ? (
+      <Facts values={{ View: current.type, Identity: tabId(current) }} />
+    ) : (
+      ((screen === "History"
+        ? history
+        : screen === "Findings"
+          ? reading
+          : screen === "Experiments"
+            ? job?.inspector
+            : screen === "Analysis"
+              ? context
+              : null) ??
+      (report ? (
+        <>
+          <Facts
+            values={{ Project: report.name, Entries: report.entries.length, Warnings: report.warnings.length }}
+          />
+          <small>Project root</small>
+          <code>{report.root}</code>
+        </>
+      ) : (
+        environment
+      )))
+    );
+  return (
+    <div
+      className="ide"
+      data-reduced={p.reduced}
+      style={{ ...{ "--source-size": p.font + "px" }, zoom: p.scale / 100, height: 10000 / p.scale + "vh" }}
+    >
+      <header className="top">
+        <button className="quiet" title="Welcome" aria-label="Welcome" onClick={() => go("Welcome")}>
+          <Brand />
+        </button>
+        <span className="crumb">{report?.name ?? "Local workspace"}</span>
+        <span className="muted">{status}</span>
+        <button
+          className="quiet"
+          title="Toggle bottom panel (Ctrl+J)"
+          aria-label="Bottom panel"
+          aria-pressed={expanded}
+          onClick={toggleBottom}
+        >
+          <Icon name="Panel" />
+        </button>
+        <button
+          className="quiet"
+          title="Toggle inspector (Ctrl+Shift+E)"
+          aria-label="Inspector"
+          aria-pressed={right}
+          onClick={() => toggle("inspector")}
+        >
+          <Icon name="Inspector" />
+        </button>
+        <button className="primary" disabled={locked} onClick={() => configure()}>
+          ＋ New Experiment
+        </button>
+      </header>
+      <div className="body">
+        <nav aria-label="Workspace">
+          <button
+            title="Explorer (Ctrl+B)"
+            aria-label="Explorer"
+            aria-pressed={left}
+            onClick={() => toggle("explorer")}
+          >
+            <Icon name="Explorer" />
+          </button>
+          {activities.map((name) => (
+            <button
+              key={name}
+              title={name + (name === "Settings" ? " (Ctrl+,)" : name === "Findings" ? " (Ctrl+Shift+F)" : "")}
+              aria-label={name}
+              aria-current={screen === name ? "page" : undefined}
+              onClick={() => go(name)}
+            >
+              <Icon name={name} />
+            </button>
+          ))}
+        </nav>
+        {left && (
+          <>
+            <aside style={{ width: p.left }} aria-label="Explorer">
+              <div className="dockTitle">
+                <h2>Explorer</h2>
+                <button aria-label="Collapse Explorer" onClick={() => toggle("explorer")}>
+                  ×
+                </button>
+              </div>
+              <div className="row tools">
+                {opener}
+                {report && (
+                  <>
+                    <button
+                      title="Refresh project"
+                      aria-label="Refresh"
+                      disabled={busy}
+                      onClick={() => void project.refresh()}
+                    >
+                      ↻
+                    </button>
+                    <button
+                      title="Close Project"
+                      aria-label="Close Project"
+                      disabled={busy}
+                      onClick={() => void project.close()}
+                    >
+                      ×
+                    </button>
+                  </>
+                )}
+              </div>
+              {report ? <Tree project={report} open={open} /> : <Empty>No project selected.</Empty>}
+            </aside>
+            <Splitter
+              label="Explorer width"
+              edge="left"
+              min={180}
+              max={360}
+              value={p.left}
+              onChange={(left) => change({ left })}
+            />
+          </>
+        )}
+        <div className="center">
+          {!welcome && (
+            <div className="tabs">
+              {activities.map((name) => (
+                <button key={name} aria-pressed={!current && name === screen} onClick={() => go(name)}>
+                  {name}
+                </button>
+              ))}
+              {tabs.map((t) => (
+                <span key={tabId(t)}>
+                  <button
+                    aria-pressed={active === tabId(t)}
+                    title={tabId(t)}
+                    onClick={() => activate(tabId(t))}
+                  >
+                    {tabName(t)}
+                  </button>
+                  <button aria-label={"Close " + tabName(t)} onClick={() => close(tabId(t))}>
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+          <main id="workspace" tabIndex={-1}>
+            {welcome && (
+              <Welcome
+                opener={opener}
+                environment={environment}
+                reopen={(id) => void project.open(id)}
+                disabled={busy}
+                fixtures={() => configure("Runtime Chaos")}
+                remember={p.remember}
+              />
+            )}
+            {state.status === "error" && !expanded && <p role="alert">{state.message}</p>}
+            {["opening", "closing", "refreshing"].includes(state.status) && (
+              <p aria-live="polite">Project · {state.status}…</p>
+            )}
+            {!current && !welcome && <h1>{screen}</h1>}
+            {!current &&
+              screen === "Overview" &&
+              (report ? (
+                <Overview
+                  project={report}
+                  go={go}
+                  latest={latest}
+                  findings={findings}
+                  blocked={
+                    recovery?.blocked
+                      ? "Recovery required."
+                      : isolation && !isolation.engine
+                        ? "Docker unavailable."
+                        : undefined
+                  }
+                />
+              ) : (
+                <Empty>{opener}</Empty>
+              ))}
+            <div hidden={!!current || screen !== "Analysis"}>
+              {report ? (
+                <Analysis
+                  key={report.root}
+                  project={report}
+                  section={section}
+                  choose={choose}
+                  scan={scan}
+                  discovered={discovered}
+                  selected={selected}
+                  select={select}
+                  open={open}
+                  transfer={() => configure("Source Mutation")}
+                  inspect={inspect}
+                  locked={locked}
+                />
+              ) : (
+                <Empty>{opener}</Empty>
+              )}
+            </div>
+            <div hidden={!!current || screen !== "Experiments"}>
+              <div className="stack">
+                <Choices
+                  items={modes}
+                  value={mode}
+                  label="Experiment mode"
+                  onChange={setMode}
+                  disabled={locked}
+                />
+                <div className="steps" aria-label="Experiment phases">
+                  {["Configure", "Execution", "Results"].map((stage, i) => (
+                    <span
+                      key={stage}
+                      aria-current={(running ? 1 : job?.result ? 2 : 0) === i ? "step" : undefined}
+                    >
+                      {stage}
+                    </span>
+                  ))}
+                </div>
+                {isolation && !isolation.engine && (
+                  <p className="attention">
+                    Docker unavailable. Open Recovery to check the engine before preparing.
+                  </p>
+                )}
+                <div hidden={mode !== "Source Mutation"}>
+                  <MutationLab
+                    project={report}
+                    selected={scan && !scan.source.incomplete && !scan.source.warnings.length ? selected : []}
+                    edit={() => {
+                      choose("Mutations");
+                      go("Analysis");
+                    }}
+                    dock={{ ...dock, publish: publishMutation }}
+                  />
+                </div>
+                <div hidden={mode !== "Runtime Chaos"}>
+                  <RuntimeLab dock={{ ...dock, publish: publishRuntime }} />
+                </div>
+              </div>
+            </div>
+            {visits.History && (
+              <div hidden={!!current || screen !== "History"}>
+                <ExperimentHistory
+                  key={latest ?? report?.root}
+                  projectId={report?.projectId}
+                  open={open}
+                  inspect={readHistory}
+                  inline={!right}
+                  findings={findings}
+                  recover={() => reveal("Recovery")}
+                  locked={locked}
+                />
+              </div>
+            )}
+            {!current && screen === "Settings" && (
+              <Settings
+                prefs={p}
+                change={change}
+                info={info}
+                environment={environment}
+                check={() => void diagnose()}
+                disabled={checking || locked}
+              />
+            )}
+            {visits.Findings && (
+              <div hidden={!!current || screen !== "Findings"}>
+                <InvestigationReport
+                  key={investigation ?? latest ?? report?.root}
+                  experimentId={investigation ?? latest}
+                  projectId={report ? (report.projectId ?? null) : undefined}
+                  open={open}
+                  inspect={readFinding}
+                  inline={!right}
+                />
+              </div>
+            )}
+            {tabs.map((tab) => (
+              <div key={tabId(tab)} hidden={current !== tab}>
+                {tab.type === "Source" && report && (
+                  <Source project={report} path={tab.path} scan={scan} open={open} />
+                )}
+                {tab.type === "Diff" && <Diff edit={tab.edit} />}
+                {tab.type === "Evidence" && <Evidence id={tab.id} reference={tab.reference} />}
+                {tab.type === "Report" && <InvestigationReport experimentId={tab.id} document open={open} />}
+              </div>
+            ))}
+          </main>
+          {expanded && (
+            <>
+              <Splitter
+                edge="bottom"
+                label="Panel height"
+                min={120}
+                max={400}
+                value={p.bottom}
+                onChange={(bottom) => change({ bottom })}
+              />
+              <section className="bottom" style={{ height: p.bottom }}>
+                <div className="row">
+                  <Choices items={panels} label="Diagnostics" value={bottom} onChange={selectBottom} />
+                  <button className="quiet" aria-label="Collapse panel" onClick={toggleBottom}>
+                    ×
+                  </button>
+                </div>
+                <div className="diagnostics">
+                  {bottom === "Problems" ? (
+                    problems
+                  ) : bottom === "Output" ? (
+                    (output ?? "No output received.")
+                  ) : bottom === "Lifecycle" ? (
+                    (lifecycle ?? "No experiment selected.")
+                  ) : (
+                    <>
+                      <p>
+                        {recovery?.blocked
+                          ? "Recovery required"
+                          : recovery
+                            ? "No recovery blockers reported."
+                            : "Recovery status unknown"}
+                      </p>
+                      {issue || isolation?.issue || recovery?.issue}
+                      {recovery?.blockers.map((b) => (
+                        <p key={b.resource}>
+                          {b.experiment} · {b.resource} · {b.lastKnownStage} · {b.reason} · {b.action}
+                        </p>
+                      ))}
+                      <button disabled={checking || locked} onClick={() => void diagnose(true)}>
+                        Recheck Docker and recover owned resources
+                      </button>
+                    </>
+                  )}
+                </div>
+              </section>
+            </>
+          )}
+        </div>
+        {right && (
+          <>
+            <Splitter
+              label="Inspector width"
+              edge="right"
+              min={260}
+              max={480}
+              value={p.right}
+              onChange={(right) => change({ right })}
+            />
+            <aside style={{ width: p.right }} aria-label="Inspector">
+              <div className="dockTitle">
+                <h2>Inspector</h2>
+                <button aria-label="Collapse inspector" onClick={() => toggle("inspector")}>
+                  ×
+                </button>
+              </div>
+              <div className="stack inset">{details}</div>
+            </aside>
+          </>
+        )}
       </div>
-      {right&&<><Splitter label="Inspector width" edge="right" min={260} max={480} value={p.right} onChange={right=>change({right})}/>
-        <aside style={{width:p.right}} aria-label="Inspector"><div className="dockTitle"><h2>Inspector</h2>
-          <button aria-label="Collapse inspector" onClick={()=>toggle("inspector")}>×</button></div>
-          <div className="stack inset">{details}</div></aside></>}
+      <footer>
+        <button onClick={() => go(report ? "Overview" : "Welcome")}>{report?.name ?? "No project"}</button>
+        <button role="status" onClick={() => go("Settings")}>
+          {connection}
+        </button>
+        <button onClick={() => reveal("Recovery")}>{docker}</button>
+        <button onClick={() => go("Experiments")}>{status || "Experiments"}</button>
+        <button className={recovery?.blocked ? "recovery" : ""} onClick={() => reveal("Recovery")}>
+          {recovery?.blocked ? "Recovery required" : recovery ? "Recovery clear" : "Recovery unknown"}
+        </button>
+        {prefError && <span>Preferences unavailable</span>}
+      </footer>
     </div>
-    <footer>
-      <button onClick={()=>go(report?"Overview":"Welcome")}>{report?.name??"No project"}</button>
-      <button role="status" onClick={()=>go("Settings")}>{connection}</button>
-      <button onClick={()=>reveal("Recovery")}>{docker}</button>
-      <button onClick={()=>go("Experiments")}>{status||"Experiments"}</button>
-      <button className={recovery?.blocked?"recovery":""} onClick={()=>reveal("Recovery")}>{recovery?.blocked?"Recovery required":recovery?"Recovery clear":"Recovery unknown"}</button>
-      {prefError&&<span>Preferences unavailable</span>}
-    </footer>
-  </div>;
+  );
 }
