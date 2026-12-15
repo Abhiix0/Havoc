@@ -96,19 +96,28 @@ pub enum Evidence {
     Transition(u8),
 }
 
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum ResolvedEvidence {
+    Stage(Box<crate::experiment::observations::Observation>),
+    Transition(crate::experiment::observations::Transition),
+}
+
 impl Evidence {
-    pub fn resolve(self, detail: &Detail) -> Option<serde_json::Value> {
+    pub fn resolve(self, detail: &Detail) -> Option<ResolvedEvidence> {
         match self {
             Self::Stage(stage) => detail
                 .observations
                 .iter()
                 .find(|row| row.stage == stage)
-                .and_then(|row| serde_json::to_value(row).ok()),
+                .cloned()
+                .map(|row| ResolvedEvidence::Stage(Box::new(row))),
             Self::Transition(sequence) => detail
                 .transitions
                 .iter()
                 .find(|row| row.sequence == sequence)
-                .and_then(|row| serde_json::to_value(row).ok()),
+                .cloned()
+                .map(ResolvedEvidence::Transition),
         }
     }
 }

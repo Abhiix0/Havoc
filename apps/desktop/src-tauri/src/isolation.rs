@@ -10,6 +10,10 @@ use havoc_core::{
     experiment::coordinator::{Coordinator, RecoveryBlocker},
     experiment::history::Entry,
     experiment::observations::Detail,
+    intelligence::{
+        Evidence as FindingEvidence, Finding, ResolvedEvidence,
+        report::Report as InvestigationReport,
+    },
     isolation::{Docker, EngineStatus, FixtureResult},
     project::ProjectRoot,
     registry::{Registry, ensure_child},
@@ -146,6 +150,10 @@ pub async fn experiment_detail(
     request: PlanRequest,
     state: State<'_, IsolationState>,
 ) -> Result<Detail, String> {
+    read_experiment_detail(request.id, &state).await
+}
+
+async fn read_experiment_detail(id: ResourceId, state: &IsolationState) -> Result<Detail, String> {
     let registry = state
         .inner
         .lock()
@@ -153,11 +161,66 @@ pub async fn experiment_detail(
         .registry
         .clone()
         .ok_or("Experiment history is unavailable.")?;
-    async_runtime::spawn_blocking(move || registry.experiment_evidence(request.id))
+    async_runtime::spawn_blocking(move || registry.experiment_evidence(id))
         .await
         .map_err(|_| "Could not read the experiment record.")?
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "This experiment is no longer available.".into())
+}
+
+#[tauri::command]
+pub async fn investigation_report(
+    request: PlanRequest,
+    state: State<'_, IsolationState>,
+) -> Result<InvestigationReport, String> {
+    Ok(InvestigationReport::derive(
+        &read_experiment_detail(request.id, &state).await?,
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FindingRequest {
+    id: ResourceId,
+    finding_id: String,
+}
+
+#[tauri::command]
+pub async fn investigation_finding(
+    request: FindingRequest,
+    state: State<'_, IsolationState>,
+) -> Result<Finding, String> {
+    if request.finding_id.len() != 64
+        || !request
+            .finding_id
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err("Invalid finding identity.".into());
+    }
+    InvestigationReport::derive(&read_experiment_detail(request.id, &state).await?)
+        .findings
+        .into_iter()
+        .find(|finding| finding.id == request.finding_id)
+        .ok_or_else(|| "Finding unavailable for this experiment.".into())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EvidenceRequest {
+    id: ResourceId,
+    reference: FindingEvidence,
+}
+
+#[tauri::command]
+pub async fn investigation_evidence(
+    request: EvidenceRequest,
+    state: State<'_, IsolationState>,
+) -> Result<ResolvedEvidence, String> {
+    request
+        .reference
+        .resolve(&read_experiment_detail(request.id, &state).await?)
+        .ok_or_else(|| "Evidence unavailable for this experiment.".into())
 }
 
 impl Lab {

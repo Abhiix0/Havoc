@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { experimentDetail, experimentHistory, experimentRecovery, recoverIsolation } from "./ipc";
 import type { ExperimentDetail, ExperimentEntry, RecoveryView } from "./experimentContract";
+import { InvestigationReport } from "./InvestigationReport";
 
 const PAGE_SIZE = 20;
 
@@ -84,6 +85,7 @@ export function ExperimentHistory() {
       )}
       {entry && (
         <section aria-label="Experiment details">
+          <InvestigationReport key={entry.plan.id} experimentId={entry.plan.id} />
           <h4>{label(entry)}</h4>
           <p>Plan fingerprint <code>{entry.plan.fingerprint}</code></p>
           <p>{entry.interrupted ? "Interrupted. No application verdict was recorded." :

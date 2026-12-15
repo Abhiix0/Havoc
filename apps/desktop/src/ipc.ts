@@ -4,6 +4,25 @@ import { isRuntimeOptions, isRuntimeView, type Fault, type Fixture as RuntimeFix
 import { isFixtureOptions as isMutationFixtureOptions, isMutationDiscovery, isMutationView, type Discovery, type Fixture, type FixtureOption as MutationFixtureOption, type MutationView } from "./mutationContract";
 import { isProjectReport, type ProjectReport } from "./projectContract";
 import { isExperimentDetail, isExperimentHistory, isRecoveryView } from "./experimentContract";
+import { isFinding, isInvestigationReport, verifyEvidence, type EvidenceReference } from "./intelligenceContract";
+
+export async function investigationReport(id: string) {
+  const result = await invoke<unknown>("investigation_report", { request: { id } });
+  if (!isInvestigationReport(result) || result.experimentId !== id) throw new Error("Invalid investigation report.");
+  return result;
+}
+
+export async function investigationFinding(id: string, findingId: string) {
+  const result = await invoke<unknown>("investigation_finding", { request: { id, findingId } });
+  if (!isFinding(result) || result.experimentId !== id || result.id !== findingId) throw new Error("Invalid finding.");
+  return result;
+}
+
+export async function investigationEvidence(id: string, reference: EvidenceReference) {
+  const result = await invoke<unknown>("investigation_evidence", { request: { id, reference } });
+  if (!verifyEvidence(result, id, reference)) throw new Error("Invalid investigation evidence.");
+  return result;
+}
 
 export async function experimentHistory(offset: number) {
   const response = await invoke<unknown>("experiment_history", { offset });

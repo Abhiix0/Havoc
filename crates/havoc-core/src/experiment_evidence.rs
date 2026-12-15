@@ -24,7 +24,7 @@ CREATE TABLE experiment_observations (
 PRAGMA user_version=5;
 COMMIT;";
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(
     tag = "family",
     rename_all = "camelCase",
@@ -117,7 +117,7 @@ impl StageEvidence {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ApprovedFault {
     pub(crate) fault: Fault,
@@ -137,7 +137,7 @@ impl From<Schedule> for ApprovedFault {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Observation {
     evidence_id: String,
@@ -146,7 +146,7 @@ pub struct Observation {
     pub(crate) evidence: StageEvidence,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Transition {
     pub(crate) sequence: u8,

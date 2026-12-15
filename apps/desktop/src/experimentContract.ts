@@ -14,7 +14,7 @@ function either<A, B>(first: Check<A>, second: Check<B>): Check<A | B> {
   return (value): value is A | B => first(value) || second(value);
 }
 
-const selection = either(
+export const selection = either(
   record({ family: oneOf("sourceMutation"), fixture: oneOf("python", "javaScript", "typeScript") }),
   record({ family: oneOf("runtimeFault"), fixture: oneOf(...fixtures), fault: oneOf(...faults) }),
 );
@@ -22,7 +22,7 @@ const mutationVerdict = oneOf("passed", "testFailed", "killed", "survived", "inv
   "timedOut", "cancelled", "inconclusive", "notRun");
 const runtimeVerdict = oneOf("resilient", "degraded", "failed", "inconclusive", "timedOut", "cancelled", "notRun");
 const metrics = record({ attempted: uint, successful: uint, failures: uint, retries: uint, totalRequestMs: uint });
-const conclusion = either(
+export const conclusion = either(
   record({ family: oneOf("sourceMutation"), baseline: mutationVerdict, mutants: array(mutationVerdict, 6) }),
   record({ family: oneOf("runtimeFault"), baseline: runtimeVerdict, fault: runtimeVerdict,
     recovery: oneOf("havocRestoration", "observedAfterFault", "noLossObserved", "unverified"),
@@ -70,8 +70,8 @@ const stageEvidence = either(
     observation: stage, restoration: oneOf("havocRestoration", "observedAfterFault", "noLossObserved", "unverified"),
     completeness }),
 );
-const observation = record({ evidenceId: text, stage: uint, recordedAt: uint, evidence: stageEvidence });
-const transition = record({
+export const observation = record({ evidenceId: text, stage: uint, recordedAt: uint, evidence: stageEvidence });
+export const transition = record({
   sequence: uint, observedAt: uint,
   lifecycle: record({
     state: oneOf("draft", "preparing", "awaitingAuthorization", "authorized", "runningBaseline",
