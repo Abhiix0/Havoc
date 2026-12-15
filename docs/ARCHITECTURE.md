@@ -32,4 +32,6 @@ flowchart TD
 
 The [decision record](DECISIONS.md) keeps crate boundaries, interface coordination, isolation details and experiment schemas open.
 
+Trusted local Python projects use the same mutation adapter and coordinator as built-in fixtures. The approved workload selects one fixed unittest discovery directory. Mutants are derived from one verified baseline snapshot during preparation. Comparable test identities and outcomes support the mutation verdict and are recorded with the existing stage evidence.
+
 The fixture coordinator in `havoc-core` shares an active-run reservation across mutation and runtime experiments. Tauri owns native confirmation and delegates exact-plan approval consumption to the core. A durable lifecycle intent precedes fixture preparation. The adapters commit baseline and experiment transitions before starting the associated workloads, and record typed observations before admitting the next stage. The registry remains authoritative for cleanup. Restart marks unfinished experiments interrupted, and verified reconciliation appends a cleanup transition without changing the previous observations.

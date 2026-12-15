@@ -46,7 +46,9 @@ In **Mutation Lab**, choose a built-in fixture, prepare a plan, review and appro
 
 For **Runtime Lab**, select an application and fault, prepare the plan, review the request indexes and limits, then approve in the Windows dialog before starting. The runtime fixture uses the same pinned Python image as Safety Lab. The baseline and fault workloads use independent containers and snapshots.
 
-Under **Experiments**, use **Load history** to review local fixture results, interruptions and pending cleanup. History retains a plan fingerprint and family-specific summary. Imported projects remain available for read-only discovery.
+To run a trusted, dependency-free local Python project, open its folder in **Project Explorer**. In **Mutation Lab**, discover and select Python edits, choose unittest discovery at the project root or in `tests/`, and prepare the plan. Review and approve it in the native dialog before starting. Use **Cancel preparation** while the snapshot is being prepared. The runner looks for `test_*.py`. Try the workflow with `fixtures/unittest-project`. Other imported workloads remain discovery-only.
+
+Under **Experiments**, use **Load history** to review local results, test observations, interruptions and cleanup.
 
 ```powershell
 cargo test --locked -p havoc-core --test runtime -- --ignored --test-threads=1
