@@ -10,6 +10,9 @@ use crate::{
 #[path = "intelligence_mutation.rs"]
 pub mod mutation;
 
+#[path = "intelligence_runtime.rs"]
+pub mod runtime;
+
 pub const RULE_SET_VERSION: u16 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

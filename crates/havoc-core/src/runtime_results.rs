@@ -95,7 +95,7 @@ pub enum Recovery {
     Unverified,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Metrics {
     pub attempted: usize,
@@ -229,12 +229,22 @@ pub(crate) fn stage(
     } else {
         Verdict::Inconclusive
     };
+    let metrics = timeline_metrics(&timeline);
+    Stage {
+        verdict,
+        timeline: Some(timeline),
+        metrics: Some(metrics),
+        cleanup_verified,
+    }
+}
+
+pub(crate) fn timeline_metrics(timeline: &Timeline) -> Metrics {
     let successful = timeline
         .requests
         .iter()
         .filter(|request| request.kind == RequestKind::Ok)
         .count();
-    let metrics = Metrics {
+    Metrics {
         attempted: timeline.requests.len(),
         successful,
         failures: timeline.requests.len() - successful,
@@ -248,16 +258,10 @@ pub(crate) fn stage(
             .iter()
             .map(|request| u64::from(request.duration_ms))
             .sum(),
-    };
-    Stage {
-        verdict,
-        timeline: Some(timeline),
-        metrics: Some(metrics),
-        cleanup_verified,
     }
 }
 
-fn valid(timeline: &Timeline, fixture: Fixture, schedule: Option<Schedule>) -> bool {
+pub(crate) fn valid(timeline: &Timeline, fixture: Fixture, schedule: Option<Schedule>) -> bool {
     if timeline.application.len() != usize::from(REQUESTS)
         || timeline.requests.len() > 10
         || timeline.faults.len() > 10
