@@ -205,6 +205,60 @@ pub async fn close_project(
         .await
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct SourceRequest {
+    project_id: String,
+    path: String,
+}
+
+impl SourceRequest {
+    fn read(self, root: &ProjectRoot) -> Result<Option<havoc_core::source::Preview>, ProjectError> {
+        if self.project_id.len() != 64
+            || root.project_id().as_deref() != Some(self.project_id.as_str())
+        {
+            return Err(ProjectError::DifferentProject);
+        }
+        Ok(havoc_core::source::preview(root, &self.path))
+    }
+}
+
+#[tauri::command]
+pub async fn read_source(
+    request: SourceRequest,
+    state: State<'_, ProjectState>,
+) -> Result<Option<havoc_core::source::Preview>, ProjectError> {
+    let selected = state.selected_local()?;
+    let session = state.inner().clone();
+    async_runtime::spawn_blocking(move || {
+        let result = request.read(&selected)?;
+        if !Arc::ptr_eq(&session.selected_local()?, &selected) {
+            return Err(ProjectError::DifferentProject);
+        }
+        Ok(result)
+    })
+    .await
+    .map_err(|_| ProjectError::InspectionFailed)?
+}
+
+#[cfg(test)]
+#[test]
+fn source_cannot_supply_a_root_or_stale_identity() {
+    assert!(
+        serde_json::from_str::<SourceRequest>(r#"{"projectId":"a","path":"test.py","root":"C:"}"#)
+            .is_err()
+    );
+    let root = ProjectRoot::open(&std::env::current_dir().unwrap()).unwrap();
+    let request = SourceRequest {
+        project_id: "a".repeat(64),
+        path: "test.py".into(),
+    };
+    assert!(matches!(
+        request.read(&root),
+        Err(ProjectError::DifferentProject)
+    ));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

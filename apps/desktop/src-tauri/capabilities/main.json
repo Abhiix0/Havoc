@@ -5,6 +5,7 @@
   "windows": ["main"],
   "permissions": [
     "allow-get-app-info",
+    "allow-read-source",
     "allow-open-project",
     "allow-refresh-project",
     "allow-close-project",

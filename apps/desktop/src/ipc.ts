@@ -179,6 +179,20 @@ export async function discoverProjectMutations(): Promise<Discovery | null> {
   return response;
 }
 
+type Preview = {file:Discovery["source"]["files"][number];content:string};
+export async function readSource(projectId:string,path:string):Promise<Preview|null> {
+  if(!/^[a-f0-9]{64}$/.test(projectId)||path.length>4096||/[\\:\0]/.test(path)||path.split("/").some(s=>!s||s==="."||s===".."))
+    throw new Error("Invalid source request.");
+  const data=await invoke<unknown>("read_source",{request:{projectId,path}});
+  if(data===null)return null;
+  if(!data||typeof data!=="object"||!("content" in data)||typeof data.content!=="string"||data.content.length>131072||
+    !("file" in data)||!data.file||typeof data.file!=="object"||!("path" in data.file)||data.file.path!==path||
+    !("bytes" in data.file)||data.file.bytes!==new TextEncoder().encode(data.content).length||data.file.bytes>131072||
+    !isMutationDiscovery({source:{files:[data.file],warnings:[],incomplete:false},candidates:[],truncated:false}))
+    throw new Error("Invalid source preview.");
+  return data as Preview;
+}
+
 export async function listMutationFixtures(): Promise<MutationFixtureOption[]> {
   const response = await invoke<unknown>("list_mutation_fixtures");
   if (!isMutationFixtureOptions(response)) throw new Error("Unexpected mutation fixture options.");

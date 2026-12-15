@@ -104,6 +104,58 @@ pub struct SourceReport {
     pub incomplete: bool,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Preview {
+    pub file: SourceFile,
+    pub content: String,
+}
+
+/// Resolve only exact entries accepted by the bounded, handle-relative source scanner.
+/// The caller's string is never joined to a filesystem path.
+pub fn preview(root: &ProjectRoot, path: &str) -> Option<Preview> {
+    if path.len() > 4096
+        || path.contains(['\\', ':', '\0'])
+        || path.split('/').any(|part| matches!(part, "" | "." | ".."))
+        || Language::from_path(path).is_none()
+    {
+        return None;
+    }
+    let mut result = None;
+    scan(root, |file, content, _| {
+        if file.path == path {
+            result = Some(Preview {
+                file: file.clone(),
+                content: content.to_owned(),
+            });
+        }
+    });
+    result
+}
+
+#[cfg(all(windows, test))]
+#[test]
+fn previews_only_supported_relative_scanned_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("ok.py"), "x = 1").unwrap();
+    std::fs::write(dir.path().join("large.py"), vec![b'x'; MAX_FILE_BYTES + 1]).unwrap();
+    let root = ProjectRoot::open(dir.path()).unwrap();
+    assert_eq!(preview(&root, "ok.py").unwrap().content, "x = 1");
+    for bad in [
+        "../ok.py",
+        "./ok.py",
+        "large.py",
+        "\\ok.py",
+        "C:/ok.py",
+        "ok.py:stream",
+        "ok.txt",
+        "/ok.py",
+        "a//ok.py",
+    ] {
+        assert!(preview(&root, bad).is_none());
+    }
+}
+
 pub fn inspect(root: &ProjectRoot) -> SourceReport {
     scan(root, |_, _, _| {})
 }

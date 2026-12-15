@@ -5,7 +5,8 @@ import type { IsolationView } from "./isolationContract";
 import { Brand, Choices, Empty, Facts, Splitter } from "./Ghost";
 import { Icon, screens, tabId, tabName, Tree, useLayout, type DocumentTab, type Screen } from "./workspace";
 import { useProject } from "./useProject";
-import { ProjectIntelligence } from "./ProjectIntelligence";
+import { Analysis, Source, Diff, type Section } from "./Analysis";
+import type { Discovery, Mutation } from "./mutationContract";
 import { MutationLab } from "./MutationLab";
 import { RuntimeLab } from "./RuntimeLab";
 import { ExperimentHistory } from "./ExperimentHistory";
@@ -34,6 +35,13 @@ export function App() {
   const report=state.report;
   const [peek,setPeek]=useState<"explorer"|"inspector">();
   const [context,inspect]=useState<ReactNode>();
+  const [section,choose]=useState<Section>("Intelligence");
+  const [scan,setScan]=useState<Discovery>();
+  const [selected,select]=useState<Mutation[]>([]);
+  function discovered(value?:Discovery){
+    setScan(value);select([]);inspect(undefined);
+    setTabs(old=>old.filter(t=>t.type!=="Diff"&&t.type!=="Source")); activate("");
+  }
   const [investigation,selectInvestigation]=useState<string>();
   const [latest]=useState<string>();
   function findings(id:string) { selectInvestigation(id);go("Findings"); }
@@ -73,7 +81,7 @@ export function App() {
   },[attempt]);
   useEffect(()=>{
     if(state.status==="ready" || state.status==="idle") {
-      setTabs([]); inspect(undefined); selectInvestigation(undefined);
+      setTabs([]); discovered(); choose("Intelligence"); inspect(undefined); selectInvestigation(undefined);
       if (p.remember&&state.report) rememberProject(state.report); go(state.report?"Overview":"Welcome");
       if(state.report?.warnings.length) reveal("Problems");
     }
@@ -104,7 +112,7 @@ export function App() {
     {isolation?.issue&&<p className="attention">{isolation.issue}</p>}
     {issue&&<p className="attention">{issue}</p>}
   </section>;
-  const details=current ? <Facts values={{View:current.type,Identity:tabId(current)}}/> : context ??
+  const details=current?.type==="Diff"?<Diff edit={current.edit}/>:current ? <Facts values={{View:current.type,Identity:tabId(current)}}/> : (screen==="Analysis"?context:null) ??
     (report?<Facts values={{Project:report.name,Root:report.root,Entries:report.entries.length,Warnings:report.warnings.length}}/>:environment);
   return <div className="ide" style={{zoom:p.scale/100,height:10000/p.scale+"vh"}}>
     <header className="top">
@@ -142,12 +150,17 @@ export function App() {
           {!current&&!welcome&&<h1>{screen}</h1>}
           {!current&&screen==="Overview"&&(report?<Overview project={report} go={go} latest={latest} findings={findings}
             blocked={recovery?.blocked?"Recovery required.":isolation&&!isolation.engine?"Docker unavailable.":undefined}/>:<Empty>{opener}</Empty>)}
-          {!current&&screen==="Analysis"&&(report?<ProjectIntelligence report={report}/>:<Empty>{opener}</Empty>)}
+          <div hidden={!!current||screen!=="Analysis"}>{report?<Analysis key={report.root} project={report} section={section} choose={choose}
+            scan={scan} discovered={discovered} selected={selected} select={select} open={open}
+            transfer={()=>go("Experiments")} inspect={inspect} locked={locked}/>:<Empty>{opener}</Empty>}</div>
           <div hidden={!!current||screen!=="Experiments"}><MutationLab project={report}/><RuntimeLab/></div>
           <div hidden={!!current||screen!=="History"}><ExperimentHistory/></div>
           {!current&&screen==="Settings"&&environment}
           {!current&&screen==="Findings"&&<Empty>{investigation??"Open an investigation in History."}</Empty>}
-          {current&&<Empty>{tabName(current)} · Preview unavailable.</Empty>}
+          {tabs.map(tab=><div key={tabId(tab)} hidden={current!==tab}>
+            {tab.type==="Source"&&report&&<Source project={report} path={tab.path} scan={scan} open={open}/>}
+            {tab.type==="Diff"&&<Diff edit={tab.edit}/>}
+          </div>)}
         </main>
         {expanded&&<><Splitter edge="bottom" label="Panel height" min={120} max={400} value={p.bottom} onChange={bottom=>change({bottom})}/>
           <section className="bottom" style={{height:p.bottom}}>

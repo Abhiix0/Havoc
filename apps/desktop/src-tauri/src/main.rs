@@ -27,6 +27,7 @@ fn main() -> ExitCode {
         })
         .invoke_handler(tauri::generate_handler![
             get_app_info,
+            project::read_source,
             project::open_project,
             project::refresh_project,
             project::close_project,
