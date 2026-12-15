@@ -92,20 +92,7 @@ fn parse_frame(output: &str) -> Option<Evidence> {
         return None;
     }
     let evidence: Evidence = serde_json::from_str(frame).ok()?;
-    if evidence.discovered.len() > MAX_TESTS
-        || evidence.executed.len() > evidence.discovered.len()
-        || evidence.discovered.iter().any(|id| !valid_id(id))
-        || !evidence.discovered.windows(2).all(|pair| pair[0] < pair[1])
-        || !evidence
-            .executed
-            .windows(2)
-            .all(|pair| pair[0].0 < pair[1].0)
-        || evidence
-            .executed
-            .iter()
-            .any(|(id, _)| evidence.discovered.binary_search(id).is_err())
-        || (evidence.status == Status::Complete && !evidence.complete())
-    {
+    if !evidence.consistent() || (evidence.status == Status::Complete && !evidence.complete()) {
         return None;
     }
     Some(evidence)
@@ -124,8 +111,21 @@ fn valid_id(id: &str) -> bool {
 }
 
 impl Evidence {
+    fn consistent(&self) -> bool {
+        self.discovered.len() <= MAX_TESTS
+            && self.executed.len() <= self.discovered.len()
+            && self.discovered.iter().all(|id| valid_id(id))
+            && self.discovered.windows(2).all(|pair| pair[0] < pair[1])
+            && self.executed.windows(2).all(|pair| pair[0].0 < pair[1].0)
+            && self
+                .executed
+                .iter()
+                .all(|(id, _)| self.discovered.binary_search(id).is_ok())
+    }
+
     fn complete(&self) -> bool {
         self.status == Status::Complete
+            && self.consistent()
             && self.discovered.len() == self.executed.len()
             && self.executed.iter().all(|(_, outcome)| outcome.is_some())
     }

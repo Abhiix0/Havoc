@@ -7,6 +7,9 @@ use crate::{
     source::{self, Location},
 };
 
+#[path = "intelligence_mutation.rs"]
+pub mod mutation;
+
 pub const RULE_SET_VERSION: u16 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -128,14 +131,29 @@ impl Signal {
         interpretation: &'static str,
     ) -> Self {
         let severity = match category {
-            Category::BaselineFailure | Category::InfrastructureFailure | Category::SafetyAndCleanup => Severity::Blocking,
-            Category::TestDetectionWeakness | Category::ObservedApplicationFailure | Category::ResilienceWeakness => Severity::Attention,
+            Category::BaselineFailure
+            | Category::InfrastructureFailure
+            | Category::SafetyAndCleanup => Severity::Blocking,
+            Category::TestDetectionWeakness
+            | Category::ObservedApplicationFailure
+            | Category::ResilienceWeakness => Severity::Attention,
             _ => Severity::Information,
         };
         Self {
-            rule, category, severity, completeness, evidence, title,
-            observed: observed.into(), interpretation, location: None,
-            confidence: if completeness == Completeness::Complete { Confidence::Observed } else { Confidence::Limited },
+            rule,
+            category,
+            severity,
+            completeness,
+            evidence,
+            title,
+            observed: observed.into(),
+            interpretation,
+            location: None,
+            confidence: if completeness == Completeness::Complete {
+                Confidence::Observed
+            } else {
+                Confidence::Limited
+            },
             limitation: "This observation applies to the recorded experiment conditions.",
         }
     }
