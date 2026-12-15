@@ -16,6 +16,9 @@ pub mod runtime;
 #[path = "intelligence_uncertainty.rs"]
 pub mod uncertainty;
 
+#[path = "intelligence_guidance.rs"]
+mod guidance;
+
 pub const RULE_SET_VERSION: u16 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -186,6 +189,7 @@ pub struct Finding {
     pub location: Option<SourceLocation>,
     pub evidence: Vec<Evidence>,
     pub limitation: &'static str,
+    pub guidance: guidance::Guidance,
 }
 
 impl Finding {
@@ -206,6 +210,7 @@ impl Finding {
             return None;
         }
         let experiment_id = detail.entry.plan.id();
+        let selection = detail.entry.plan.selection();
         let key = serde_json::to_vec(&(
             experiment_id,
             RULE_SET_VERSION,
@@ -216,7 +221,7 @@ impl Finding {
         Some(Self {
             id: source::hash(&key),
             experiment_id,
-            selection: detail.entry.plan.selection(),
+            selection,
             rule: signal.rule,
             rule_version: RULE_SET_VERSION,
             category: signal.category,
@@ -229,6 +234,7 @@ impl Finding {
             location: signal.location,
             evidence: signal.evidence,
             limitation: signal.limitation,
+            guidance: guidance::for_rule(signal.rule, selection),
         })
     }
 }
