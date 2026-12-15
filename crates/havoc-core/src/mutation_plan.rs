@@ -194,6 +194,8 @@ pub struct Plan {
     pub(crate) max_mutants: usize,
     pub(crate) max_total_ms: u32,
     #[serde(skip)]
+    pub(crate) project_id: Option<String>,
+    #[serde(skip)]
     pub(crate) baseline_record: ResourceId,
     #[serde(skip)]
     pub(crate) prepared: Instant,
@@ -358,6 +360,7 @@ impl Plan {
                 mutants,
                 max_mutants: MAX_MUTANTS,
                 max_total_ms: MAX_EXPERIMENT_MS,
+                project_id: project.project_id(),
                 baseline_record: record.id,
                 prepared: Instant::now(),
             })
@@ -432,6 +435,7 @@ impl Plan {
             mutants,
             max_mutants: MAX_MUTANTS,
             max_total_ms: MAX_EXPERIMENT_MS,
+            project_id: None,
             baseline_record: baseline_record.id,
             prepared: Instant::now(),
         })

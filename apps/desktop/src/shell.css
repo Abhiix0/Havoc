@@ -38,3 +38,10 @@ footer { height:24px; border-top:var(--line); background:var(--graphite); overfl
 footer button { font-size:11px; padding:0 12px; min-height:22px; border-radius:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 footer button:first-child { margin-right:auto; color:var(--frost) }
 @container (max-width:660px) { main { padding:16px 20px } .tabs button { padding-inline:7px } }
+.welcome { margin:clamp(16px,10vh,112px) auto 0; max-width:760px; gap:16px }
+.welcome h1 .brand { font-size:48px; letter-spacing:-1px; gap:16px }
+.tagline { color:var(--frost); font-size:16px; margin-bottom:12px }
+.welcomeGrid { display:grid; grid-template-columns:1fr 1fr; gap:32px; margin-top:20px; border-top:var(--line); padding-top:24px }
+.recent { display:grid; text-align:left; padding:4px 0; color:var(--frost) }
+.recent small { white-space:nowrap; text-overflow:ellipsis; overflow:hidden }
+@container (max-width:600px) { .welcomeGrid { grid-template-columns:1fr } }

@@ -35,6 +35,7 @@ const warningCodes = [
 export type WarningCode = (typeof warningCodes)[number];
 
 export interface ProjectReport {
+  projectId?: string | null;
   root: string;
   name: string;
   complete: boolean;
@@ -73,7 +74,7 @@ const candidate = record<Candidate>({
   confidence: oneOf("uncertain", "inferred", "declared"),
 });
 
-export const isProjectReport = record<ProjectReport>({
+const projectReport = record<Omit<ProjectReport,"projectId">>({
   root: text,
   name: text,
   complete: boolean,
@@ -89,3 +90,7 @@ export const isProjectReport = record<ProjectReport>({
     candidates: array(candidate, 128),
   }),
 });
+
+export const isProjectReport: Check<ProjectReport> = (value): value is ProjectReport =>
+  projectReport(value) && (!("projectId" in value) || value.projectId === null ||
+    typeof value.projectId === "string" && /^[a-f0-9]{64}$/.test(value.projectId));

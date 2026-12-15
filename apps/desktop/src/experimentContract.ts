@@ -37,9 +37,9 @@ const entry = record({
   unresolvedResources: uint,
 });
 
-export type ExperimentEntry = typeof entry extends Check<infer T> ? T : never;
+export type ExperimentEntry = (typeof entry extends Check<infer T> ? T : never) & { projectId?: string | null };
 export const isExperimentEntry: Check<ExperimentEntry> = (value): value is ExperimentEntry =>
-  entry(value) && (value.conclusion === null ||
+  entry(value) && (!("projectId" in value) || value.projectId === null || typeof value.projectId === "string" && /^[a-f0-9]{64}$/.test(value.projectId)) && (value.conclusion === null ||
     (!value.interrupted && value.conclusion.family === value.plan.selection.family));
 export const isExperimentHistory = array(isExperimentEntry, 20);
 

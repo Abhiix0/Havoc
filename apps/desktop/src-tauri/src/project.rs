@@ -25,6 +25,7 @@ pub enum ProjectError {
     LinkedRoot,
     InaccessibleRoot,
     InspectionFailed,
+    DifferentProject,
 }
 
 impl From<DiscoveryError> for ProjectError {
@@ -111,10 +112,17 @@ impl Drop for Operation {
 #[tauri::command]
 pub async fn open_project(
     window: WebviewWindow,
+    expected: Option<String>,
     isolation: State<'_, crate::isolation::IsolationState>,
     host: State<'_, crate::lab::LabState>,
     state: State<'_, ProjectState>,
 ) -> Result<Option<ProjectReport>, ProjectError> {
+    if expected
+        .as_deref()
+        .is_some_and(|id| id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Err(ProjectError::InspectionFailed);
+    }
     isolation.change_project(|| Ok(())).await?;
     let operation = state.begin()?;
     let inspected = async_runtime::spawn_blocking(move || {
@@ -133,6 +141,9 @@ pub async fn open_project(
             .map_err(|_| ProjectError::NonLocalRoot)?;
         let project = Arc::new(ProjectRoot::open(&path)?);
         let report = project.inspect();
+        if expected.is_some() && expected != report.project_id {
+            return Err(ProjectError::DifferentProject);
+        }
         Ok::<_, ProjectError>(Some((project, report)))
     })
     .await

@@ -8,7 +8,7 @@ import { preferences, defaults, tabId } from "./workspace";
 vi.mock("@tauri-apps/api/core",()=>({ invoke:vi.fn() }));
 const bridge=vi.mocked(invoke);
 const info={ productName:"HAVOC Test Build",appVersion:"1.2.3",coreVersion:"4.5.6" };
-const project={ root:"D:/Alpha",name:"Alpha",entries:[{path:"a.py",kind:"file"}],warnings:[],complete:true,
+const project={ root:"D:/Alpha",name:"Alpha",entries:[{path:"a.py",kind:"file" as const}],warnings:[],complete:true,
   intelligence:{ecosystems:[],languages:[],packageManagers:[],frameworks:[],manifests:[],git:null,candidates:[]} };
 beforeEach(()=>{
   bridge.mockReset();
@@ -72,4 +72,21 @@ test("preferences are bounded and ignore unknown fields",()=>{
 test("observation identity includes experiment and kind",()=>{
   const reference={kind:"stage" as const,index:0};
   expect(tabId({type:"Evidence",id:"a",reference})).not.toBe(tabId({type:"Evidence",id:"b",reference}));
+});
+test("recent projects are limited to five and reopening sends only an identity",async()=>{
+  const {rememberProject,recentProjects}=await import("./Overview");
+  for(let i=0;i<7;i++) rememberProject({...project,root:"D:/"+i,projectId:String(i).repeat(64)});
+  expect(recentProjects()).toHaveLength(5);
+  render(<App/>);
+  fireEvent.click(screen.getByText("D:/6"));
+  expect(bridge).toHaveBeenCalledWith("open_project",{expected:"6".repeat(64)});
+});
+test("history is never associated by display name",async()=>{
+  const {Overview}=await import("./Overview");
+  const {experimentHistory}=await import("./ipc");
+  bridge.mockResolvedValueOnce([]);
+  render(<Overview project={{...project,projectId:"a".repeat(64)}} go={()=>{}} findings={()=>{}}/>);
+  await screen.findByText(/No matching investigation/);
+  expect(bridge).not.toHaveBeenCalledWith("investigation_report",expect.anything());
+  await expect(experimentHistory(0)).rejects.toBeDefined();
 });

@@ -51,6 +51,7 @@ COMMIT;";
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
+    pub project_id: Option<String>,
     pub plan: PlanIdentity,
     pub created_at: i64,
     pub completed_at: Option<i64>,
@@ -225,6 +226,15 @@ impl Registry {
         plan: &PlanIdentity,
         resources: &[ResourceId],
     ) -> Result<(), RegistryError> {
+        self.begin_scoped_experiment(plan, resources, None)
+    }
+
+    pub(crate) fn begin_scoped_experiment(
+        &self,
+        plan: &PlanIdentity,
+        resources: &[ResourceId],
+        project_id: Option<&str>,
+    ) -> Result<(), RegistryError> {
         if !plan.validate()
             || !(2..=1 + crate::mutation_plan::MAX_MUTANTS).contains(&resources.len())
         {
@@ -234,8 +244,8 @@ impl Registry {
         let transaction = db.transaction()?;
         let id = plan.id().to_string();
         transaction.execute(
-            "INSERT INTO experiments(id, plan, created_at) VALUES (?1, ?2, unixepoch())",
-            params![id, encode(plan)?],
+            "INSERT INTO experiments(id, plan, created_at, project_id) VALUES (?1, ?2, unixepoch(), ?3)",
+            params![id, encode(plan)?, project_id],
         )?;
         for resource in resources {
             if transaction.execute(
@@ -337,10 +347,19 @@ const SELECT: &str =
     "SELECT e.id, e.plan, e.created_at, e.completed_at, e.conclusion, e.interrupted,
     (SELECT count(*) FROM experiment_resources AS link
      LEFT JOIN records AS resource ON resource.id=link.resource_id
-     WHERE link.experiment_id=e.id AND (resource.stage IS NULL OR resource.stage != 'cleaned'))
+     WHERE link.experiment_id=e.id AND (resource.stage IS NULL OR resource.stage != 'cleaned')), e.project_id
     FROM experiments AS e";
 
-type RawEntry = (String, String, i64, Option<i64>, Option<String>, bool, u32);
+type RawEntry = (
+    String,
+    String,
+    i64,
+    Option<i64>,
+    Option<String>,
+    bool,
+    u32,
+    Option<String>,
+);
 
 fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawEntry> {
     Ok((
@@ -351,11 +370,27 @@ fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawEntry> {
         row.get(4)?,
         row.get(5)?,
         row.get(6)?,
+        row.get(7)?,
     ))
 }
 
 fn hydrate(raw: RawEntry) -> Result<Entry, RegistryError> {
-    let (id, plan, created_at, completed_at, conclusion, interrupted, unresolved_resources) = raw;
+    let (
+        id,
+        plan,
+        created_at,
+        completed_at,
+        conclusion,
+        interrupted,
+        unresolved_resources,
+        project_id,
+    ) = raw;
+    if project_id
+        .as_ref()
+        .is_some_and(|id| id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Err(RegistryError::Corrupt);
+    }
     let plan: PlanIdentity = decode(&plan)?;
     if !plan.validate() || plan.id().to_string() != id {
         return Err(RegistryError::Corrupt);
@@ -374,6 +409,7 @@ fn hydrate(raw: RawEntry) -> Result<Entry, RegistryError> {
         return Err(RegistryError::Corrupt);
     }
     Ok(Entry {
+        project_id,
         plan,
         created_at,
         completed_at,

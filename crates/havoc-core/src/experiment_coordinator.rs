@@ -292,7 +292,7 @@ impl MutationRun {
         let resources: Vec<_> = std::iter::once(plan.baseline_record)
             .chain(plan.mutants.iter().map(|mutant| mutant.record))
             .collect();
-        registry.begin_experiment(&identity, &resources)?;
+        registry.begin_scoped_experiment(&identity, &resources, plan.project_id.as_deref())?;
         let lifecycle = ExecutionLifecycle {
             registry,
             id: identity.id(),

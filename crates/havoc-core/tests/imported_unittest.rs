@@ -96,6 +96,8 @@ async fn active_imported_cancellation_and_restart_keep_owned_resources_recoverab
         let registry = Registry::open(store.path()).unwrap();
         assert!(coordinator.reconcile(&registry).await.unwrap().is_empty());
         let entry = registry.experiment_detail(id).unwrap().unwrap();
+        assert!(root.project_id().is_some());
+        assert_eq!(entry.project_id, root.project_id());
         assert_eq!(entry.interrupted, interrupt);
         assert_eq!(entry.unresolved_resources, 0);
         assert!(registry.pending().unwrap().is_empty());

@@ -13,12 +13,12 @@ export function useProject() {
 
   useEffect(() => () => { request.current += 1; }, []);
 
-  async function inspect(status: "opening" | "refreshing") {
+  async function inspect(status: "opening" | "refreshing", expected?:string) {
     const previous = state.report;
     const ticket = ++request.current;
     setState({ status, report: null });
     try {
-      const result = await (status === "opening" ? openProject() : refreshProject());
+      const result = await (status === "opening" ? openProject(expected) : refreshProject());
       if (ticket !== request.current) return;
       const report = result ?? (status === "opening" ? previous : null);
       setState(report ? { status: "ready", report } : { status: "idle", report: null });
@@ -41,7 +41,7 @@ export function useProject() {
     }
   }
 
-  return { state, open: () => inspect("opening"), refresh: () => inspect("refreshing"), close };
+  return { state, open: (expected?:string) => inspect("opening",expected), refresh: () => inspect("refreshing"), close };
 }
 
 function message(error: unknown): string {

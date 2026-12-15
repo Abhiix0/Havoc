@@ -75,7 +75,9 @@ pub struct DiscoveryWarning {
 }
 
 #[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ProjectReport {
+    pub project_id: Option<String>,
     pub root: String,
     pub name: String,
     pub entries: Vec<ProjectEntry>,
@@ -124,6 +126,24 @@ impl ProjectRoot {
         Path::new(&self.root)
     }
 
+    /// Local directory identity for history only. Never a filesystem capability.
+    pub fn project_id(&self) -> Option<String> {
+        use sha2::{Digest, Sha256};
+        let created = self
+            .directory
+            .dir_metadata()
+            .ok()?
+            .created()
+            .ok()?
+            .into_std()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?;
+        let mut hash = Sha256::new();
+        hash.update(self.root.as_bytes());
+        hash.update(created.as_nanos().to_le_bytes());
+        Some(format!("{:x}", hash.finalize()))
+    }
+
     pub fn inspect(&self) -> ProjectReport {
         self.inspect_with_limits(MAX_DEPTH, MAX_ENTRIES)
     }
@@ -131,6 +151,7 @@ impl ProjectRoot {
     fn inspect_with_limits(&self, depth: usize, remaining: usize) -> ProjectReport {
         let mut scan = Scan {
             report: ProjectReport {
+                project_id: self.project_id(),
                 root: self.root.clone(),
                 name: self.name.clone(),
                 entries: Vec::new(),

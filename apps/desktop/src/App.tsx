@@ -9,6 +9,7 @@ import { ProjectIntelligence } from "./ProjectIntelligence";
 import { MutationLab } from "./MutationLab";
 import { RuntimeLab } from "./RuntimeLab";
 import { ExperimentHistory } from "./ExperimentHistory";
+import { Overview, Welcome, rememberProject } from "./Overview";
 import "./shell.css";
 
 const panels = ["Output","Problems","Lifecycle","Recovery"] as const;
@@ -33,6 +34,9 @@ export function App() {
   const report=state.report;
   const [peek,setPeek]=useState<"explorer"|"inspector">();
   const [context,inspect]=useState<ReactNode>();
+  const [investigation,selectInvestigation]=useState<string>();
+  const [latest]=useState<string>();
+  function findings(id:string) { selectInvestigation(id);go("Findings"); }
   const [running]=useState(false);
   const [locked]=useState(false);
   const [status]=useState("");
@@ -69,7 +73,8 @@ export function App() {
   },[attempt]);
   useEffect(()=>{
     if(state.status==="ready" || state.status==="idle") {
-      setTabs([]); inspect(undefined); go(state.report?"Overview":"Welcome");
+      setTabs([]); inspect(undefined); selectInvestigation(undefined);
+      if (p.remember&&state.report) rememberProject(state.report); go(state.report?"Overview":"Welcome");
       if(state.report?.warnings.length) reveal("Problems");
     }
     if(state.status==="error") reveal("Problems");
@@ -130,13 +135,18 @@ export function App() {
             <button aria-label={"Close "+tabName(t)} onClick={()=>close(tabId(t))}>×</button></span>)}
         </div>}
         <main id="workspace" tabIndex={-1}>
-          {welcome&&<div className="stack welcome"><h1>Welcome to HAVOC</h1>{opener}{environment}</div>}
+          {welcome&&<Welcome opener={opener} environment={environment} reopen={id=>void project.open(id)}
+            disabled={busy} fixtures={()=>go("Experiments")} remember={p.remember}/>}
+          {state.status==="error"&&<p role="alert">{state.message}</p>}
+          {["opening","closing","refreshing"].includes(state.status)&&<p aria-live="polite">Project · {state.status}…</p>}
           {!current&&!welcome&&<h1>{screen}</h1>}
-          {!current&&(screen==="Overview"||screen==="Analysis")&&(report?<ProjectIntelligence report={report}/>:<Empty>{opener}</Empty>)}
+          {!current&&screen==="Overview"&&(report?<Overview project={report} go={go} latest={latest} findings={findings}
+            blocked={recovery?.blocked?"Recovery required.":isolation&&!isolation.engine?"Docker unavailable.":undefined}/>:<Empty>{opener}</Empty>)}
+          {!current&&screen==="Analysis"&&(report?<ProjectIntelligence report={report}/>:<Empty>{opener}</Empty>)}
           <div hidden={!!current||screen!=="Experiments"}><MutationLab project={report}/><RuntimeLab/></div>
           <div hidden={!!current||screen!=="History"}><ExperimentHistory/></div>
           {!current&&screen==="Settings"&&environment}
-          {!current&&screen==="Findings"&&<Empty>Open an investigation in History.</Empty>}
+          {!current&&screen==="Findings"&&<Empty>{investigation??"Open an investigation in History."}</Empty>}
           {current&&<Empty>{tabName(current)} · Preview unavailable.</Empty>}
         </main>
         {expanded&&<><Splitter edge="bottom" label="Panel height" min={120} max={400} value={p.bottom} onChange={bottom=>change({bottom})}/>

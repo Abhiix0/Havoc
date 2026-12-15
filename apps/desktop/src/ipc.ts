@@ -79,12 +79,13 @@ const projectErrors = {
   notDirectory: "The selected path is not a directory.",
   linkedRoot: "The selected path contains a link or an unavailable filesystem entry.",
   inaccessibleRoot: "HAVOC could not access the selected directory.",
+  differentProject: "That folder does not match the recent project. Use Open Project to choose a different folder.",
   inspectionFailed: "Could not inspect the selected project.",
 };
 
-async function invokeProject(command: "open_project" | "refresh_project" | "close_project"): Promise<unknown> {
+async function invokeProject(command: "open_project" | "refresh_project" | "close_project", expected?: string): Promise<unknown> {
   try {
-    return await invoke<unknown>(command);
+    return expected ? await invoke<unknown>(command,{expected}) : await invoke<unknown>(command);
   } catch (error) {
     const known = typeof error === "string" && Object.hasOwn(projectErrors, error)
       ? projectErrors[error as keyof typeof projectErrors]
@@ -93,15 +94,15 @@ async function invokeProject(command: "open_project" | "refresh_project" | "clos
   }
 }
 
-async function inspect(command: "open_project" | "refresh_project"): Promise<ProjectReport | null> {
-  const result = await invokeProject(command);
+async function inspect(command: "open_project" | "refresh_project", expected?: string): Promise<ProjectReport | null> {
+  const result = await invokeProject(command, expected);
   if (result === null) return null;
   if (!isProjectReport(result)) throw new Error("The project inspector returned invalid data.");
   return result;
 }
 
-export function openProject(): Promise<ProjectReport | null> {
-  return inspect("open_project");
+export function openProject(expected?: string): Promise<ProjectReport | null> {
+  return inspect("open_project",expected);
 }
 
 export function refreshProject(): Promise<ProjectReport | null> {

@@ -139,6 +139,22 @@ fn fixture(files: &[(&str, &str)]) -> tempfile::TempDir {
     directory
 }
 
+#[test]
+fn same_name_in_distinct_roots_does_not_share_history() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let identity = |base: &std::path::Path| {
+        let path = base.join("same");
+        std::fs::create_dir_all(&path).unwrap();
+        super::ProjectRoot::open(&path)
+            .unwrap()
+            .project_id()
+            .unwrap()
+    };
+    assert_eq!(identity(a.path()), identity(a.path()));
+    assert_ne!(identity(a.path()), identity(b.path()));
+}
+
 fn inspect_fixture(files: &[(&str, &str)]) -> ProjectReport {
     let fixture = fixture(files);
     ProjectRoot::open(fixture.path()).unwrap().inspect()
