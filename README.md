@@ -2,13 +2,11 @@
 
 ### The IDE for breaking software.
 
-HAVOC is a standalone desktop IDE in development for controlled resilience experiments. Developers and AI coding agents will be able to introduce deliberate failures in isolated project snapshots, observe the consequences and verify recovery.
+HAVOC is a local Windows desktop IDE for investigating how software responds to controlled failures. Rust enforces execution policy, prepares isolated snapshots, records observations in SQLite and derives findings and reports. The Ghost workspace supports read-only discovery for Python and JavaScript/TypeScript projects without Docker.
 
-- **Source Code Chaos** will apply syntax-aware changes and controlled exceptions, run existing tests, and show mutation diffs and test evidence.
-- **Runtime Chaos** will exercise authorized development and test targets with controlled dependency errors, latency, malformed responses and managed process interruption.
-- **Desktop and MCP** will expose the same local Rust engine, safety policies and evidence pipeline through a dedicated experimentation workstation and an agent interface.
-
-The Windows desktop supports read-only discovery for Python and JavaScript/TypeScript projects. The Execution Lab runs seven HAVOC-owned development fixtures in disposable host workspaces. The Safety Lab runs a separate HAVOC-owned fixture in a restricted Linux container on Windows x64. The Mutation Lab discovers syntax-aware edits in selected projects and runs mutation experiments for built-in Python, JavaScript and TypeScript fixtures. Imported project commands remain unexecuted suggestions. The Runtime Lab runs approved loopback failure scenarios against HAVOC-owned defensive and fragile applications. MCP remains planned.
+- **Source Mutation** discovers syntax-aware edits. Execution supports HAVOC-owned Python, JavaScript and TypeScript fixtures and trusted, dependency-free Python unittest projects.
+- **Runtime Chaos** applies seven bounded faults to HAVOC-owned defensive and fragile applications. Imported applications are excluded.
+- **Findings** and **History** link investigations to recorded evidence. Workload outcomes and cleanup status are independent.
 
 ## Development
 
@@ -19,9 +17,9 @@ npm.cmd ci --prefix apps/desktop
 npm.cmd run tauri --prefix apps/desktop -- dev
 ```
 
-The window should show **Connected to Rust** and both Cargo versions. Choose **Open Project** and select `fixtures/legacy-demo-app` to see the directory tree, package metadata and declared test candidate. **Refresh** rescans the selected folder, and **Close Project** clears the workspace. In **Execution Lab**, choose a fixture and select **Run Fixture**. **Cancel Run** stops an active run. Result labels describe the fixture process and cleanup. The startup terminal shows native build and launch diagnostics. See the [environment audit](docs/development/ENVIRONMENT.md) for Windows prerequisites.
+On **Welcome**, choose **Open Project** and select `fixtures/unittest-project` in the Windows folder picker. **Overview** shows capabilities and checks the latest 20 records for a project identity match. In **Analysis**, inspect source, open **Mutations**, select **Discover project mutations**, choose candidates and use **Configure Experiment**. Imported execution discovers `test_*.py` at the project root or in `tests/`. Other imported workloads remain discovery-only. See the [environment audit](docs/development/ENVIRONMENT.md) for Windows prerequisites.
 
-For the Safety Lab, start Docker Desktop in Linux container mode and ensure the pinned Python image is already local. The app never pulls images or falls back to host execution. Select **Prepare isolated fixture**, review the plan, select **Request native approval**, confirm in the Windows dialog, then select **Start isolated fixture**. Use **Check Docker and recover resources** after resolving a cleanup failure.
+For execution, start Docker Desktop in Linux container mode and make the appropriate pinned image available locally. HAVOC does not pull images or fall back to host execution. Python and runtime fixtures use the Python image. JavaScript and TypeScript fixtures use the Node image.
 
 ```powershell
 docker image inspect docker.io/library/python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
@@ -42,21 +40,17 @@ npm.cmd run build --prefix apps/desktop
 cargo build --locked -p havoc-desktop --features custom-protocol
 ```
 
-In **Mutation Lab**, choose a built-in fixture, prepare a plan, review and approve it in the native dialog, and start the experiment. Python uses the Safety Lab image. JavaScript and TypeScript require the pinned Node image already present locally. TypeScript fixtures use Node's type stripping. The mutation score counts killed and surviving mutants and shows excluded outcomes separately.
+In **Experiments**, choose **Prepare Experiment**. Review the snapshot, selected edits or fault schedule, execution sequence and isolation limits. Request native approval, confirm in Windows and then explicitly start the experiment. A changed plan requires fresh approval. Imported snapshot preparation and active execution have separate cancellation controls. If cleanup remains unresolved, inspect **Recovery**, resolve the blocker and choose **Recheck Docker and recover owned resources**.
 
-For **Runtime Lab**, select an application and fault, prepare the plan, review the request indexes and limits, then approve in the Windows dialog before starting. The runtime fixture uses the same pinned Python image as Safety Lab. The baseline and fault workloads use independent containers and snapshots.
+For a built-in scenario, use **Explore Diagnostic Fixtures**. In **Runtime Chaos**, choose the defensive or fragile application and a fault. Baseline and fault workloads use independent containers and snapshots.
 
-To run a trusted, dependency-free local Python project, open its folder in **Project Explorer**. In **Mutation Lab**, discover and select Python edits, choose unittest discovery at the project root or in `tests/`, and prepare the plan. Review and approve it in the native dialog before starting. Use **Cancel preparation** while the snapshot is being prepared. The runner looks for `test_*.py`. Try the workflow with `fixtures/unittest-project`. Other imported workloads remain discovery-only.
-
-Under **Experiments**, use **Load history** to review local results, test observations, interruptions and cleanup.
-
-Open a history record and choose **Generate report** to review findings, investigation guidance and the supporting stage or lifecycle evidence. Reports are derived locally from stored observations. Historical summaries without detailed observations show the evidence gap.
+Inspect **Results** for the baseline, workload and cleanup. Mutation scores use killed and surviving mutants as the denominator and show exclusions separately. In **History**, select a record and choose **Open Findings**. Follow evidence references or choose **Open Investigation Report**. Reports use recorded observations. Older records without project identity remain accessible in all-local history.
 
 ```powershell
 cargo test --locked -p havoc-core --test runtime -- --ignored --test-threads=1
 ```
 
-Frontend tests mock Tauri invocation. Native Windows x64 verification covered all seven fixture scenarios, bounded live output, cancellation and shutdown with a live descendant, and read-only project discovery. GitHub Actions is configured to compile the native build and run the quality gates.
+Frontend tests mock Tauri invocation. Phase 09 native testing used Windows x64 and WebView2 at 125% display scaling. See the [roadmap](docs/ROADMAP.md) for outstanding acceptance checks. GitHub Actions is configured to compile the native build and run the quality gates.
 
 Build a Windows installer with `npm.cmd run tauri --prefix apps/desktop -- build`. A debug NSIS installer was generated. Installation remains untested. If the workspace drive is short on disk space, set `$env:CARGO_TARGET_DIR = Join-Path $env:TEMP 'havoc-cargo-target'` before running Cargo or Tauri, with TEMP on a drive that has space.
 

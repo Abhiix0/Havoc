@@ -6,6 +6,8 @@
 
 **Phase 02 status:** Complete on Windows x64. Native directory selection, read-only discovery, project switching and the Rust and frontend quality gates passed.
 
+**Phase 09 status** — Ghost IDE implemented on Windows x64. Acceptance remains partial. Native WebView2 checks at 125% scaling covered project selection, imported unittest mutations, defensive and fragile HTTP 503 fixtures, rejected approval, cancellation, evidence and restart. The Docker suite exposed a baseline timeout with unresolved cleanup. Ownership-checked reconciliation cleared the retained resource and all five runtime tests passed on rerun with unchanged limits. Native Windows scaling at 100% and 150%, offline Docker and project switching during unresolved recovery still need verification. Existing dependency and historical secret scan findings remain open. Owner review and hands-on acceptance are pending.
+
 **Phase 08 status:** Verified on Windows x64. Investigation reports were checked against persisted imported mutation evidence and real Docker runtime observations. Native WebView2 opened a finding and resolved its supporting unittest evidence. Owner acceptance is pending.
 
 **Phase 07 status:** Verified on Windows x64 with Docker Desktop Linux containers. Three consecutive imported Python unittest experiments produced a passing baseline, one killed mutant, one surviving mutant, and verified cleanup. Native verification covered folder selection, explicit approval, preparation cancellation, and history after restart. Imported execution is limited to trusted, dependency-free Python unittest projects. Owner acceptance is pending.
@@ -29,7 +31,7 @@
 | 06 | Runtime Chaos | Observe behavior under bounded failures | Dependency fault and managed-process adapters, restoration evidence | 04 | Fault activation, cancellation and cleanup are verified |
 | 07 | Experiment Engine | Unify source and runtime lifecycles | Shared planning, orchestration, state and local records | 05, 06 | Both experiment families use a common lifecycle with traceable terminal states |
 | 08 | Failure Intelligence | Explain observed failures | Signals, evidence-backed findings, deterministic remediation and uncertainty | 07 | Findings link to observations and inconclusive cases remain explicit |
-| 09 | IDE Experience | Provide an end-to-end desktop workflow | Planning, authorization, output and report views | 07, 08 | Users can complete and review an authorized experiment from the desktop |
+| 09 | Ghost IDE | Investigate a project from one persistent desktop workspace | Read-only analysis, plan review, execution, findings, evidence, reports, history and preferences | 07, 08 | Users can complete and review an authorized experiment from the desktop |
 | 10 | MCP Integration | Enable agent access through shared policy | MCP tools and authorization parity tests | 07, 08, 09 | Agent workflows obey the same controls and report model |
 | 11 | Validation and Hardening | Verify release behavior and safety | Benchmark runs, regression coverage, platform and failure-path validation | 09, 10 | Release checks pass on supported platforms and known limitations are recorded |
 | 12 | Public Release | Publish the validated initial product | Release packages, user guides and changelog | 11 | Distributed artifacts and documented setup verified |
