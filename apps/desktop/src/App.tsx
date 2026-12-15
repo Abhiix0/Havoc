@@ -12,6 +12,7 @@ import { RuntimeLab } from "./RuntimeLab";
 import { ExperimentHistory } from "./ExperimentHistory";
 import { Overview, Welcome, rememberProject } from "./Overview";
 import type { Activity } from "./Run";
+import { Evidence, InvestigationReport } from "./InvestigationReport";
 import "./shell.css";
 
 const panels = ["Output","Problems","Lifecycle","Recovery"] as const;
@@ -35,6 +36,7 @@ export function App() {
   const {state}=project;
   const report=state.report;
   const [peek,setPeek]=useState<"explorer"|"inspector">();
+  const [reading,readFinding]=useState<ReactNode>();
   const [context,inspect]=useState<ReactNode>();
   const [section,choose]=useState<Section>("Intelligence");
   const [scan,setScan]=useState<Discovery>();
@@ -140,7 +142,7 @@ export function App() {
     {isolation?.issue&&<p className="attention">{isolation.issue}</p>}
     {issue&&<p className="attention">{issue}</p>}
   </section>;
-  const details=current?.type==="Diff"?<Diff edit={current.edit}/>:current ? <Facts values={{View:current.type,Identity:tabId(current)}}/> : (screen==="Experiments"?job?.inspector:screen==="Analysis"?context:null) ??
+  const details=current?.type==="Diff"?<Diff edit={current.edit}/>:current ? <Facts values={{View:current.type,Identity:tabId(current)}}/> : (screen==="Findings"?reading:screen==="Experiments"?job?.inspector:screen==="Analysis"?context:null) ??
     (report?<Facts values={{Project:report.name,Root:report.root,Entries:report.entries.length,Warnings:report.warnings.length}}/>:environment);
   return <div className="ide" style={{zoom:p.scale/100,height:10000/p.scale+"vh"}}>
     <header className="top">
@@ -190,10 +192,12 @@ export function App() {
             </div></div>
           <div hidden={!!current||screen!=="History"}><ExperimentHistory/></div>
           {!current&&screen==="Settings"&&environment}
-          {!current&&screen==="Findings"&&<Empty>{investigation??"Open an investigation in History."}</Empty>}
+          {screen==="Findings"&&<div hidden={!!current}><InvestigationReport key={investigation??latest??report?.root} experimentId={investigation??latest} projectId={report?.projectId} open={open} inspect={readFinding} inline={!right}/></div>}
           {tabs.map(tab=><div key={tabId(tab)} hidden={current!==tab}>
             {tab.type==="Source"&&report&&<Source project={report} path={tab.path} scan={scan} open={open}/>}
             {tab.type==="Diff"&&<Diff edit={tab.edit}/>}
+            {tab.type==="Evidence"&&<Evidence id={tab.id} reference={tab.reference}/>}
+            {tab.type==="Report"&&<InvestigationReport experimentId={tab.id} document open={open}/>}
           </div>)}
         </main>
         {expanded&&<><Splitter edge="bottom" label="Panel height" min={120} max={400} value={p.bottom} onChange={bottom=>change({bottom})}/>

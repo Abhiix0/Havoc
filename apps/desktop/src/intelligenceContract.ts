@@ -47,7 +47,7 @@ export const isInvestigationReport: Check<InvestigationReport> = (value): value 
       (value.mutationScore.denominator === value.mutationScore.counts.killed + value.mutationScore.counts.survived &&
        (value.mutationScore.denominator === 0) === (value.mutationScore.percent === null)));
 
-export function verifyEvidence(value: unknown, id: string, reference: EvidenceReference) {
+export function verifyEvidence(value: unknown, id: string, reference: EvidenceReference): value is import("./experimentContract").ExperimentDetail["observations"][number] | import("./experimentContract").ExperimentDetail["transitions"][number] {
   return reference.kind === "stage"
     ? observation(value) && value.stage === reference.index && value.evidenceId === `${id}:${reference.index}`
     : transition(value) && value.sequence === reference.index;
