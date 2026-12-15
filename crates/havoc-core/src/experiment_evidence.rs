@@ -120,10 +120,10 @@ impl StageEvidence {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ApprovedFault {
-    fault: Fault,
-    requests: Vec<u8>,
-    delay_ms: u16,
-    restore_service: bool,
+    pub(crate) fault: Fault,
+    pub(crate) requests: Vec<u8>,
+    pub(crate) delay_ms: u16,
+    pub(crate) restore_service: bool,
 }
 
 impl From<Schedule> for ApprovedFault {
@@ -141,26 +141,26 @@ impl From<Schedule> for ApprovedFault {
 #[serde(rename_all = "camelCase")]
 pub struct Observation {
     evidence_id: String,
-    stage: u8,
+    pub(crate) stage: u8,
     recorded_at: i64,
-    evidence: StageEvidence,
+    pub(crate) evidence: StageEvidence,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Transition {
-    sequence: u8,
+    pub(crate) sequence: u8,
     observed_at: i64,
-    lifecycle: Lifecycle,
+    pub(crate) lifecycle: Lifecycle,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Detail {
     #[serde(flatten)]
-    entry: Entry,
-    observations: Vec<Observation>,
-    transitions: Vec<Transition>,
+    pub(crate) entry: Entry,
+    pub(crate) observations: Vec<Observation>,
+    pub(crate) transitions: Vec<Transition>,
 }
 
 impl Registry {
@@ -197,7 +197,7 @@ impl Registry {
         let key = id.to_string();
         let mut query = db.prepare(
             "SELECT stage, recorded_at, evidence FROM experiment_observations
-             WHERE experiment_id=?1 ORDER BY stage LIMIT 7",
+             WHERE experiment_id=?1 ORDER BY stage LIMIT 8",
         )?;
         let observations = query
             .query_map([&key], |row| {
@@ -212,10 +212,10 @@ impl Registry {
                     evidence: serde_json::from_str(&raw).map_err(|_| RegistryError::Corrupt)?,
                 })
             })
-            .collect::<Result<_, RegistryError>>()?;
+            .collect::<Result<Vec<_>, RegistryError>>()?;
         let mut query = db.prepare(
             "SELECT sequence, observed_at, lifecycle FROM experiment_lifecycle
-             WHERE experiment_id=?1 ORDER BY sequence LIMIT 17",
+             WHERE experiment_id=?1 ORDER BY sequence LIMIT 18",
         )?;
         let transitions = query
             .query_map([&key], |row| {
@@ -229,7 +229,10 @@ impl Registry {
                     lifecycle: serde_json::from_str(&raw).map_err(|_| RegistryError::Corrupt)?,
                 })
             })
-            .collect::<Result<_, RegistryError>>()?;
+            .collect::<Result<Vec<_>, RegistryError>>()?;
+        if observations.len() > crate::mutation_plan::MAX_MUTANTS + 1 || transitions.len() > 17 {
+            return Err(RegistryError::Corrupt);
+        }
         Ok(Some(Detail {
             entry,
             observations,
