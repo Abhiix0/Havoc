@@ -78,6 +78,10 @@ impl Lifecycle {
         self.cleanup
     }
 
+    pub fn outcome(&self) -> Option<Outcome> {
+        self.outcome
+    }
+
     pub fn transition(
         &mut self,
         event: Event,

@@ -13,6 +13,9 @@ pub mod mutation;
 #[path = "intelligence_runtime.rs"]
 pub mod runtime;
 
+#[path = "intelligence_uncertainty.rs"]
+pub mod uncertainty;
+
 pub const RULE_SET_VERSION: u16 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -75,6 +78,9 @@ pub enum Rule {
     Rejected,
     CleanupPending,
     EvidenceUnavailable,
+    UnittestImportError,
+    UnittestDiscoveryError,
+    NoExecutedTests,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
