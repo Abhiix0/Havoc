@@ -103,6 +103,35 @@ async fn real_runtime_faults_activate_and_clean_up() {
             detail["observations"][1]["evidence"]["approvedFault"]["fault"],
             fault.key()
         );
+        let investigation = registry.investigation_report(report.id).unwrap().unwrap();
+        let expected = match report.fault.verdict {
+            Verdict::Resilient => havoc_core::intelligence::Rule::RuntimeResilient,
+            Verdict::Degraded => havoc_core::intelligence::Rule::RuntimeDegraded,
+            _ => panic!("Unexpected defensive scenario verdict"),
+        };
+        assert!(
+            investigation
+                .findings
+                .iter()
+                .any(|item| item.rule == expected)
+        );
+        assert!(
+            investigation
+                .findings
+                .iter()
+                .any(|item| item.rule == havoc_core::intelligence::Rule::RuntimeRetry)
+        );
+        if fault.schedule().restore_service {
+            assert!(
+                investigation
+                    .findings
+                    .iter()
+                    .any(|item| item.rule == havoc_core::intelligence::Rule::HavocRestoration)
+            );
+        }
+        for finding in investigation.findings {
+            println!("{}: {}", finding.title, finding.observed);
+        }
         assert!(registry.pending().unwrap().is_empty());
     }
     assert_eq!(std::fs::read(original).unwrap(), before);
@@ -115,18 +144,18 @@ async fn fragile_application_fails_then_recovers_after_havoc_restoration() {
     let registry = Registry::open(temp.path()).unwrap();
     let docker = Docker::open(&registry).unwrap();
     let plan =
-        PreparedRuntime::prepare(&registry, Fixture::Fragile, Fault::TerminateService).unwrap();
+        Coordinator::prepare_runtime(&registry, Fixture::Fragile, Fault::TerminateService).unwrap();
     let approvals = RuntimeAuthorizations::default();
     approvals.record_native_approval(plan.plan()).unwrap();
-    let permit = approvals.consume(plan.plan()).unwrap();
+    let coordinator = Coordinator::default();
+    let run = coordinator.admit_runtime(&approvals, &plan).unwrap();
     assert!(approvals.consume(plan.plan()).is_err());
     let (_cancel, receiver) = watch::channel(false);
     let (progress, _) = watch::channel(RuntimeProgress::Baseline);
-    let report = Report::classify(
-        runtime::execute(&docker, &registry, plan, permit, receiver, progress)
-            .await
-            .unwrap(),
-    );
+    let report = run
+        .execute(&docker, &registry, plan, receiver, progress)
+        .await
+        .unwrap();
     assert_eq!(report.fault.verdict, Verdict::Failed, "{report:?}");
     assert_eq!(report.recovery, Recovery::HavocRestoration);
     let metrics = report.fault.metrics.unwrap();
@@ -135,6 +164,71 @@ async fn fragile_application_fails_then_recovers_after_havoc_restoration() {
         (4, 5, 0)
     );
     assert!(report.cleanup_verified && registry.pending().unwrap().is_empty());
+    let investigation = registry.investigation_report(report.id).unwrap().unwrap();
+    assert!(
+        investigation
+            .findings
+            .iter()
+            .any(|item| item.rule == havoc_core::intelligence::Rule::RuntimeFailed)
+    );
+    assert!(
+        investigation
+            .findings
+            .iter()
+            .any(|item| item.rule == havoc_core::intelligence::Rule::HavocRestoration)
+    );
+    assert!(
+        !investigation
+            .findings
+            .iter()
+            .any(|item| item.rule == havoc_core::intelligence::Rule::RuntimeRetry)
+    );
+    for finding in investigation.findings {
+        println!("{}: {}", finding.title, finding.observed);
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires Docker Desktop Linux engine and the pinned Python image"]
+async fn fragile_malformed_response_finding_reports_only_the_observed_failure() {
+    use havoc_core::intelligence::Rule;
+    let temp = support::TestStore::new();
+    let registry = Registry::open(temp.path()).unwrap();
+    let docker = Docker::open(&registry).unwrap();
+    let plan =
+        Coordinator::prepare_runtime(&registry, Fixture::Fragile, Fault::MalformedBody).unwrap();
+    let approvals = RuntimeAuthorizations::default();
+    approvals.record_native_approval(plan.plan()).unwrap();
+    let run = Coordinator::default()
+        .admit_runtime(&approvals, &plan)
+        .unwrap();
+    let (_cancel, receiver) = watch::channel(false);
+    let (progress, _) = watch::channel(RuntimeProgress::Baseline);
+    let result = run
+        .execute(&docker, &registry, plan, receiver, progress)
+        .await
+        .unwrap();
+    let record = registry.investigation_report(result.id).unwrap().unwrap();
+    let failure = record
+        .findings
+        .iter()
+        .find(|item| item.rule == Rule::RuntimeFailed)
+        .unwrap();
+    assert!(
+        failure
+            .observed
+            .contains("Malformed response activated at requests [2]")
+    );
+    assert!(failure.location.is_none());
+    assert!(failure.guidance.investigate.contains("response validation"));
+    assert!(
+        !record
+            .findings
+            .iter()
+            .any(|item| item.rule == Rule::HavocRestoration)
+    );
+    assert!(registry.pending().unwrap().is_empty());
+    println!("{}: {}", failure.title, failure.observed);
 }
 
 #[tokio::test]

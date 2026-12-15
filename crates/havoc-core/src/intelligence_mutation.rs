@@ -79,6 +79,7 @@ pub fn signals(detail: &Detail) -> Vec<Signal> {
             }
         };
         let comparable = passed
+            && (!imported || *exit_code == Some(0))
             && *completeness == Completeness::Complete
             && *cleanup_verified == Some(true)
             && evidence_verdict == Some(*verdict)
@@ -212,5 +213,46 @@ fn surviving_rule(edit: &Mutation) -> Rule {
         Operator::Boolean => Rule::SurvivingBoolean,
         Operator::NegateCondition => Rule::SurvivingCondition,
         Operator::BooleanReturn => Rule::SurvivingReturn,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source::{Language, Location};
+
+    #[test]
+    fn guidance_rule_tracks_the_actual_approved_operator() {
+        for (operator, original, replacement, expected) in [
+            (Operator::Comparison, ">=", ">", Rule::SurvivingBoundary),
+            (Operator::Comparison, "==", "!=", Rule::SurvivingEquality),
+            (Operator::Arithmetic, "+", "-", Rule::SurvivingArithmetic),
+            (Operator::Boolean, "and", "or", Rule::SurvivingBoolean),
+            (
+                Operator::NegateCondition,
+                "ready",
+                "(not (ready))",
+                Rule::SurvivingCondition,
+            ),
+            (
+                Operator::BooleanReturn,
+                "True",
+                "False",
+                Rule::SurvivingReturn,
+            ),
+        ] {
+            let edit = Mutation {
+                operator,
+                id: "id".into(),
+                path: "subject.py".into(),
+                language: Language::Python,
+                source_hash: String::new(),
+                range: 0..original.len(),
+                location: Location { line: 1, column: 1 },
+                original: original.into(),
+                replacement: replacement.into(),
+            };
+            assert_eq!(surviving_rule(&edit), expected);
+        }
     }
 }

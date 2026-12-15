@@ -166,3 +166,163 @@ impl Registry {
         Ok(self.experiment_evidence(id)?.as_ref().map(Report::derive))
     }
 }
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use crate::{
+        experiment::{PlanRef, coordinator::Coordinator},
+        mutation_plan::Fixture,
+    };
+    use proptest::prelude::*;
+
+    fn captured() -> Detail {
+        let store = tempfile::tempdir().unwrap();
+        let registry = Registry::open(store.path()).unwrap();
+        let plan = Coordinator::prepare_mutation(&registry, Fixture::Python, &[]).unwrap();
+        let identity = PlanRef::SourceMutation(&plan).identity().unwrap();
+        let records = std::iter::once(plan.baseline_record)
+            .chain(plan.mutants.iter().map(|mutant| mutant.record))
+            .collect::<Vec<_>>();
+        registry.begin_experiment(&identity, &records).unwrap();
+        for (stage, verdict, changed) in [
+            (0, Verdict::Passed, None),
+            (1, Verdict::Survived, Some(plan.mutants[0].diff.clone())),
+        ] {
+            registry
+                .record_stage(
+                    plan.id(),
+                    stage,
+                    &StageEvidence::SourceMutation {
+                        unittest: None,
+                        diff: changed,
+                        verdict,
+                        assertion: Some("HAVOC:passed".into()),
+                        duration_ms: Some(2),
+                        exit_code: Some(0),
+                        cleanup_verified: Some(true),
+                        completeness: Completeness::Complete,
+                    },
+                )
+                .unwrap();
+        }
+        registry.experiment_evidence(plan.id()).unwrap().unwrap()
+    }
+
+    #[test]
+    fn recognises_boundary_survival_without_diagnosing_an_application_defect() {
+        let detail = captured();
+        let report = Report::derive(&detail);
+        let finding = report
+            .findings
+            .iter()
+            .find(|finding| finding.rule == Rule::SurvivingBoundary)
+            .unwrap();
+        assert_eq!(finding.category, Category::TestDetectionWeakness);
+        assert!(finding.interpretation.contains("equivalent"));
+        assert_eq!(finding.evidence, [Evidence::Stage(0), Evidence::Stage(1)]);
+        assert!(finding.location.is_some());
+        assert_eq!(
+            serde_json::to_value(report).unwrap(),
+            serde_json::to_value(Report::derive(&detail)).unwrap()
+        );
+    }
+
+    #[test]
+    fn contradictory_or_legacy_evidence_cannot_support_detection_or_resilience() {
+        let mut detail = captured();
+        if let StageEvidence::SourceMutation { verdict, .. } = &mut detail.observations[1].evidence
+        {
+            *verdict = Verdict::Killed;
+        }
+        let report = Report::derive(&detail);
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|finding| finding.rule == Rule::MutationInconclusive)
+        );
+        assert!(
+            report
+                .findings
+                .iter()
+                .all(|finding| finding.rule != Rule::DetectedMutation)
+        );
+        assert_eq!(report.mutation_score.unwrap().percent, None);
+        detail.observations.clear();
+        detail.entry.interrupted = true;
+        let report = Report::derive(&detail);
+        assert_eq!(report.completeness, Completeness::Missing);
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|finding| finding.rule == Rule::EvidenceUnavailable)
+        );
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|finding| finding.rule == Rule::CleanupPending)
+        );
+    }
+
+    #[test]
+    fn reconciliation_changes_cleanup_without_rewriting_a_workload_finding() {
+        use crate::experiment::lifecycle::Event;
+        use std::time::{Duration, Instant};
+        let mut detail = captured();
+        detail.entry.completed_at = Some(10);
+        let now = Instant::now();
+        let deadline = now + Duration::from_secs(1);
+        let last = detail.transitions.last_mut().unwrap();
+        for event in [
+            Event::Authorize,
+            Event::Start,
+            Event::BaselinePassed,
+            Event::Stop(Outcome::Completed),
+            Event::Cleaned(Cleanup::RecoveryRequired),
+        ] {
+            last.lifecycle.transition(event, now, deadline).unwrap();
+        }
+        let before = Report::derive(&detail);
+        assert_eq!(before.cleanup, Some(Cleanup::RecoveryRequired));
+        assert!(
+            before
+                .findings
+                .iter()
+                .any(|finding| finding.rule == Rule::CleanupPending)
+        );
+        detail.entry.unresolved_resources = 0;
+        detail
+            .transitions
+            .last_mut()
+            .unwrap()
+            .lifecycle
+            .transition(Event::Reconciled, now, deadline)
+            .unwrap();
+        let after = Report::derive(&detail);
+        assert_eq!(after.cleanup, Some(Cleanup::Verified));
+        assert_eq!(after.execution_outcome, before.execution_outcome);
+        let substantive = |report: Report| {
+            report
+                .findings
+                .into_iter()
+                .filter(|finding| finding.rule != Rule::CleanupPending)
+                .map(|finding| finding.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(substantive(before), substantive(after));
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(16))]
+        #[test]
+        fn unsupported_stage_references_are_rejected(index in 2u8..=u8::MAX) {
+            let detail = captured();
+            let signal = Signal::new(Rule::DetectedMutation, Category::TestDetectionObservation,
+                Completeness::Complete, vec![Evidence::Stage(index)], "Detection", "Observed", "Interpretation");
+            prop_assert!(Finding::from_signal(&detail, signal).is_none());
+        }
+    }
+}

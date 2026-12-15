@@ -219,3 +219,95 @@ pub fn fault_name(fault: Fault) -> &'static str {
         Fault::Intermittent => "Intermittent HTTP failure",
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime_results::{RequestKind, RequestObservation};
+
+    #[cfg(windows)]
+    #[test]
+    fn a_scheduled_but_unapplied_fault_cannot_support_a_behaviour_finding() {
+        use crate::{
+            experiment::{PlanRef, coordinator::Coordinator},
+            registry::Registry,
+        };
+        let store = tempfile::tempdir().unwrap();
+        let registry = Registry::open(store.path()).unwrap();
+        let prepared =
+            Coordinator::prepare_runtime(&registry, Fixture::Defensive, Fault::Latency).unwrap();
+        let identity = PlanRef::RuntimeFault(prepared.plan()).identity().unwrap();
+        registry
+            .begin_experiment(&identity, &prepared.resource_ids())
+            .unwrap();
+        let stage = || {
+            let timeline = Timeline {
+                requests: (1..=crate::runtime::REQUESTS)
+                    .map(|index| RequestObservation {
+                        index,
+                        attempt: 1,
+                        status: Some(200),
+                        kind: RequestKind::Ok,
+                        duration_ms: 1,
+                    })
+                    .collect(),
+                application: vec![Availability::Available; usize::from(crate::runtime::REQUESTS)],
+                faults: Vec::new(),
+                restorations: Vec::new(),
+            };
+            Stage {
+                metrics: Some(timeline_metrics(&timeline)),
+                timeline: Some(timeline),
+                verdict: Verdict::Resilient,
+                cleanup_verified: Some(true),
+            }
+        };
+        registry
+            .record_stage(identity.id(), 0, &StageEvidence::runtime(None, stage()))
+            .unwrap();
+        registry
+            .record_stage(
+                identity.id(),
+                1,
+                &StageEvidence::runtime(Some(Fault::Latency.schedule()), stage()),
+            )
+            .unwrap();
+        let report = registry
+            .investigation_report(identity.id())
+            .unwrap()
+            .unwrap();
+        assert_eq!(report.findings.len(), 1);
+        assert_eq!(report.findings[0].rule, Rule::FaultUnverified);
+        assert!(report.findings[0].location.is_none());
+    }
+
+    #[test]
+    fn rejects_mismatched_metrics_and_partial_timelines_even_with_resilient_verdict() {
+        let timeline = Timeline {
+            requests: (1..=crate::runtime::REQUESTS)
+                .map(|index| RequestObservation {
+                    index,
+                    attempt: 1,
+                    status: Some(200),
+                    kind: RequestKind::Ok,
+                    duration_ms: 1,
+                })
+                .collect(),
+            application: vec![Availability::Available; usize::from(crate::runtime::REQUESTS)],
+            faults: Vec::new(),
+            restorations: Vec::new(),
+        };
+        let mut stage = Stage {
+            metrics: Some(timeline_metrics(&timeline)),
+            timeline: Some(timeline),
+            verdict: Verdict::Resilient,
+            cleanup_verified: Some(true),
+        };
+        assert!(checked(&stage, Fixture::Defensive, None).is_some());
+        stage.metrics.as_mut().unwrap().retries = 1;
+        assert!(checked(&stage, Fixture::Defensive, None).is_none());
+        stage.timeline.as_mut().unwrap().requests.pop();
+        stage.metrics = stage.timeline.as_ref().map(timeline_metrics);
+        assert!(checked(&stage, Fixture::Defensive, None).is_none());
+    }
+}

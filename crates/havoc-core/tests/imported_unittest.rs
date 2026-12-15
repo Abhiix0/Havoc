@@ -169,6 +169,34 @@ async fn real_selected_projects_run_comparable_unittest_experiments() {
             detail["observations"][0]["evidence"]["unittest"]["executed"][0][1],
             "passed"
         );
+        let report_again = registry.investigation_report(report.id).unwrap().unwrap();
+        assert!(
+            report_again
+                .findings
+                .iter()
+                .any(|item| item.rule == havoc_core::intelligence::Rule::DetectedMutation)
+        );
+        assert!(
+            report_again
+                .findings
+                .iter()
+                .any(|item| item.rule == havoc_core::intelligence::Rule::SurvivingArithmetic)
+        );
+        let record = registry.experiment_evidence(report.id).unwrap().unwrap();
+        for finding in &report_again.findings {
+            assert!(
+                finding
+                    .evidence
+                    .iter()
+                    .all(|reference| reference.resolve(&record).is_some())
+            );
+            println!("{}: {}", finding.title, finding.observed);
+        }
+        assert_eq!(
+            serde_json::to_value(&report_again).unwrap(),
+            serde_json::to_value(havoc_core::intelligence::report::Report::derive(&record))
+                .unwrap()
+        );
         println!(
             "Imported run {}: {}, baseline passed, one killed, one survived, cleanup verified",
             run + 1,
@@ -236,6 +264,27 @@ async fn imported_unsuccessful_baselines_never_run_mutants() {
             "{label}: {report:?}"
         );
         assert_eq!(report.mutants[0].observation.verdict, Verdict::NotRun);
+        use havoc_core::intelligence::{Category, Rule};
+        let expected_rule = match label {
+            "zero tests" => Rule::NoExecutedTests,
+            "missing dependency" => Rule::UnittestDiscoveryError,
+            "assertion failure" => Rule::FailedBaseline,
+            _ => Rule::MissingBaseline,
+        };
+        let investigation = registry.investigation_report(report.id).unwrap().unwrap();
+        assert!(
+            investigation
+                .findings
+                .iter()
+                .any(|item| item.rule == expected_rule),
+            "{label}: {investigation:?}"
+        );
+        assert!(investigation.findings.iter().all(|item| !matches!(
+            item.category,
+            Category::ObservedApplicationFailure
+                | Category::TestDetectionWeakness
+                | Category::TestDetectionObservation
+        )));
         assert!(report.cleanup_verified);
         assert!(!source.path().join("out.txt").exists());
         assert!(registry.pending().unwrap().is_empty());
@@ -277,5 +326,18 @@ async fn changed_unittest_discovery_cannot_be_counted_as_a_killed_mutant() {
         .unwrap();
     assert_eq!(report.baseline.verdict, Verdict::Passed);
     assert_eq!(report.mutants[0].observation.verdict, Verdict::Inconclusive);
+    let investigation = registry.investigation_report(report.id).unwrap().unwrap();
+    assert!(
+        investigation
+            .findings
+            .iter()
+            .any(|item| item.rule == havoc_core::intelligence::Rule::TestDiscoveryChanged)
+    );
+    assert!(
+        !investigation
+            .findings
+            .iter()
+            .any(|item| item.rule == havoc_core::intelligence::Rule::DetectedMutation)
+    );
     assert!(report.cleanup_verified);
 }

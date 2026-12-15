@@ -6,6 +6,8 @@
 
 **Phase 02 status:** Complete on Windows x64. Native directory selection, read-only discovery, project switching and the Rust and frontend quality gates passed.
 
+**Phase 08 status:** Verified on Windows x64. Investigation reports were checked against persisted imported mutation evidence and real Docker runtime observations. Native WebView2 opened a finding and resolved its supporting unittest evidence. Owner acceptance is pending.
+
 **Phase 07 status:** Verified on Windows x64 with Docker Desktop Linux containers. Three consecutive imported Python unittest experiments produced a passing baseline, one killed mutant, one surviving mutant, and verified cleanup. Native verification covered folder selection, explicit approval, preparation cancellation, and history after restart. Imported execution is limited to trusted, dependency-free Python unittest projects. Owner acceptance is pending.
 
 **Phase 06 status:** Verified on Windows x64. Three consecutive real Docker matrices passed all seven faults. The native Runtime Lab verified authorization, latency and retry observations, cancellation, and cleanup after an interrupted run. The historical container remains untouched because its durable ownership record is unavailable. Owner acceptance is pending.

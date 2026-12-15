@@ -50,6 +50,8 @@ To run a trusted, dependency-free local Python project, open its folder in **Pro
 
 Under **Experiments**, use **Load history** to review local results, test observations, interruptions and cleanup.
 
+Open a history record and choose **Generate report** to review findings, investigation guidance and the supporting stage or lifecycle evidence. Reports are derived locally from stored observations. Historical summaries without detailed observations show the evidence gap.
+
 ```powershell
 cargo test --locked -p havoc-core --test runtime -- --ignored --test-threads=1
 ```
