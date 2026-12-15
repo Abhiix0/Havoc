@@ -59,7 +59,7 @@ pub struct Entry {
     pub unresolved_resources: u32,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(
     tag = "family",
     rename_all = "camelCase",

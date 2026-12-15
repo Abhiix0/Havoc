@@ -19,6 +19,9 @@ pub mod uncertainty;
 #[path = "intelligence_guidance.rs"]
 mod guidance;
 
+#[path = "intelligence_report.rs"]
+pub mod report;
+
 pub const RULE_SET_VERSION: u16 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
