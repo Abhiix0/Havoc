@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { Analysis } from "./Analysis";
 import { MutationLab } from "./MutationLab";
 import type { Mutation, MutationView, Observation } from "./mutationContract";
 
@@ -60,16 +61,19 @@ test("shows an unsupported project and drops a stale scan after project switchin
     if (command === "discover_project_mutations") return new Promise((resolve) => { finish = resolve; });
     return empty;
   });
-  const { rerender } = render(<MutationLab project={project} />);
-  await user.click(screen.getByRole("button", { name: "Discover project mutations" }));
-  expect(screen.getByText("Parsing eligible project sources…")).toBeTruthy();
-  rerender(<MutationLab project={{ root: "C:/other", name: "New project" }} />);
-  await act(async () => { finish({ ...discovery, candidates: [edit] }); });
-  expect(screen.getAllByText("subject.py:2:18 · Comparison")).toHaveLength(1);
-  expect(screen.queryByText("Selected project · discovery only")).toBeNull();
-  await user.click(screen.getByRole("button", { name: "Discover project mutations" }));
-  await act(async () => { finish(discovery); });
-  expect(await screen.findByText("No supported source files parsed.")).toBeTruthy();
+  const found=vi.fn();
+  const make=(root:string)=><Analysis key={root} project={{...project,root,complete:true,warnings:[],entries:[],
+    intelligence:{ecosystems:[],languages:[],frameworks:[],packageManagers:[],manifests:[],candidates:[],git:null}}}
+    discovered={found} choose={()=>{}} section="Mutations" selected={[]} select={()=>{}} open={()=>{}} inspect={()=>{}} transfer={()=>{}} locked={false}/>;
+  const {rerender}=render(make(project.root));
+  await user.click(screen.getByText("Discover project mutations"));
+  expect(screen.getByRole("progressbar")).toBeTruthy();
+  rerender(make("C:/other"));
+  await act(async()=>finish({...discovery,candidates:[edit]}));
+  expect(found).toHaveBeenCalledTimes(1);
+  await user.click(screen.getByText("Discover project mutations"));
+  await act(async()=>finish(discovery));
+  expect(found).toHaveBeenLastCalledWith(discovery);
 });
 
 test("requires native approval and renders cancellation results without inventing a score", async () => {
@@ -111,4 +115,36 @@ test("requires native approval and renders cancellation results without inventin
   expect(await screen.findByText(/Unavailable.*0 conclusive/)).toBeTruthy();
   expect(screen.getByText("Cleanup: Verified")).toBeTruthy();
   expect(bridge).toHaveBeenCalledWith("cancel_mutation", { request: { id } });
+});
+
+
+test("declining native approval never starts and requires fresh preparation", async()=>{
+  const user=userEvent.setup();
+  bridge.mockImplementation(async command=>command==="list_mutation_fixtures"?options:command==="prepare_mutation"?prepared:empty);
+  render(<MutationLab project={null}/>);
+  const button=screen.getByText("Prepare mutation plan");
+  await waitFor(()=>expect(button).toHaveProperty("disabled",false));
+  await user.click(button);
+  await user.click(await screen.findByText("Request mutation approval"));
+  expect(await screen.findByText(/Approval declined/)).toBeTruthy();
+  expect(screen.queryByText("Start mutation experiment")).toBeNull();
+  expect(bridge.mock.calls.some(([command])=>command==="start_mutation")).toBe(false);
+});
+
+test("a cancellation during bounded fixture preparation discards the returning plan",async()=>{
+  const user=userEvent.setup();
+  let finish!:(value:unknown)=>void;
+  bridge.mockImplementation(async command=>{
+    if(command==="list_mutation_fixtures")return options;
+    if(command==="prepare_mutation")return new Promise(resolve=>{finish=resolve;});
+    return empty;
+  });
+  render(<MutationLab project={null}/>);
+  const button=screen.getByText("Prepare mutation plan");
+  await waitFor(()=>expect(button).toHaveProperty("disabled",false));
+  await user.click(button);
+  await user.click(await screen.findByText("Cancel preparation"));
+  await act(async()=>finish(prepared));
+  expect(bridge).toHaveBeenCalledWith("discard_mutation",{request:{id}});
+  expect(screen.queryByText("Request mutation approval")).toBeNull();
 });

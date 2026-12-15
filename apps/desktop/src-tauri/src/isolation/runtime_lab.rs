@@ -39,6 +39,7 @@ pub struct View {
 pub struct Options {
     fixtures: [Fixture; 2],
     faults: [Fault; 7],
+    schedules: [havoc_core::runtime::Schedule; 7],
 }
 
 #[derive(Deserialize)]
@@ -83,6 +84,7 @@ pub fn list_runtime_fixtures() -> Options {
     Options {
         fixtures: [Fixture::Defensive, Fixture::Fragile],
         faults: Fault::ALL,
+        schedules: Fault::ALL.map(Fault::schedule),
     }
 }
 

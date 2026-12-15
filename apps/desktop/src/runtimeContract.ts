@@ -29,9 +29,12 @@ export const stage = record({ verdict, timeline: nullable(timeline), metrics: nu
 const report = record({ id, fixture, schedule, baseline: stage, fault: stage,
   recovery: oneOf("havocRestoration", "observedAfterFault", "noLossObserved", "unverified"), cleanupVerified: boolean });
 
-export const isRuntimeOptions = record({ fixtures: array(fixture, 2), faults: array(fault, 7) });
+const options = record({ fixtures: array(fixture, 2), faults: array(fault, 7) });
 export const isRuntimeView = record({ plan: nullable(plan), authorization: oneOf("required", "approved", "expired", "consumed"),
   progress: nullable(oneOf("baseline", "fault", "cleanup")), result: nullable(report), recoveryPending: boolean });
 
-export type RuntimeOptions = typeof isRuntimeOptions extends Check<infer T> ? T : never;
+type Schedule=typeof schedule extends Check<infer T>?T:never;
+export type RuntimeOptions=(typeof options extends Check<infer T>?T:never)&{schedules?:Schedule[]};
+export const isRuntimeOptions:Check<RuntimeOptions>=(value):value is RuntimeOptions=>options(value)&&
+  (!("schedules" in value)||array(schedule,7)(value.schedules));
 export type RuntimeView = typeof isRuntimeView extends Check<infer T> ? T : never;
