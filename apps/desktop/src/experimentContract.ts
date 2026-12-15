@@ -37,9 +37,9 @@ const entry = record({
   unresolvedResources: uint,
 });
 
-export type ExperimentEntry = (typeof entry extends Check<infer T> ? T : never) & { projectId?: string | null };
+export type ExperimentEntry = (typeof entry extends Check<infer T> ? T : never) & { projectId?: string | null; lifecycle?:Lifecycle|null };
 export const isExperimentEntry: Check<ExperimentEntry> = (value): value is ExperimentEntry =>
-  entry(value) && (!("projectId" in value) || value.projectId === null || typeof value.projectId === "string" && /^[a-f0-9]{64}$/.test(value.projectId)) && (value.conclusion === null ||
+  entry(value) && (!("lifecycle" in value)||nullable(lifecycle)(value.lifecycle)) && (!("projectId" in value) || value.projectId === null || typeof value.projectId === "string" && /^[a-f0-9]{64}$/.test(value.projectId)) && (value.conclusion === null ||
     (!value.interrupted && value.conclusion.family === value.plan.selection.family));
 export const isExperimentHistory = array(isExperimentEntry, 20);
 
@@ -71,15 +71,14 @@ const stageEvidence = either(
     completeness }),
 );
 export const observation = record({ evidenceId: text, stage: uint, recordedAt: uint, evidence: stageEvidence });
-export const transition = record({
-  sequence: uint, observedAt: uint,
-  lifecycle: record({
+const lifecycle = record({
     state: oneOf("draft", "preparing", "awaitingAuthorization", "authorized", "runningBaseline",
       "runningExperiment", "cancelling", "cleaningUp", "terminal"),
     outcome: nullable(oneOf("completed", "failed", "cancelled", "timedOut", "rejected", "interrupted")),
     cleanup: oneOf("pending", "verified", "recoveryRequired"),
-  }),
 });
+type Lifecycle=typeof lifecycle extends Check<infer T>?T:never;
+export const transition = record({sequence:uint,observedAt:uint,lifecycle});
 const details = record({ observations: array(observation, 7), transitions: array(transition, 17) });
 export type ExperimentDetail = ExperimentEntry & (typeof details extends Check<infer T> ? T : never);
 export const isExperimentDetail: Check<ExperimentDetail> = (value): value is ExperimentDetail =>

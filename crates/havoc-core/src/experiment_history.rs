@@ -52,6 +52,7 @@ COMMIT;";
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
     pub project_id: Option<String>,
+    pub lifecycle: Option<Lifecycle>,
     pub plan: PlanIdentity,
     pub created_at: i64,
     pub completed_at: Option<i64>,
@@ -347,7 +348,8 @@ const SELECT: &str =
     "SELECT e.id, e.plan, e.created_at, e.completed_at, e.conclusion, e.interrupted,
     (SELECT count(*) FROM experiment_resources AS link
      LEFT JOIN records AS resource ON resource.id=link.resource_id
-     WHERE link.experiment_id=e.id AND (resource.stage IS NULL OR resource.stage != 'cleaned')), e.project_id
+     WHERE link.experiment_id=e.id AND (resource.stage IS NULL OR resource.stage != 'cleaned')), e.project_id,
+    (SELECT lifecycle FROM experiment_lifecycle AS l WHERE l.experiment_id=e.id ORDER BY sequence DESC LIMIT 1)
     FROM experiments AS e";
 
 type RawEntry = (
@@ -358,6 +360,7 @@ type RawEntry = (
     Option<String>,
     bool,
     u32,
+    Option<String>,
     Option<String>,
 );
 
@@ -371,6 +374,7 @@ fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawEntry> {
         row.get(5)?,
         row.get(6)?,
         row.get(7)?,
+        row.get(8)?,
     ))
 }
 
@@ -384,6 +388,7 @@ fn hydrate(raw: RawEntry) -> Result<Entry, RegistryError> {
         interrupted,
         unresolved_resources,
         project_id,
+        lifecycle,
     ) = raw;
     if project_id
         .as_ref()
@@ -409,6 +414,7 @@ fn hydrate(raw: RawEntry) -> Result<Entry, RegistryError> {
         return Err(RegistryError::Corrupt);
     }
     Ok(Entry {
+        lifecycle: lifecycle.as_deref().map(decode).transpose()?,
         project_id,
         plan,
         created_at,

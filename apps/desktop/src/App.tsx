@@ -13,6 +13,7 @@ import { ExperimentHistory } from "./ExperimentHistory";
 import { Overview, Welcome, rememberProject } from "./Overview";
 import type { Activity } from "./Run";
 import { Evidence, InvestigationReport } from "./InvestigationReport";
+import { Settings } from "./Settings";
 import "./shell.css";
 
 const panels = ["Output","Problems","Lifecycle","Recovery"] as const;
@@ -36,6 +37,7 @@ export function App() {
   const {state}=project;
   const report=state.report;
   const [peek,setPeek]=useState<"explorer"|"inspector">();
+  const [history,readHistory]=useState<ReactNode>();
   const [reading,readFinding]=useState<ReactNode>();
   const [context,inspect]=useState<ReactNode>();
   const [section,choose]=useState<Section>("Intelligence");
@@ -82,7 +84,7 @@ export function App() {
   },[running,job?.result,job?.recovery,locked]);
   const busy=locked || Boolean(recovery?.blocked) || ["opening","closing","refreshing"].includes(state.status);
 
-  function go(next:Screen) { show(next); activate(""); setPeek(undefined); }
+  function go(next:Screen) { if(next!==screen){readFinding(undefined);readHistory(undefined);} show(next); activate(""); setPeek(undefined); }
   function open(tab:DocumentTab) {
     setTabs(old=>old.some(t=>tabId(t)===tabId(tab)) ? old : [...old,tab]);
     activate(tabId(tab));
@@ -142,9 +144,9 @@ export function App() {
     {isolation?.issue&&<p className="attention">{isolation.issue}</p>}
     {issue&&<p className="attention">{issue}</p>}
   </section>;
-  const details=current?.type==="Diff"?<Diff edit={current.edit}/>:current ? <Facts values={{View:current.type,Identity:tabId(current)}}/> : (screen==="Findings"?reading:screen==="Experiments"?job?.inspector:screen==="Analysis"?context:null) ??
+  const details=current?.type==="Diff"?<Diff edit={current.edit}/>:current ? <Facts values={{View:current.type,Identity:tabId(current)}}/> : (screen==="History"?history:screen==="Findings"?reading:screen==="Experiments"?job?.inspector:screen==="Analysis"?context:null) ??
     (report?<Facts values={{Project:report.name,Root:report.root,Entries:report.entries.length,Warnings:report.warnings.length}}/>:environment);
-  return <div className="ide" style={{zoom:p.scale/100,height:10000/p.scale+"vh"}}>
+  return <div className="ide" data-reduced={p.reduced} style={{...{"--source-size":p.font+"px"},zoom:p.scale/100,height:10000/p.scale+"vh"}}>
     <header className="top">
       <button className="quiet" title="Welcome" aria-label="Welcome" onClick={()=>go("Welcome")}><Brand/></button>
       <span className="crumb">{report?.name??"Local workspace"}</span>
@@ -190,8 +192,9 @@ export function App() {
                 edit={()=>{choose("Mutations");go("Analysis");}} dock={{...dock,publish:publishMutation}}/></div>
               <div hidden={mode!=="Runtime Chaos"}><RuntimeLab dock={{...dock,publish:publishRuntime}}/></div>
             </div></div>
-          <div hidden={!!current||screen!=="History"}><ExperimentHistory/></div>
-          {!current&&screen==="Settings"&&environment}
+          {screen==="History"&&<div hidden={!!current}><ExperimentHistory key={report?.root} projectId={report?.projectId} open={open} inspect={readHistory} inline={!right} findings={findings} recover={()=>reveal("Recovery")} locked={locked}/></div>}
+          {!current&&screen==="Settings"&&<Settings prefs={p} change={change} info={info} environment={environment}
+            check={()=>void diagnose()} disabled={checking||locked}/>} 
           {screen==="Findings"&&<div hidden={!!current}><InvestigationReport key={investigation??latest??report?.root} experimentId={investigation??latest} projectId={report?.projectId} open={open} inspect={readFinding} inline={!right}/></div>}
           {tabs.map(tab=><div key={tabId(tab)} hidden={current!==tab}>
             {tab.type==="Source"&&report&&<Source project={report} path={tab.path} scan={scan} open={open}/>}

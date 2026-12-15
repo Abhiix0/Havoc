@@ -1,0 +1,58 @@
+import {useState,type ReactNode} from "react";
+import type {AppInfo} from "./ipc";
+import {Brand, Choices, Facts, Panel} from "./Ghost";
+import {defaults,type Preferences} from "./workspace";
+import {recentProjects,rememberProject} from "./Overview";
+
+const tabs=["Appearance","Workspace","Execution & Safety","Environment","Local Data","About"] as const;
+const layouts=["Default","Focus","Split"] as const;
+export function Settings({prefs:p,change,info,environment,check,disabled}:{
+  prefs:Preferences;change:(patch:Partial<Preferences>)=>void;info?:AppInfo|null;environment:ReactNode;check:()=>void;disabled:boolean;
+}){
+  const [tab,set]=useState<typeof tabs[number]>("Appearance");
+  const [count,recount]=useState(()=>recentProjects().length);
+  const recent=<div className="row">
+    <label><input type="checkbox" checked={p.remember} onChange={e=>{
+      change({remember:e.target.checked});if(!e.target.checked){rememberProject();recount(0);}
+    }}/>Remember recent projects</label>
+    <button disabled={!count} onClick={()=>{rememberProject();recount(0);}}>Clear recent list ({count})</button></div>;
+  return <div className="stack">
+    <Choices label="Settings sections" items={tabs} value={tab} onChange={set}/>
+    {tab==="Appearance"&&<Panel title="Ghost">
+      <label>Interface scale<select value={p.scale} onChange={e=>change({scale:Number(e.target.value)})}>
+        {[90,100,110,115,125].map(x=><option key={x} value={x}>{x}%</option>)}</select></label>
+      <label>Source font size<input type="range" min={11} max={20} value={p.font} onChange={e=>change({font:Number(e.target.value)})}/>{p.font}px</label>
+      <label><input type="checkbox" checked={p.reduced} onChange={e=>change({reduced:e.target.checked})}/>Reduce motion</label>
+    </Panel>}
+    {tab==="Workspace"&&<Panel title="Layout">
+      <Choices label="Layout mode" items={layouts} value={p.explorer?"Default":p.inspector?"Split":"Focus"}
+        onChange={x=>change({explorer:x==="Default",inspector:x!=="Focus"})}/>
+      <p className="muted">Panels collapse when available space is limited.</p>
+      {(["explorer","inspector","output"] as const).map(key=><label key={key}>
+        <input type="checkbox" checked={p[key]} onChange={e=>change({[key]:e.target.checked})}/>Show {key}</label>)}
+      <button onClick={()=>change({left:defaults.left,right:defaults.right,bottom:defaults.bottom,explorer:true,inspector:true,output:false})}>Reset layout</button>
+      {recent}
+    </Panel>}
+    {tab==="Execution & Safety"&&<Panel title="Enforced policy · read only">
+      <Facts values={{Authorization:"Default deny · native approval · single use within 45 seconds · plans expire after 120 seconds",
+        Concurrency:"One active project and one experiment",Sources:"Read-only inspection · 64 files · up to 128 KiB per file and 1 MiB total",
+        Mutation:"Up to six single-edit mutants. Imported execution requires trusted, dependency-free Python unittest.",
+        Runtime:"Only HAVOC-owned fixtures and fixed schedules",
+        Isolation:"Pinned Linux images · read-only snapshots · external network disabled. Review CPU, memory, process, output and time limits on the plan.",
+        Recovery:"Unverified cleanup blocks execution. Reconcile owned resources in Recovery."}}/>
+    </Panel>}
+    {tab==="Environment"&&<Panel title="Local environment">{environment}
+      <p>Mutation fixtures · Python, JavaScript and TypeScript. Imported runs · Python unittest. Runtime fixtures · Defensive and Fragile.</p>
+      <button disabled={disabled} onClick={check}>Refresh status</button></Panel>}
+    {tab==="Local Data"&&<Panel title="Local storage">
+      <p>SQLite registry, experiment history and recorded evidence</p>
+      <code>%LOCALAPPDATA%\\com.abhiix0.havoc\\isolation-v1\\resources.sqlite3</code>
+      <p>Layout, appearance and up to five recent project paths are stored in this WebView profile. Clearing the list leaves history and project files intact.</p>
+      {recent}
+    </Panel>}
+    {tab==="About"&&<Panel title="About HAVOC"><Brand/>
+      <Facts values={{Version:info?.appVersion,Core:info?.coreVersion,License:"MIT · © 2026 Abhiix0",Repository:"https://github.com/Abhiix0/Havoc",
+        Desktop:"Tauri · React · SQLite · Docker",Typography:"Fraunces, Inter and JetBrains Mono · SIL Open Font License 1.1"}}/>
+    </Panel>}
+  </div>;
+}
