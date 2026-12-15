@@ -24,6 +24,23 @@ use tauri::{AppHandle, Manager, RunEvent, State, WebviewWindow, async_runtime};
 use tokio::sync::{Mutex, watch};
 
 impl IsolationState {
+    pub(crate) async fn change_project<T>(
+        &self,
+        apply: impl FnOnce() -> Result<T, crate::project::ProjectError>,
+    ) -> Result<T, crate::project::ProjectError> {
+        let lab = self.inner.lock().await;
+        if lab.active.is_some()
+            || lab.prepared.is_some()
+            || lab.runtime.prepared.is_some()
+            || lab.mutations.prepared.is_some()
+            || lab.recovery_pending
+            || self.exiting.load(Ordering::Acquire)
+        {
+            return Err(crate::project::ProjectError::Busy);
+        }
+        apply()
+    }
+
     pub(crate) fn start_host<T>(
         &self,
         start: impl FnOnce() -> Result<T, crate::lab::LabError>,
@@ -601,6 +618,18 @@ pub fn intercept_exit(app: &AppHandle, event: &RunEvent) -> bool {
         app.exit(code);
     });
     true
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn switch_is_atomic_with_recovery_and_execution() {
+    let state = IsolationState::default();
+    assert!(state.change_project(|| Ok(())).await.is_ok());
+    state.inner.lock().await.recovery_pending = true;
+    assert!(state.change_project(|| Ok(())).await.is_err());
+    state.inner.lock().await.recovery_pending = false;
+    state.exiting.store(true, Ordering::Release);
+    assert!(state.change_project(|| Ok(())).await.is_err());
 }
 
 #[cfg(test)]

@@ -10,7 +10,7 @@
   },
   "app": {
     "windows": [
-      { "label": "main", "title": "HAVOC", "width": 1040, "height": 720, "minWidth": 600, "minHeight": 460 }
+      { "label": "main", "title": "HAVOC", "width": 1440, "height": 900, "minWidth": 960, "minHeight": 640, "theme": "Dark" }
     ],
     "security": {
       "capabilities": ["main"],

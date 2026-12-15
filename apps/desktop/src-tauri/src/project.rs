@@ -111,10 +111,13 @@ impl Drop for Operation {
 #[tauri::command]
 pub async fn open_project(
     window: WebviewWindow,
+    isolation: State<'_, crate::isolation::IsolationState>,
+    host: State<'_, crate::lab::LabState>,
     state: State<'_, ProjectState>,
 ) -> Result<Option<ProjectReport>, ProjectError> {
+    isolation.change_project(|| Ok(())).await?;
     let operation = state.begin()?;
-    async_runtime::spawn_blocking(move || {
+    let inspected = async_runtime::spawn_blocking(move || {
         let selection = window
             .dialog()
             .file()
@@ -125,22 +128,26 @@ pub async fn open_project(
             return Ok(None);
         };
 
-        if !operation.set_selection(None)? {
-            return Ok(None);
-        }
         let path = selection
             .into_path()
             .map_err(|_| ProjectError::NonLocalRoot)?;
         let project = Arc::new(ProjectRoot::open(&path)?);
         let report = project.inspect();
-        if operation.set_selection(Some(project))? {
-            Ok(Some(report))
-        } else {
-            Ok(None)
-        }
+        Ok::<_, ProjectError>(Some((project, report)))
     })
     .await
-    .map_err(|_| ProjectError::InspectionFailed)?
+    .map_err(|_| ProjectError::InspectionFailed)??;
+    let Some((project, report)) = inspected else {
+        return Ok(None);
+    };
+    isolation
+        .change_project(|| {
+            if host.has_active().map_err(|_| ProjectError::Busy)? {
+                return Err(ProjectError::Busy);
+            }
+            Ok(operation.set_selection(Some(project))?.then_some(report))
+        })
+        .await
 }
 
 #[tauri::command]
@@ -172,8 +179,19 @@ pub async fn discover_project_mutations(
 }
 
 #[tauri::command]
-pub fn close_project(state: State<'_, ProjectState>) -> Result<(), ProjectError> {
-    state.close()
+pub async fn close_project(
+    state: State<'_, ProjectState>,
+    host: State<'_, crate::lab::LabState>,
+    isolation: State<'_, crate::isolation::IsolationState>,
+) -> Result<(), ProjectError> {
+    isolation
+        .change_project(|| {
+            if host.has_active().map_err(|_| ProjectError::Busy)? {
+                return Err(ProjectError::Busy);
+            }
+            state.close()
+        })
+        .await
 }
 
 #[cfg(test)]

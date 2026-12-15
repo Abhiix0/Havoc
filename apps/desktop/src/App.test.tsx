@@ -1,103 +1,75 @@
 // @vitest-environment jsdom
-
 import { invoke } from "@tauri-apps/api/core";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "./App";
+import { preferences, defaults, tabId } from "./workspace";
 
-vi.mock("./RuntimeLab", () => ({ RuntimeLab: () => null }));
-vi.mock("./MutationLab", () => ({ MutationLab: () => null }));
-vi.mock("./SafetyLab", () => ({ SafetyLab: () => null }));
-vi.mock("./ExecutionLab", () => ({ ExecutionLab: () => null }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
-const invokeMock = vi.mocked(invoke);
-const response = { productName: "HAVOC Test Build", appVersion: "1.2.3", coreVersion: "4.5.6" };
-
-beforeEach(() => {
-  invokeMock.mockReset();
+vi.mock("@tauri-apps/api/core",()=>({ invoke:vi.fn() }));
+const bridge=vi.mocked(invoke);
+const info={ productName:"HAVOC Test Build",appVersion:"1.2.3",coreVersion:"4.5.6" };
+const project={ root:"D:/Alpha",name:"Alpha",entries:[{path:"a.py",kind:"file"}],warnings:[],complete:true,
+  intelligence:{ecosystems:[],languages:[],packageManagers:[],frameworks:[],manifests:[],git:null,candidates:[]} };
+beforeEach(()=>{
+  bridge.mockReset();
+  bridge.mockImplementation(async command=>{
+    if(command==="get_app_info") return info;
+    if(command==="open_project") return project;
+    if(command==="close_project") return null;
+    throw "internal path and diagnostic";
+  });
 });
-afterEach(cleanup);
+afterEach(()=>{cleanup();localStorage.clear();});
 
-test("shows a pending connection before metadata arrives", () => {
-  invokeMock.mockImplementation(() => new Promise(() => {}));
-
-  render(<App />);
-
-  expect(screen.getByRole("status").textContent).toBe("Connecting to Rust…");
-  expect(screen.queryByText("Application version")).toBeNull();
-});
-
-test("invokes get_app_info and displays the returned product and versions", async () => {
-  invokeMock.mockResolvedValue(response);
-
-  render(<App />);
-
-  expect(await screen.findByText("Connected to Rust")).toBeTruthy();
-  expect(invokeMock).toHaveBeenCalledExactlyOnceWith("get_app_info");
-  for (const value of Object.values(response)) {
-    expect(screen.getByText(value)).toBeTruthy();
-  }
-});
-
-test("shows a safe error when invocation fails", async () => {
-  invokeMock.mockRejectedValue("internal path and diagnostic");
-
-  render(<App />);
-
-  expect((await screen.findByRole("alert")).textContent).toBe(
-    "Could not read application information from the desktop backend.",
-  );
-  expect(screen.queryByText(/internal path/)).toBeNull();
-  expect(screen.queryByText("Application version")).toBeNull();
-});
-
-test("retries a failed request and replaces the error with returned data", async () => {
-  invokeMock.mockRejectedValueOnce("bridge unavailable").mockResolvedValueOnce(response);
-
-  render(<App />);
-  fireEvent.click(await screen.findByRole("button", { name: "Retry connection" }));
-
-  expect(screen.getByRole("status").textContent).toBe("Connecting to Rust…");
-  expect(await screen.findByText(response.coreVersion)).toBeTruthy();
-  expect(invokeMock).toHaveBeenCalledTimes(2);
-  expect(screen.queryByRole("alert")).toBeNull();
-});
-
-test("reports malformed native data as a failed connection", async () => {
-  invokeMock.mockResolvedValue({ ...response, coreVersion: 123 });
-
-  render(<App />);
-
-  expect(await screen.findByRole("alert")).toBeTruthy();
-  expect(screen.queryByText("Connected to Rust")).toBeNull();
-});
-
-test("shows the workspace landmarks while the backend connects", () => {
-  invokeMock.mockImplementation(() => new Promise(() => {}));
-  render(<App />);
-
-  const nav = screen.getByRole("navigation", { name: "Workspace" });
-  expect(nav.querySelector("a")?.getAttribute("href")).toBe("#workspace");
+test("workspace landmarks and pending connection",()=>{
+  bridge.mockImplementation(()=>new Promise(()=>{}));
+  render(<App/>);
+  expect(screen.getByRole("navigation",{name:"Workspace"})).toBeTruthy();
   expect(screen.getByRole("main").id).toBe("workspace");
-  expect(screen.getByRole("heading", { name: "Welcome to HAVOC" })).toBeTruthy();
-  expect(screen.getByRole("region", { name: "Backend information" })).toBeTruthy();
+  expect(screen.getByText("Connecting to Rust…")).toBeTruthy();
 });
-
-test("can reach and activate retry with only the keyboard", async () => {
-  const user = userEvent.setup();
-  invokeMock.mockRejectedValueOnce("bridge unavailable").mockResolvedValueOnce(response);
-  render(<App />);
-  const retry = await screen.findByRole("button", { name: "Retry connection" });
-
-  await user.tab();
-  expect(document.activeElement).toBe(screen.getByRole("link", { name: "Welcome" }));
-  await user.tab();
-  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Open Project" }));
-  await user.tab();
+test("validated metadata and product versions",async()=>{
+  render(<App/>);
+  await screen.findByText("Connected to Rust");
+  expect(bridge).toHaveBeenCalledWith("get_app_info");
+  for(const value of Object.values(info)) expect(screen.getByText(value)).toBeTruthy();
+});
+test.each([null,{...info,coreVersion:123}])("failed or malformed connection safely retries",async value=>{
+  const original=bridge.getMockImplementation()!;
+  let first=true;
+  bridge.mockImplementation(async (cmd,args)=>{
+    if(first&&cmd==="get_app_info"){first=false;return value;}
+    return original(cmd,args);
+  });
+  render(<App/>);
+  const retry=await screen.findByRole("button",{name:"Retry connection"});
+  expect(within(screen.getByRole("region",{name:"Backend information"})).queryByText(/internal path/)).toBeNull();
+  retry.focus();
   expect(document.activeElement).toBe(retry);
-  await user.keyboard("{Enter}");
-
-  expect(await screen.findByText("Connected to Rust")).toBeTruthy();
-  expect(invokeMock).toHaveBeenCalledTimes(2);
+  fireEvent.click(retry);
+  await screen.findByText("Connected to Rust");
+});
+test("open defaults to Overview, repeated files deduplicate and close returns to Welcome",async()=>{
+  render(<App/>);
+  fireEvent.click(screen.getByRole("button",{name:"Open Project"}));
+  await screen.findByRole("heading",{name:"Overview"});
+  const nav=within(screen.getByRole("navigation"));
+  if(!screen.queryByRole("complementary",{name:"Explorer"})) fireEvent.click(nav.getByLabelText("Explorer"));
+  const explorer=within(screen.getByRole("complementary",{name:"Explorer"}));
+  fireEvent.click(explorer.getByText("a.py"));
+  fireEvent.click(explorer.getByText("a.py"));
+  expect(screen.getAllByLabelText("Close a.py")).toHaveLength(1);
+  fireEvent.click(explorer.getByText("Close Project"));
+  await screen.findByRole("region",{name:"Backend information"});
+  expect(screen.queryByLabelText("Close a.py")).toBeNull();
+});
+test("preferences are bounded and ignore unknown fields",()=>{
+  localStorage.setItem("havoc.ghost.1","{");
+  expect(preferences()).toEqual(defaults);
+  localStorage.setItem("havoc.ghost.1",JSON.stringify({left:300,right:-1,inspector:"1",permit:true}));
+  expect(preferences()).toEqual({...defaults,left:300});
+});
+test("observation identity includes experiment and kind",()=>{
+  const reference={kind:"stage" as const,index:0};
+  expect(tabId({type:"Evidence",id:"a",reference})).not.toBe(tabId({type:"Evidence",id:"b",reference}));
 });

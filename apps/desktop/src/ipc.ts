@@ -72,7 +72,7 @@ export async function getAppInfo(): Promise<AppInfo> {
 }
 
 const projectErrors = {
-  busy: "A project inspection is already in progress.",
+  busy: "Project change blocked. Finish inspection, discard the plan or resolve execution and recovery first.",
   noProject: "Open a project before refreshing.",
   nonLocalRoot: "Select a directory on a local Windows drive.",
   missingRoot: "The selected directory no longer exists.",

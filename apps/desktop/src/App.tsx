@@ -1,103 +1,168 @@
-import { useEffect, useState } from "react";
-import { getAppInfo, type AppInfo } from "./ipc";
-import { ProjectExplorer } from "./ProjectExplorer";
-import { ExecutionLab } from "./ExecutionLab";
-import { SafetyLab } from "./SafetyLab";
+import { useEffect, useState, type ReactNode } from "react";
+import { getAppInfo, experimentRecovery, isolationStatus, recoverIsolation, type AppInfo } from "./ipc";
+import type { RecoveryView } from "./experimentContract";
+import type { IsolationView } from "./isolationContract";
+import { Brand, Choices, Empty, Facts, Splitter } from "./Ghost";
+import { Icon, screens, tabId, tabName, Tree, useLayout, type DocumentTab, type Screen } from "./workspace";
+import { useProject } from "./useProject";
+import { ProjectIntelligence } from "./ProjectIntelligence";
 import { MutationLab } from "./MutationLab";
 import { RuntimeLab } from "./RuntimeLab";
 import { ExperimentHistory } from "./ExperimentHistory";
-import type { ProjectReport } from "./projectContract";
+import "./shell.css";
 
-type Connection =
-  | { status: "loading" }
-  | { status: "connected"; info: AppInfo }
-  | { status: "error" };
+const panels = ["Output","Problems","Lifecycle","Recovery"] as const;
+type Bottom = typeof panels[number];
+const activities = screens.filter(s=>s!=="Welcome");
 
 export function App() {
-  const [connection, setConnection] = useState<Connection>({ status: "loading" });
-  const [attempt, setAttempt] = useState(0);
-  const [project, setProject] = useState<ProjectReport | null>(null);
+  const { prefs:p, change, width, error:prefError }=useLayout();
+  const [screen,show]=useState<Screen>("Welcome");
+  const [tabs,setTabs]=useState<DocumentTab[]>([]);
+  const [active,activate]=useState("");
+  const current=tabs.find(t=>tabId(t)===active);
+  const [bottom,selectBottom]=useState<Bottom>("Output");
+  const [info,connect]=useState<AppInfo|null>();
+  const [attempt,retry]=useState(0);
+  const [isolation,setIsolation]=useState<IsolationView>();
+  const [recovery,setRecovery]=useState<RecoveryView>();
+  const [issue,setIssue]=useState("");
+  const [checking,check]=useState(false);
+  const project=useProject();
+  const {state}=project;
+  const report=state.report;
+  const [peek,setPeek]=useState<"explorer"|"inspector">();
+  const [context,inspect]=useState<ReactNode>();
+  const [running]=useState(false);
+  const [locked]=useState(false);
+  const [status]=useState("");
+  const [output]=useState<ReactNode>();
+  const [lifecycle]=useState<ReactNode>();
+  const busy=locked || Boolean(recovery?.blocked) || ["opening","closing","refreshing"].includes(state.status);
 
-  useEffect(() => {
-    let active = true;
-
-    void getAppInfo().then(
-      (info) => {
-        if (active) setConnection({ status: "connected", info });
-      },
-      () => {
-        if (active) setConnection({ status: "error" });
-      },
-    );
-
-    return () => {
-      active = false;
-    };
-  }, [attempt]);
-
-  function retry() {
-    setConnection({ status: "loading" });
-    setAttempt((previous) => previous + 1);
+  function go(next:Screen) { show(next); activate(""); setPeek(undefined); }
+  function open(tab:DocumentTab) {
+    setTabs(old=>old.some(t=>tabId(t)===tabId(tab)) ? old : [...old,tab]);
+    activate(tabId(tab));
   }
-
-  const statusText = {
-    loading: "Connecting to Rust…",
-    connected: "Connected to Rust",
-    error: "Disconnected",
-  }[connection.status];
-
-  return (
-    <div className="shell">
-      <header className="app-header">
-        <span className="brand">
-          {connection.status === "connected" ? connection.info.productName : "HAVOC"}
-        </span>
-        <span className="connection-status" role="status" data-status={connection.status}>
-          {statusText}
-        </span>
-      </header>
-      <nav className="sidebar" aria-label="Workspace">
-        <a href="#workspace" aria-current="location">Welcome</a>
+  function close(id:string) {
+    setTabs(old=>old.filter(t=>tabId(t)!==id));
+    if(active===id) activate("");
+  }
+  function reveal(name:Bottom) { selectBottom(name); change({output:true}); }
+  async function diagnose(reconcile=false) {
+    check(true);
+    try {
+      const env=await (reconcile ? recoverIsolation() : isolationStatus());
+      setIsolation(env);
+      const view=await experimentRecovery();
+      setRecovery(view); setIssue("");
+      if(view.blocked) reveal("Recovery");
+    } catch { setIssue("Isolation or recovery status unavailable."); }
+    finally { check(false); }
+  }
+  useEffect(()=>{
+    let live=true;
+    void getAppInfo().then(data=>{if(live) connect(data);},()=>{if(live) connect(null);});
+    void diagnose();
+    return ()=>{live=false;};
+  },[attempt]);
+  useEffect(()=>{
+    if(state.status==="ready" || state.status==="idle") {
+      setTabs([]); inspect(undefined); go(state.report?"Overview":"Welcome");
+      if(state.report?.warnings.length) reveal("Problems");
+    }
+    if(state.status==="error") reveal("Problems");
+  },[state]);
+  const welcome=screen==="Welcome"&&!current;
+  const room=width-50;
+  const right=!welcome && (peek==="inspector" || (!peek && p.inspector && width>=1024 && room-p.right>=560));
+  const left=!welcome && !running && (peek==="explorer" || (!peek && p.explorer && width>=1280 && room-p.left-(right?p.right:0)>=560));
+  const expanded=p.output || running;
+  function toggle(side:"explorer"|"inspector") {
+    const visible=side==="explorer"?left:right;
+    if(welcome) go(report?"Overview":"Analysis");
+    if(width<1280 || room-p.left-p.right<560) setPeek(visible?undefined:side);
+    else setPeek(undefined);
+    change({[side]:!visible});
+  }
+  const opener=<button className="primary" disabled={busy} onClick={()=>void project.open()}>Open Project</button>;
+  const connection=info?"Connected to Rust":info===null?"Disconnected":"Connecting to Rust…";
+  const docker=isolation?.engine?"Docker "+isolation.engine.version:isolation?"Docker unavailable":"Docker unknown";
+  const problems=<>{state.status==="error"&&<p role="alert">{state.message}</p>}
+    {report?.warnings.map((w,i)=><p key={i}>{w.code} · {w.path}</p>)}
+    {issue||isolation?.issue||(!report?.warnings.length&&state.status!=="error"?"No diagnostics reported.":"")}</>;
+  const environment=<section aria-label="Backend information">
+    {info && <Facts values={{Application:info.productName,"Application version":info.appVersion,"Core version":info.coreVersion,Isolation:docker}}/>}
+    {info===null && <><p role="alert">Could not read application information from the desktop backend.</p>
+      <button onClick={()=>{connect(undefined);retry(n=>n+1);}}>Retry connection</button></>}
+    {isolation?.issue&&<p className="attention">{isolation.issue}</p>}
+    {issue&&<p className="attention">{issue}</p>}
+  </section>;
+  const details=current ? <Facts values={{View:current.type,Identity:tabId(current)}}/> : context ??
+    (report?<Facts values={{Project:report.name,Root:report.root,Entries:report.entries.length,Warnings:report.warnings.length}}/>:environment);
+  return <div className="ide" style={{zoom:p.scale/100,height:10000/p.scale+"vh"}}>
+    <header className="top">
+      <button className="quiet" title="Welcome" aria-label="Welcome" onClick={()=>go("Welcome")}><Brand/></button>
+      <span className="crumb">{report?.name??"Local workspace"}</span>
+      <span className="muted">{status}</span>
+      <button className="quiet" title="Toggle bottom panel (Ctrl+J)" aria-label="Bottom panel" aria-pressed={expanded} onClick={()=>change({output:!expanded})}><Icon name="Panel"/></button>
+      <button className="quiet" title="Toggle inspector (Ctrl+Shift+E)" aria-label="Inspector" aria-pressed={right} onClick={()=>toggle("inspector")}><Icon name="Inspector"/></button>
+      <button className="primary" onClick={()=>go("Experiments")}>＋ New Experiment</button>
+    </header>
+    <div className="body">
+      <nav aria-label="Workspace">
+        <button title="Explorer (Ctrl+B)" aria-label="Explorer" aria-pressed={left} onClick={()=>toggle("explorer")}><Icon name="Explorer"/></button>
+        {activities.map(name=><button key={name} title={name} aria-label={name} aria-current={screen===name?"page":undefined}
+          onClick={()=>go(name)}><Icon name={name}/></button>)}
       </nav>
-      <main className="workspace" id="workspace" tabIndex={-1}>
-        <h1>Welcome to HAVOC</h1>
-        <p>Inspect a local project and see where its test and runtime candidates come from.</p>
-
-        <ProjectExplorer onSelection={setProject} />
-        <ExecutionLab />
-        <SafetyLab />
-
-        <section className="backend" aria-labelledby="backend-heading">
-          <h2 id="backend-heading">Backend information</h2>
-          {connection.status === "loading" && <p>Reading application metadata.</p>}
-          {connection.status === "error" && (
-            <>
-              <p role="alert">Could not read application information from the desktop backend.</p>
-              <button className="retry" type="button" onClick={retry}>Retry connection</button>
-            </>
-          )}
-          {connection.status === "connected" && (
-            <dl className="versions">
-              <div>
-                <dt>Application version</dt>
-                <dd>{connection.info.appVersion}</dd>
-              </div>
-              <div>
-                <dt>Core version</dt>
-                <dd>{connection.info.coreVersion}</dd>
-              </div>
-            </dl>
-          )}
-        </section>
-
-        <section aria-labelledby="experiments-heading">
-          <h2 id="experiments-heading">Experiments</h2>
-          <p>Run approved HAVOC fixtures or mutation experiments for supported local Python unittest projects.</p>
-          <MutationLab project={project} />
-          <RuntimeLab />
-          <ExperimentHistory />
-        </section>
-      </main>
+      {left&&<><aside style={{width:p.left}} aria-label="Explorer">
+        <div className="dockTitle"><h2>Explorer</h2><button aria-label="Collapse Explorer" onClick={()=>toggle("explorer")}>×</button></div>
+        <div className="row tools">{opener}{report&&<>
+          <button disabled={busy} onClick={()=>void project.refresh()}>Refresh</button>
+          <button disabled={busy} onClick={()=>void project.close()}>Close Project</button></>}</div>
+        {report?<Tree project={report} open={open}/>:<Empty>No project selected.</Empty>}
+      </aside><Splitter label="Explorer width" edge="left" min={180} max={360} value={p.left} onChange={left=>change({left})}/></>}
+      <div className="center">
+        {!welcome&&<div className="tabs">
+          {activities.map(name=><button key={name} aria-pressed={!current&&name===screen} onClick={()=>go(name)}>{name}</button>)}
+          {tabs.map(t=><span key={tabId(t)}><button aria-pressed={active===tabId(t)} title={tabId(t)} onClick={()=>activate(tabId(t))}>{tabName(t)}</button>
+            <button aria-label={"Close "+tabName(t)} onClick={()=>close(tabId(t))}>×</button></span>)}
+        </div>}
+        <main id="workspace" tabIndex={-1}>
+          {welcome&&<div className="stack welcome"><h1>Welcome to HAVOC</h1>{opener}{environment}</div>}
+          {!current&&!welcome&&<h1>{screen}</h1>}
+          {!current&&(screen==="Overview"||screen==="Analysis")&&(report?<ProjectIntelligence report={report}/>:<Empty>{opener}</Empty>)}
+          <div hidden={!!current||screen!=="Experiments"}><MutationLab project={report}/><RuntimeLab/></div>
+          <div hidden={!!current||screen!=="History"}><ExperimentHistory/></div>
+          {!current&&screen==="Settings"&&environment}
+          {!current&&screen==="Findings"&&<Empty>Open an investigation in History.</Empty>}
+          {current&&<Empty>{tabName(current)} · Preview unavailable.</Empty>}
+        </main>
+        {expanded&&<><Splitter edge="bottom" label="Panel height" min={120} max={400} value={p.bottom} onChange={bottom=>change({bottom})}/>
+          <section className="bottom" style={{height:p.bottom}}>
+            <div className="row"><Choices items={panels} label="Diagnostics" value={bottom} onChange={selectBottom}/>
+              <button className="quiet" aria-label="Collapse panel" onClick={()=>change({output:false})}>×</button></div>
+            <div className="diagnostics">{bottom==="Problems"?problems:bottom==="Output"?output??"No output received.":
+              bottom==="Lifecycle"?lifecycle??"No experiment selected.":<>
+              <p>{recovery?.blocked?"Recovery required":recovery?"No recovery blockers reported.":"Recovery status unknown"}</p>
+              {recovery?.issue}{recovery?.blockers.map(b=><p key={b.resource}>{b.experiment} · {b.resource} · {b.lastKnownStage} · {b.reason} · {b.action}</p>)}
+              <button disabled={checking||locked} onClick={()=>void diagnose(true)}>Recheck Docker and recover owned resources</button>
+            </>}</div>
+          </section></>}
+      </div>
+      {right&&<><Splitter label="Inspector width" edge="right" min={260} max={480} value={p.right} onChange={right=>change({right})}/>
+        <aside style={{width:p.right}} aria-label="Inspector"><div className="dockTitle"><h2>Inspector</h2>
+          <button aria-label="Collapse inspector" onClick={()=>toggle("inspector")}>×</button></div>
+          <div className="stack inset">{details}</div></aside></>}
     </div>
-  );
+    <footer>
+      <button onClick={()=>go(report?"Overview":"Welcome")}>{report?.name??"No project"}</button>
+      <button role="status" onClick={()=>go("Settings")}>{connection}</button>
+      <button onClick={()=>reveal("Recovery")}>{docker}</button>
+      <button onClick={()=>go("Experiments")}>{status||"Experiments"}</button>
+      <button className={recovery?.blocked?"recovery":""} onClick={()=>reveal("Recovery")}>{recovery?.blocked?"Recovery required":recovery?"Recovery clear":"Recovery unknown"}</button>
+      {prefError&&<span>Preferences unavailable</span>}
+    </footer>
+  </div>;
 }
