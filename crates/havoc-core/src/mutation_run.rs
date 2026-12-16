@@ -241,7 +241,7 @@ async fn run_batch(
     let baseline = docker
         .execute_mutation_step(registry, approval, None, cancel)
         .await;
-    let advance = step_stop(approval, cancel, &baseline, true);
+    let advance = step_stop(approval, cancel, &baseline, true, true);
     evidence.baseline = Step::Executed {
         result: baseline,
         duration_ms: elapsed(baseline_start),
@@ -273,6 +273,7 @@ async fn run_batch(
         return Some(BatchStop::Preparation);
     }
 
+    let mutant_count = evidence.mutants.len();
     for (index, result) in evidence.mutants.iter_mut().enumerate() {
         if let Some(reason) = blocked(approval, cancel) {
             return Some(reason);
@@ -281,7 +282,7 @@ async fn run_batch(
         let run = docker
             .execute_mutation_step(registry, approval, Some(index), cancel)
             .await;
-        let stop = step_stop(approval, cancel, &run, false);
+        let stop = step_stop(approval, cancel, &run, false, index + 1 < mutant_count);
         *result = Step::Executed {
             result: run,
             duration_ms: elapsed(started),
@@ -324,6 +325,7 @@ fn step_stop(
     cancel: &watch::Receiver<bool>,
     result: &FixtureResult,
     baseline: bool,
+    more_work: bool,
 ) -> Option<BatchStop> {
     if !result.cleanup_verified {
         return Some(BatchStop::Cleanup);
@@ -331,7 +333,11 @@ fn step_stop(
     if result.outcome == Outcome::Cancelled {
         return Some(BatchStop::Cancelled);
     }
-    if let Some(reason) = blocked(approval, cancel) {
+    // An exited workload already has an authoritative result. Once the last
+    // workload exits, time spent verifying and cleaning up cannot undo that result.
+    if (more_work || !matches!(result.outcome, Outcome::Passed | Outcome::Failed))
+        && let Some(reason) = blocked(approval, cancel)
+    {
         return Some(reason);
     }
     if baseline
@@ -399,11 +405,22 @@ mod tests {
             error: None,
         };
         assert_eq!(
-            step_stop(&permit, &requests, &baseline, true),
+            step_stop(&permit, &requests, &baseline, true, true),
             Some(BatchStop::BaselineFailed)
         );
         permit.deadline = Instant::now();
         assert_eq!(blocked(&permit, &requests), Some(BatchStop::Deadline));
+        assert_eq!(
+            step_stop(&permit, &requests, &baseline, false, true),
+            Some(BatchStop::Deadline)
+        );
+        assert_eq!(step_stop(&permit, &requests, &baseline, false, false), None);
+        let mut timed_out = baseline;
+        timed_out.outcome = Outcome::TimedOut;
+        assert_eq!(
+            step_stop(&permit, &requests, &timed_out, false, false),
+            Some(BatchStop::Deadline)
+        );
         send.send_replace(true);
         assert_eq!(blocked(&permit, &requests), Some(BatchStop::Cancelled));
         assert_eq!(approvals.consume(&plan).err(), Some(Rejection::Replayed));
