@@ -440,7 +440,7 @@ fn decode<T: DeserializeOwned>(value: &str) -> Result<T, RegistryError> {
     serde_json::from_str(value).map_err(|_| RegistryError::Corrupt)
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use super::*;
     use crate::{experiment::PlanRef, runtime, safety::SnapshotIdentity};

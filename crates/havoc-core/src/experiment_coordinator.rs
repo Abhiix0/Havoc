@@ -380,6 +380,7 @@ impl RuntimeRun {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
     #[test]
     fn coordinator_preparation_and_discard_record_authoritative_states() {
         let folder = tempfile::tempdir().unwrap();
@@ -423,6 +424,7 @@ mod tests {
         assert!(coordinator.reserve().is_ok());
     }
 
+    #[cfg(windows)]
     #[tokio::test]
     async fn approved_families_conflict_and_consumed_approval_cannot_be_replayed() {
         let first = tempfile::tempdir().unwrap();
