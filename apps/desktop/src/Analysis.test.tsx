@@ -4,7 +4,7 @@ import { act, render, screen, fireEvent, cleanup } from "@testing-library/react"
 import { afterEach, expect, test, vi } from "vitest";
 import { readSource } from "./ipc";
 import { App } from "./App";
-import { Source } from "./Analysis";
+import { Diff, Source } from "./Analysis";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 afterEach(cleanup);
 const bridge = vi.mocked(invoke);
@@ -29,6 +29,45 @@ test("shows typed errors and retries with inert text", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Retry inspection" }));
   expect(await screen.findByText(content)).toBeTruthy();
   expect(screen.queryByRole("button", { name: "inert" })).toBeNull();
+});
+
+test("source search locates a line beyond the initial render page", async () => {
+  const content = "\n".repeat(6000) + "later match";
+  bridge.mockResolvedValueOnce({
+    file: { path: "a.txt", language: null, sha256: projectId, bytes: content.length }, content,
+  });
+  render(<Source project={{projectId} as Parameters<typeof Source>[0]["project"]} path="a.txt" open={vi.fn()} />);
+  const search = await screen.findByRole("searchbox", {name: "Find in source"});
+  expect(screen.queryByText("later match")).toBeNull();
+  fireEvent.change(search, {target: {value: "later match"}});
+  expect(screen.getByText("later match")).toBeTruthy();
+  expect(screen.getByText("6001")).toBeTruthy();
+});
+
+test("diff shows stored expressions and adds only hash-matched context", async () => {
+  const edit = {
+    id: projectId, path: "a.py", language: "python", operator: "arithmetic",
+    original: "+", replacement: "-", range: {start: 10, end: 11}, location: {line: 2, column: 2},
+    sourceHash: projectId,
+  } as const;
+  const content = "# context\na+b";
+  const actual = {...edit, range: {start: 11, end: 12}};
+  const {rerender, unmount} = render(<Diff edit={actual} />);
+  expect(screen.getByRole("region", {name: "Original"})).toBeTruthy();
+  expect(screen.getByRole("region", {name: "Mutated"})).toBeTruthy();
+  expect(screen.queryByText(/# context/)).toBeNull();
+  bridge.mockResolvedValueOnce({
+    file: {path: "a.py", language: "python", sha256: "b".repeat(64), bytes: content.length}, content,
+  });
+  rerender(<Diff edit={actual} projectId={projectId} />);
+  await act(async () => {});
+  expect(screen.queryByText(/# context/)).toBeNull();
+  unmount();
+  bridge.mockResolvedValueOnce({
+    file: {path: "a.py", language: "python", sha256: projectId, bytes: content.length}, content,
+  });
+  render(<Diff edit={actual} projectId={projectId} />);
+  expect(await screen.findByText(/matching the recorded SHA-256/)).toBeTruthy();
 });
 
 test("late responses cannot overwrite another project or file", async () => {

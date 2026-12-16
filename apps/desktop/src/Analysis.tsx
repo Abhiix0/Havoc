@@ -8,15 +8,39 @@ import { discoverProjectMutations, readSource } from "./ipc";
 import { importRestrictionText, operators, type Discovery, type DiscoveryScope, type Mutation } from "./mutationContract";
 import "./analysis.css";
 
-export function Diff({ edit }: { edit: Mutation }) {
+export function Diff({ edit, projectId }: { edit: Mutation; projectId?: string | null }) {
+  const [verified, store] = useState<{id: string; project: string; before: string; after: string}>();
+  useEffect(() => {
+    if (!projectId) return;
+    let live = true;
+    void readSource(projectId, edit.path).then(data => {
+      if (!live || data.file.sha256 !== edit.sourceHash) return;
+      const bytes = new TextEncoder().encode(data.content);
+      const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+      if (edit.range.end > bytes.length ||
+          decoder.decode(bytes.subarray(edit.range.start, edit.range.end)) !== edit.original) return;
+      const before = decoder.decode(bytes.subarray(0, edit.range.start)).split("\n").slice(-3).join("\n").slice(-600);
+      const after = decoder.decode(bytes.subarray(edit.range.end)).split("\n").slice(0, 3).join("\n").slice(0, 600);
+      store({id: edit.id, project: projectId, before, after});
+    }).catch(() => { /* Stored expressions remain available when context cannot be verified. */ });
+    return () => { live = false; };
+  }, [edit, projectId]);
+  const context = verified?.id === edit.id && verified.project === projectId ? verified : undefined;
   return (
     <div className="stack">
       <h2>
         {edit.path} · {edit.location.line}:{edit.location.column}
       </h2>
+      <small>{context ? "Context from current source matching the recorded SHA-256." : "Stored mutation expressions. Surrounding source is unavailable."}</small>
       <div className="diff">
-        <pre>− {edit.original}</pre>
-        <pre>+ {edit.replacement}</pre>
+        <section aria-label="Original">
+          <h3>Original</h3>
+          <pre className="source-text"><code>{context?.before}<mark>{edit.original}</mark>{context?.after}</code></pre>
+        </section>
+        <section aria-label="Mutated">
+          <h3>Mutated</h3>
+          <pre className="source-text"><code>{context?.before}<mark>{edit.replacement}</mark>{context?.after}</code></pre>
+        </section>
       </div>
       <Facts
         values={{
@@ -68,6 +92,7 @@ export function Source({
   const current = result?.key === requestKey ? result : undefined;
   const data = current?.data;
   const [query, search] = useState("");
+  const [page, paginate] = useState(0);
   const [note, notify] = useState("");
   useEffect(() => {
     let live = true;
@@ -102,10 +127,12 @@ export function Source({
       </div>
     );
   const lines = data.content.split("\n");
-  const visible = lines
-    .slice(0, 5000)
-    .map((line, i) => ({ line, n: i + 1 }))
-    .filter(({ line }) => line.toLowerCase().includes(query.toLowerCase()));
+  const pageSize = 500;
+  const needle = query.toLowerCase();
+  const matches = lines.map((line, i) => ({ line, n: i + 1 }))
+    .filter(({ line }) => line.toLowerCase().includes(needle));
+  const currentPage = Math.min(page, Math.max(0, Math.ceil(matches.length / pageSize) - 1));
+  const visible = matches.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
   return (
     <div className="stack">
       <h2>{path}</h2>
@@ -115,7 +142,7 @@ export function Source({
           placeholder="Find in source"
           aria-label="Find in source"
           value={query}
-          onChange={(e) => search(e.target.value)}
+          onChange={(e) => { search(e.target.value); paginate(0); }}
         />
         <button
           onClick={() =>
@@ -128,13 +155,16 @@ export function Source({
           Copy source
         </button>
         <small>
-          {visible.length} lines · {data.file.bytes} bytes · Read only {note}
+          {matches.length} {query ? "matching lines" : "lines"} · {data.file.bytes} bytes · Read only {note}
         </small>
       </div>
-      {lines.length > 5000 && (
-        <p className="attention">
-          Preview and search truncated to 5,000 lines. Copy includes the full loaded source.
-        </p>
+      {matches.length > pageSize && (
+        <div className="row" aria-label="Source page">
+          <button disabled={currentPage === 0} onClick={() => paginate(currentPage - 1)}>Previous lines</button>
+          <span>Page {currentPage + 1} of {Math.ceil(matches.length / pageSize)}</span>
+          <button disabled={(currentPage + 1) * pageSize >= matches.length}
+            onClick={() => paginate(currentPage + 1)}>Next lines</button>
+        </div>
       )}
       {edits.some((m) => m.sourceHash !== data.file.sha256) && (
         <p className="attention">Discovery is stale. Rediscover to refresh markers.</p>
@@ -395,7 +425,7 @@ export function Analysis({
                       select(e.target.checked ? [...selected, edit] : selected.filter((m) => m.id !== edit.id))
                     }
                   />
-                  <button className="quiet file" onClick={() => inspect(<Diff edit={edit} />)}>
+                  <button className="quiet file" onClick={() => inspect(<Diff edit={edit} projectId={project.projectId} />)}>
                     {edit.path}:{edit.location.line}:{edit.location.column} · {words(edit.operator)}
                     <code>
                       {edit.original} → {edit.replacement}

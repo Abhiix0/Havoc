@@ -406,7 +406,7 @@ export function App() {
           ))}
       </>
     ) : current?.type === "Diff" ? (
-      <Diff edit={current.edit} />
+      <Diff edit={current.edit} projectId={report?.projectId} />
     ) : current ? (
       <Facts values={{ View: current.type, Identity: tabId(current) }} />
     ) : (
@@ -696,7 +696,7 @@ export function App() {
                 {tab.type === "Source" && report && (
                   <Source project={report} path={tab.path} scan={scan} open={open} />
                 )}
-                {tab.type === "Diff" && <Diff edit={tab.edit} />}
+                {tab.type === "Diff" && <Diff edit={tab.edit} projectId={report?.projectId} />}
                 {tab.type === "Evidence" && <Evidence id={tab.id} reference={tab.reference} />}
                 {tab.type === "Report" && <InvestigationReport experimentId={tab.id} document open={open} />}
               </div>

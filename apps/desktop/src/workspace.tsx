@@ -124,8 +124,10 @@ export function Tree({ project, open, chooseScope }: {
           <div>{branch(path)}</div>
         </details>
       ) : (
-        <div className="row" key={path}>
+        <div className="tree-file" key={path}>
           <button className="quiet" title={path} onClick={() => open({ type: "Source", path })}>
+            <span aria-hidden="true" className="file-type">{isDiscoverableSource(path) ? "‹›"
+              : /\.(json|toml|ya?ml|xml)$/i.test(path) ? "{}" : "◇"}</span>
             {name}
           </button>
           {chooseScope && isDiscoverableSource(path) && (

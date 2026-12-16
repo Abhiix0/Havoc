@@ -134,10 +134,26 @@ aside {
   color: var(--frost);
   padding-left: 24px;
 }
-.tree button::before {
-  content: "◇";
+.tree-file {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.tree-file button:first-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.tree-file button + button {
+  flex: 0 0 28px;
+  width: 28px;
+  padding: 4px;
+  text-align: center;
+}
+.file-type {
+  display: inline-block;
+  width: 19px;
   color: var(--ash);
-  margin-right: 8px;
+  font-family: var(--mono);
 }
 .center {
   display: flex;
@@ -167,6 +183,12 @@ aside {
 }
 .tabs span {
   height: 100%;
+  flex: none;
+}
+.tabs span button:first-child {
+  max-width: 18em;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .tabs button[aria-pressed="true"] {
   color: var(--glacier);

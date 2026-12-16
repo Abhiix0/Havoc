@@ -1,16 +1,27 @@
 .diff {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+}
+.diff h3 {
+  margin: 0 0 4px;
 }
 .diff pre {
   padding: 12px;
   min-width: 0;
-  color: var(--failure);
   background: var(--void);
-  border-left: 2px solid;
+  border-left: 2px solid var(--failure);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
-.diff pre + pre {
+.diff section + section pre {
+  border-color: var(--positive);
+}
+.diff mark {
+  background: var(--graphite);
+  color: var(--failure);
+}
+.diff section + section mark {
   color: var(--positive);
 }
 @container (max-width:640px) {
@@ -40,17 +51,25 @@ aside .diff {
 }
 .source > div {
   display: flex;
-  min-height: 22px;
+  min-height: 1.55em;
   align-items: baseline;
   width: max-content;
 }
-.source code {
+.source > div,
+.source code,
+.source-text,
+.source-text code,
+.candidate code {
   font-size: var(--source-size, 13px);
+  line-height: 1.55;
+}
+.source code {
   white-space: pre;
   tab-size: 4;
 }
 .gutter {
-  font: 12px var(--mono);
+  font: inherit;
+  font-family: var(--mono);
   text-align: right;
   width: 64px;
   padding-right: 16px;
@@ -62,4 +81,11 @@ aside .diff {
   padding: 0 8px;
   min-height: 20px;
   font-size: 11px;
+}
+
+.appearance-control {
+  display: grid;
+  grid-template-columns: minmax(7rem, 10rem) minmax(5rem, 10rem) auto;
+  align-items: center;
+  gap: 8px;
 }

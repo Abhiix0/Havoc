@@ -374,7 +374,7 @@ function EditPreview({ edit }: { edit: Mutation }) {
       <summary>
         {edit.path}:{edit.location.line}:{edit.location.column} · {operatorName[edit.operator]}
       </summary>
-      <pre>
+      <pre className="source-text">
         <code>{`- ${edit.original}\n+ ${edit.replacement}`}</code>
       </pre>
     </details>

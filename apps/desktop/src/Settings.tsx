@@ -55,7 +55,7 @@ export function Settings({
       <Choices label="Settings sections" items={tabs} value={tab} onChange={set} />
       {tab === "Appearance" && (
         <Panel title="Ghost">
-          <label>
+          <label className="appearance-control">
             Interface scale
             <select value={p.scale} onChange={(e) => change({ scale: Number(e.target.value) })}>
               {[90, 100, 110, 115, 125].map((x) => (
@@ -65,7 +65,7 @@ export function Settings({
               ))}
             </select>
           </label>
-          <label>
+          <label className="appearance-control">
             Source font size
             <input
               type="range"
