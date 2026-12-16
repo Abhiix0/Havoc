@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Choices, Empty, Facts, Panel, words } from "./Ghost";
 import { Capabilities } from "./Overview";
 import { ProjectIntelligence } from "./ProjectIntelligence";
 import type { ProjectReport } from "./projectContract";
-import type { OpenTab } from "./workspace";
+import { isDiscoverableSource, type OpenTab } from "./workspace";
 import { discoverProjectMutations, readSource } from "./ipc";
-import { operators, type Discovery, type Mutation } from "./mutationContract";
+import { operators, type Discovery, type DiscoveryScope, type Mutation } from "./mutationContract";
 import "./analysis.css";
 
 export function Diff({ edit }: { edit: Mutation }) {
@@ -166,6 +166,8 @@ export function Analysis({
   section,
   choose,
   scan,
+  scope,
+  changeScope,
   discovered,
   selected,
   select,
@@ -178,6 +180,8 @@ export function Analysis({
   section: Section;
   choose: (value: Section) => void;
   scan?: Discovery;
+  scope: DiscoveryScope;
+  changeScope: (value: DiscoveryScope) => void;
   discovered: (value?: Discovery) => void;
   selected: Mutation[];
   select: (value: Mutation[]) => void;
@@ -187,7 +191,7 @@ export function Analysis({
   locked: boolean;
 }) {
   const [busy, wait] = useState(false);
-  const [error, fail] = useState(false);
+  const [error, fail] = useState("");
   const [filter, filterBy] = useState("");
   const [query, search] = useState("");
   const [source, find] = useState("");
@@ -204,26 +208,32 @@ export function Analysis({
     ) ?? [];
   const ids = new Set(selected.map((m) => m.id));
   const selectable = visible.filter((m) => m.language === "python" && !ids.has(m.id));
-  const live = useRef(true);
-  useEffect(
-    () => () => {
-      live.current = false;
-    },
-    [],
-  );
+  const request = useRef(0);
+  useLayoutEffect(() => {
+    wait(false);
+    fail("");
+    return () => { request.current += 1; };
+  }, [project, scope]);
   async function discover() {
+    const generation = ++request.current;
     discovered();
     wait(true);
-    fail(false);
+    fail("");
     try {
-      const value = await discoverProjectMutations();
-      if (!live.current) return;
+      const value = await discoverProjectMutations(project.projectId ?? "", scope);
+      if (generation !== request.current) return;
       if (value) discovered(value);
-      else fail(true);
-    } catch {
-      fail(true);
+      else fail("The project changed during discovery. Select a scope and retry.");
+    } catch (reason) {
+      if (generation === request.current) {
+        fail(reason === "busy"
+          ? "A project operation is still running. Retry this scope when it finishes."
+          : reason === "differentProject"
+            ? "The selected project changed. Select a scope in the active project."
+            : "This scope could not be discovered. Check the selected path and retry.");
+      }
     } finally {
-      wait(false);
+      if (generation === request.current) wait(false);
     }
   }
   return (
@@ -276,14 +286,27 @@ export function Analysis({
       )}
       {section === "Mutations" && (
         <>
+          <label className="row">
+            Discovery scope
+            <select disabled={locked} value={scope.kind === "project" ? "" : scope.path}
+              onChange={(event) => {
+                const entry = project.entries.find(({path}) => path === event.target.value);
+                changeScope(entry ? {kind: entry.kind === "directory" ? "directory" : "file", path: entry.path} : {kind: "project"});
+              }}>
+              <option value="">Entire project</option>
+              {project.entries.filter(e => e.kind === "directory" || isDiscoverableSource(e.path)).map(e => (
+                <option key={e.path} value={e.path}>{e.kind === "directory" ? "Directory" : "File"} · {e.path}</option>
+              ))}
+            </select>
+          </label>
           <div className="row">
             <button className="primary" disabled={busy || locked} onClick={() => void discover()}>
-              Discover project mutations
+              {scope.kind === "project" ? "Discover project mutations" : "Discover " + scope.kind + " mutations"}
             </button>
             <span>{selected.length} / 6 selected</span>
             <button
               disabled={
-                locked || !selected.length || !scan || scan.source.incomplete || !!scan.source.warnings.length
+                locked || !selected.length || scan?.scope.kind !== "project" || scan.source.incomplete || !!scan.source.warnings.length
               }
               onClick={transfer}
             >
@@ -291,19 +314,27 @@ export function Analysis({
             </button>
           </div>
           <small>
-            Only Python candidates can transfer to imported unittest experiments. Source files stay unchanged.
+            {scope.kind === "project"
+              ? "Only Python candidates can transfer to imported unittest experiments. Source files stay unchanged."
+              : "Scoped discovery is for investigation. Preparation requires eligible project-wide results."}
           </small>
           {busy && <progress aria-label="Parsing eligible project sources" />}
-          {error && <p role="alert">Discovery unavailable. Refresh the project and retry.</p>}
+          {error && <p role="alert">{error}</p>}
           {scan && (
             <>
               <p>
-                {scan.source.files.length} files parsed · {scan.candidates.length} candidates{" "}
-                {scan.truncated && "· Candidate list truncated"}
+                {scan.scope.kind === "project" ? "Project" : words(scan.scope.kind) + " · " + scan.scope.path}
+                {" · "}{scan.source.attemptedFiles} attempted · {scan.source.files.length} parsed
+                {" · "}{scan.source.skippedFiles} skipped · {scan.source.bytesInspected} bytes inspected
+                {" · "}{scan.candidates.length} valid candidates retained
               </p>
-              {scan.source.incomplete && (
-                <p className="attention">Incomplete source discovery. Preparation unavailable.</p>
+              {scan.truncated && <p className="attention">Candidate list truncated. Additional valid candidates were confirmed.</p>}
+              {scan.source.exhausted.length > 0 && (
+                <p className="attention">Coverage unknown. Limits reached for {scan.source.exhausted.map(words).join(", ")}.</p>
               )}
+              {scan.source.rejected && <p className="attention">Partial coverage. Some entries could not be inspected.</p>}
+              {!scan.source.incomplete && <p>Source scan complete within the selected scope.</p>}
+              {!scan.candidates.length && <Empty>No valid mutation candidates retained for this scope.</Empty>}
               {scan.source.warnings.map((w, i) => (
                 <p key={i} className="attention">
                   {w.path} · {w.issue.kind === "parse" ? w.issue.detail.kind : w.issue.kind}

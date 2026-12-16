@@ -1,7 +1,7 @@
 import { isFixtureOptions, isLabSnapshot, type FixtureOption, type LabSnapshot, type Scenario } from "./executionContract";
 import { invoke } from "@tauri-apps/api/core";
 import { isRuntimeOptions, isRuntimeView, type Fault, type Fixture as RuntimeFixture, type RuntimeOptions, type RuntimeView } from "./runtimeContract";
-import { isFixtureOptions as isMutationFixtureOptions, isMutationDiscovery, isMutationView, type Discovery, type Fixture, type FixtureOption as MutationFixtureOption, type MutationView } from "./mutationContract";
+import { isFixtureOptions as isMutationFixtureOptions, isMutationDiscovery, isMutationView, type Discovery, type DiscoveryScope, type Fixture, type FixtureOption as MutationFixtureOption, type MutationView } from "./mutationContract";
 import { isProjectReport, type ProjectReport } from "./projectContract";
 import { isExperimentDetail, isExperimentHistory, isRecoveryView } from "./experimentContract";
 import { isFinding, isInvestigationReport, verifyEvidence, type EvidenceReference } from "./intelligenceContract";
@@ -172,10 +172,13 @@ export const authorizeIsolation = (id: string) => readIsolation("authorize_isola
 export const startIsolation = (id: string) => readIsolation("start_isolation", { id });
 export const cancelIsolation = (id: string) => readIsolation("cancel_isolation", { id });
 
-export async function discoverProjectMutations(): Promise<Discovery | null> {
-  const response = await invoke<unknown>("discover_project_mutations");
+export async function discoverProjectMutations(projectId: string, scope: DiscoveryScope): Promise<Discovery | null> {
+  const response = await invoke<unknown>("discover_project_mutations", { projectId, scope });
   if (response === null) return null;
-  if (!isMutationDiscovery(response)) throw new Error("Unexpected project mutation discovery.");
+  if (!isMutationDiscovery(response) || response.scope.kind !== scope.kind ||
+      (scope.kind !== "project" && (!("path" in response.scope) || response.scope.path !== scope.path))) {
+    throw new Error("Unexpected project mutation discovery.");
+  }
   return response;
 }
 

@@ -102,6 +102,11 @@ pub struct SourceReport {
     pub files: Vec<SourceFile>,
     pub warnings: Vec<SourceWarning>,
     pub incomplete: bool,
+    pub rejected: bool,
+    pub attempted_files: usize,
+    pub skipped_files: usize,
+    pub bytes_inspected: usize,
+    pub exhausted: Vec<Budget>,
 }
 
 #[derive(Debug, Serialize)]
@@ -336,6 +341,16 @@ mod preview_tests {
             preview(&root, "junction/secret.txt").unwrap_err(),
             PreviewError::UnsafePath
         );
+        assert_eq!(
+            crate::mutation::discover_scoped(
+                &root,
+                Scope::Directory {
+                    path: "junction".into()
+                }
+            )
+            .err(),
+            Some(PreviewError::UnsafePath)
+        );
         fs::hard_link(&outside_file, folder.path().join("hardlink.txt")).unwrap();
         assert_eq!(
             preview(&root, "hardlink.txt").unwrap_err(),
@@ -357,33 +372,115 @@ mod preview_tests {
 }
 
 pub fn inspect(root: &ProjectRoot) -> SourceReport {
-    scan(root, |_, _, _| {})
+    scan(root, &Scope::Project, |_, _, _| {}).expect("project root is already validated")
 }
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Scope {
+    #[default]
+    Project,
+    Directory {
+        path: String,
+    },
+    File {
+        path: String,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Budget {
+    Entries,
+    Attempts,
+    Bytes,
+    AcceptedFiles,
+    Depth,
+    ParseWork,
+    CandidateWork,
+}
+
+const MAX_ATTEMPTS: usize = 96;
 
 pub(crate) fn scan(
     root: &ProjectRoot,
+    scope: &Scope,
     mut accept: impl FnMut(&SourceFile, &str, &Tree),
-) -> SourceReport {
+) -> Result<SourceReport, PreviewError> {
     let mut scan = Scan {
         report: SourceReport::default(),
         entries: MAX_ENTRIES,
-        files: MAX_FILES,
-        bytes: MAX_SOURCE_BYTES,
     };
-    scan.walk(root.directory(), "", 0, &mut accept);
-    scan.report
+    let (path, single_file) = match scope {
+        Scope::Project => {
+            scan.walk(root.directory(), "", 0, &mut accept);
+            return Ok(scan.report);
+        }
+        Scope::Directory { path } => (path, false),
+        Scope::File { path } => (path, true),
+    };
+    if path.len() > 4096 || path.split('/').count() > 64 {
+        return Err(PreviewError::UnsafePath);
+    }
+    let mut components = path.split('/').peekable();
+    let mut parent = None;
+    while let Some(name) = components.next() {
+        let key = crate::snapshot::portable_key(name).map_err(|_| PreviewError::UnsafePath)?;
+        if excluded(&key).is_some() {
+            return Err(PreviewError::ExcludedFile);
+        }
+        let dir = parent.as_ref().unwrap_or_else(|| root.directory());
+        let metadata = dir.symlink_metadata(name).map_err(preview_io)?;
+        if linked_or_offline(&metadata) {
+            return Err(PreviewError::UnsafePath);
+        }
+        if single_file && components.peek().is_none() {
+            if !metadata.is_file() {
+                return Err(PreviewError::UnsafePath);
+            }
+            let language = Language::from_path(name).ok_or(PreviewError::UnsupportedFormat)?;
+            scan.file(
+                dir,
+                name,
+                path.to_owned(),
+                language,
+                metadata.len(),
+                &mut accept,
+            );
+            return Ok(scan.report);
+        }
+        if !metadata.is_dir() {
+            return Err(PreviewError::UnsafePath);
+        }
+        parent = Some(open_child(dir, name).map_err(|_| PreviewError::UnsafePath)?);
+    }
+    scan.walk(
+        &parent.ok_or(PreviewError::UnsafePath)?,
+        path,
+        0,
+        &mut accept,
+    );
+    Ok(scan.report)
 }
 
 struct Scan {
     report: SourceReport,
     entries: usize,
-    files: usize,
-    bytes: usize,
+}
+
+impl SourceReport {
+    pub(crate) fn exhaust(&mut self, budget: Budget) {
+        self.incomplete = true;
+        if !self.exhausted.contains(&budget) {
+            self.exhausted.push(budget);
+        }
+    }
 }
 
 impl Scan {
     fn warn(&mut self, path: &str, issue: SourceIssue) {
         self.report.incomplete = true;
+        self.report.rejected = true;
         if self.report.warnings.len() < MAX_FILES {
             self.report.warnings.push(SourceWarning {
                 path: path.to_owned(),
@@ -406,8 +503,8 @@ impl Scan {
         let mut names = Vec::new();
         for entry in entries {
             if self.entries == 0 {
-                self.warn(prefix, SourceIssue::Limit);
-                // Processing a partial unordered directory would yield nondeterministic results.
+                self.report.exhaust(Budget::Entries);
+                // Never process a prefix of the filesystem's unordered enumeration.
                 return;
             }
             self.entries -= 1;
@@ -435,54 +532,91 @@ impl Scan {
                 self.warn(&path, SourceIssue::UnsafeEntry);
             } else if meta.is_dir() {
                 if depth == MAX_DEPTH {
-                    self.warn(&path, SourceIssue::Limit);
+                    self.report.exhaust(Budget::Depth);
                 } else if let Ok(child) = open_child(dir, &name) {
                     self.walk(&child, &path, depth + 1, accept);
                 } else {
                     self.warn(&path, SourceIssue::Unreadable);
                 }
-            } else if meta.is_file()
-                && let Some(language) = Language::from_path(&path)
-            {
-                if self.files == 0 || self.bytes == 0 {
-                    self.warn(&path, SourceIssue::Limit);
-                    return;
-                }
-                self.files -= 1;
-                let cap = self.bytes.min(MAX_FILE_BYTES);
-                if meta.len() > cap as u64 {
-                    self.warn(&path, SourceIssue::Limit);
-                    continue;
-                }
-                let Ok(file) = open_file(dir, &name) else {
-                    self.warn(&path, SourceIssue::UnsafeEntry);
-                    continue;
-                };
-                // Charge attempted reads too. Read one extra byte only to detect growth.
-                let mut bytes = Vec::new();
-                let read = file.take(cap as u64 + 1).read_to_end(&mut bytes);
-                self.bytes = self.bytes.saturating_sub(bytes.len());
-                if read.is_err() {
-                    self.warn(&path, SourceIssue::Unreadable);
-                } else if bytes.len() > cap {
-                    self.warn(&path, SourceIssue::Limit);
+            } else if meta.is_file() {
+                if let Some(language) = Language::from_path(&path) {
+                    self.file(dir, &name, path, language, meta.len(), accept);
                 } else {
-                    match parse(language, &bytes) {
-                        Ok((text, tree)) => {
-                            let file = SourceFile {
-                                path,
-                                language,
-                                sha256: hash(&bytes),
-                                bytes: bytes.len(),
-                            };
-                            accept(&file, text, &tree);
-                            self.report.files.push(file);
-                        }
-                        Err(error) => self.warn(&path, SourceIssue::Parse(error)),
-                    }
+                    self.report.skipped_files += 1;
                 }
             }
         }
+    }
+
+    fn file(
+        &mut self,
+        dir: &Dir,
+        name: &str,
+        path: String,
+        language: Language,
+        size: u64,
+        accept: &mut impl FnMut(&SourceFile, &str, &Tree),
+    ) {
+        let budget = if self.report.attempted_files == MAX_ATTEMPTS {
+            Some(Budget::Attempts)
+        } else if self.report.files.len() == MAX_FILES {
+            Some(Budget::AcceptedFiles)
+        } else {
+            None
+        };
+        if let Some(budget) = budget {
+            self.report.exhaust(budget);
+            self.report.skipped_files += 1;
+            return;
+        }
+        self.report.attempted_files += 1;
+        let remaining = MAX_SOURCE_BYTES - self.report.bytes_inspected;
+        let cap = remaining.saturating_sub(1).min(MAX_FILE_BYTES);
+        let issue = if size > MAX_FILE_BYTES as u64 {
+            SourceIssue::Limit
+        } else if remaining == 0 || size > cap as u64 {
+            self.report.exhaust(Budget::Bytes);
+            self.report.skipped_files += 1;
+            return;
+        } else if let Ok(file) = open_file(dir, name) {
+            let mut bytes = Vec::new();
+            let read = file.take(cap as u64 + 1).read_to_end(&mut bytes);
+            self.report.bytes_inspected += bytes.len();
+            if read.is_err() {
+                SourceIssue::Unreadable
+            } else if bytes.len() > cap {
+                if cap < MAX_FILE_BYTES {
+                    self.report.exhaust(Budget::Bytes);
+                    self.report.skipped_files += 1;
+                    return;
+                }
+                SourceIssue::Limit
+            } else {
+                match parse(language, &bytes) {
+                    Ok((text, tree)) => {
+                        let file = SourceFile {
+                            path,
+                            language,
+                            sha256: hash(&bytes),
+                            bytes: bytes.len(),
+                        };
+                        accept(&file, text, &tree);
+                        self.report.files.push(file);
+                        return;
+                    }
+                    Err(error) => {
+                        if error == ParseError::Limit {
+                            self.report.exhaust(Budget::ParseWork);
+                        }
+                        SourceIssue::Parse(error)
+                    }
+                }
+            }
+        } else {
+            SourceIssue::UnsafeEntry
+        };
+        self.report.skipped_files += 1;
+        self.warn(&path, issue);
     }
 }
 

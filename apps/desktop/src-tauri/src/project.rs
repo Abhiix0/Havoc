@@ -184,12 +184,18 @@ pub async fn refresh_project(
 
 #[tauri::command]
 pub async fn discover_project_mutations(
+    project_id: String,
+    scope: havoc_core::source::Scope,
     state: State<'_, ProjectState>,
 ) -> Result<Option<havoc_core::mutation::Discovery>, ProjectError> {
     let operation = state.begin()?;
     let root = operation.selected()?;
     async_runtime::spawn_blocking(move || {
-        let report = havoc_core::mutation::discover(&root);
+        if root.project_id().as_deref() != Some(project_id.as_str()) {
+            return Err(ProjectError::DifferentProject);
+        }
+        let report =
+            havoc_core::mutation::discover_scoped(&root, scope).map_err(ProjectError::from)?;
         Ok(operation.is_current()?.then_some(report))
     })
     .await
@@ -226,8 +232,14 @@ impl SourceRequest {
         {
             return Err(ProjectError::DifferentProject);
         }
+        havoc_core::source::preview(root, &self.path).map_err(ProjectError::from)
+    }
+}
+
+impl From<havoc_core::source::PreviewError> for ProjectError {
+    fn from(error: havoc_core::source::PreviewError) -> Self {
         use havoc_core::source::PreviewError;
-        havoc_core::source::preview(root, &self.path).map_err(|error| match error {
+        match error {
             PreviewError::MissingFile => ProjectError::MissingFile,
             PreviewError::ExcludedFile => ProjectError::ExcludedFile,
             PreviewError::UnsupportedFormat => ProjectError::UnsupportedFormat,
@@ -235,7 +247,7 @@ impl SourceRequest {
             PreviewError::OversizedFile => ProjectError::OversizedFile,
             PreviewError::UnsafePath => ProjectError::UnsafePath,
             PreviewError::ReadFailed => ProjectError::ReadFailed,
-        })
+        }
     }
 }
 

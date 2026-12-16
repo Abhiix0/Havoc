@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { words } from "./Ghost";
 import type { ProjectReport } from "./projectContract";
-import type { Mutation } from "./mutationContract";
+import type { DiscoveryScope, Mutation } from "./mutationContract";
 import type { EvidenceReference } from "./intelligenceContract";
 
 export const screens = [
@@ -99,7 +99,13 @@ export function useLayout() {
     error,
   };
 }
-export function Tree({ project, open }: { project: ProjectReport; open: OpenTab }) {
+export const isDiscoverableSource = (path: string) => /\.(py|[cm]?[jt]s|[jt]sx)$/i.test(path);
+
+export function Tree({ project, open, chooseScope }: {
+  project: ProjectReport;
+  open: OpenTab;
+  chooseScope?: (scope: DiscoveryScope) => void;
+}) {
   const children = new Map<string, ProjectReport["entries"]>();
   for (const entry of project.entries) {
     const parent = entry.path.slice(0, Math.max(0, entry.path.lastIndexOf("/")));
@@ -112,12 +118,21 @@ export function Tree({ project, open }: { project: ProjectReport; open: OpenTab 
       return kind === "directory" ? (
         <details key={path}>
           <summary title={path}>{name}</summary>
+          {chooseScope && <button className="quiet" onClick={() => chooseScope({kind: "directory", path})}>
+            Discover in {path}
+          </button>}
           <div>{branch(path)}</div>
         </details>
       ) : (
-        <button className="quiet" key={path} title={path} onClick={() => open({ type: "Source", path })}>
-          {name}
-        </button>
+        <div className="row" key={path}>
+          <button className="quiet" title={path} onClick={() => open({ type: "Source", path })}>
+            {name}
+          </button>
+          {chooseScope && isDiscoverableSource(path) && (
+            <button className="quiet" aria-label={"Discover in " + path} title={"Discover in " + path}
+              onClick={() => chooseScope({kind: "file", path})}>＋</button>
+          )}
+        </div>
       );
     });
   }

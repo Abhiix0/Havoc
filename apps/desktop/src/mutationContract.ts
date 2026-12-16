@@ -72,11 +72,22 @@ export interface MutationView {
 
 type ParseIssue = { kind: "encoding" | "limit" | "grammar" } | { kind: "syntax"; location: Location };
 type Issue = { kind: "unreadable" | "unsafeEntry" | "limit" } | { kind: "parse"; detail: ParseIssue };
+export type DiscoveryScope = { kind: "project" } | { kind: "directory" | "file"; path: string };
+export const discoveryBudget = oneOf("entries", "attempts", "bytes", "acceptedFiles", "depth", "parseWork", "candidateWork");
+export const isDiscoveryScope: Check<DiscoveryScope> = (value): value is DiscoveryScope =>
+  record({kind: oneOf("project")})(value) ||
+  record({kind: oneOf("directory", "file"), path: text})(value);
 export interface Discovery {
+  scope: DiscoveryScope;
   source: {
     files: { path: string; language: Language; sha256: string; bytes: number }[];
     warnings: { path: string; issue: Issue }[];
     incomplete: boolean;
+    rejected: boolean;
+    attemptedFiles: number;
+    skippedFiles: number;
+    bytesInspected: number;
+    exhausted: Array<"entries" | "attempts" | "bytes" | "acceptedFiles" | "depth" | "parseWork" | "candidateWork">;
   };
   candidates: Mutation[];
   truncated: boolean;
@@ -127,9 +138,12 @@ const parse = record<{ kind: "parse"; detail: ParseIssue }>({ kind: oneOf("parse
 const simpleIssue = record<{ kind: "unreadable" | "unsafeEntry" | "limit" }>({ kind: oneOf("unreadable", "unsafeEntry", "limit") });
 const issue: Check<Issue> = (value): value is Issue => simpleIssue(value) || parse(value);
 export const isMutationDiscovery = record<Discovery>({
+  scope: isDiscoveryScope,
   source: record({
     files: array(record({ path: text, language, sha256: hash, bytes: uint }), 64),
     warnings: array(record({ path: text, issue }), 64), incomplete: boolean,
+    rejected: boolean, attemptedFiles: uint, skippedFiles: uint, bytesInspected: uint,
+    exhausted: array(discoveryBudget, 7),
   }),
   candidates: array(mutation, 64), truncated: boolean,
 });

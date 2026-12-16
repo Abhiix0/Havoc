@@ -57,7 +57,11 @@ const observation: Observation = {
   exitCode: 0,
   cleanupVerified: true,
 };
-const discovery = { candidates: [], source: { files: [], warnings: [], incomplete: false }, truncated: false };
+const discovery = {
+  scope: {kind: "project"}, candidates: [], truncated: false,
+  source: {files: [], warnings: [], incomplete: false, rejected: false,
+    attemptedFiles: 0, skippedFiles: 0, bytesInspected: 0, exhausted: []},
+};
 const project = { root: "C:/owned-project", name: "Selected project" };
 const options = [{ fixture: "python", candidates: [edit] }];
 
@@ -112,6 +116,8 @@ test("shows an unsupported project and drops a stale scan after project switchin
       discovered={found}
       choose={() => {}}
       section="Mutations"
+      scope={{kind: "project"}}
+      changeScope={() => {}}
       selected={[]}
       select={() => {}}
       open={() => {}}

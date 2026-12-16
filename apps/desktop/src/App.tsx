@@ -6,7 +6,7 @@ import { Brand, Choices, Empty, Facts, Splitter } from "./Ghost";
 import { Icon, screens, tabId, tabName, Tree, useLayout, type DocumentTab, type Screen } from "./workspace";
 import { useProject } from "./useProject";
 import { Analysis, Source, Diff, type Section } from "./Analysis";
-import type { Discovery, Mutation } from "./mutationContract";
+import type { Discovery, DiscoveryScope, Mutation } from "./mutationContract";
 import { MutationLab } from "./MutationLab";
 import { RuntimeLab } from "./RuntimeLab";
 import { ExperimentHistory } from "./ExperimentHistory";
@@ -42,14 +42,23 @@ export function App() {
   const [reading, readFinding] = useState<ReactNode>();
   const [context, inspect] = useState<ReactNode>();
   const [section, choose] = useState<Section>("Intelligence");
+  const [scope, setScope] = useState<DiscoveryScope>({kind: "project"});
+  function changeScope(value: DiscoveryScope) {
+    setScope(value);
+    discovered();
+  }
+  function exploreScope(value: DiscoveryScope) {
+    changeScope(value);
+    choose("Mutations");
+    go("Analysis");
+  }
   const [scan, setScan] = useState<Discovery>();
   const [selected, select] = useState<Mutation[]>([]);
   function discovered(value?: Discovery) {
     setScan(value);
     select([]);
     inspect(undefined);
-    setTabs((old) => old.filter((t) => t.type !== "Diff"));
-    activate("");
+
   }
   const [investigation, selectInvestigation] = useState<string>();
   const [latest, setLatest] = useState<string>();
@@ -199,7 +208,8 @@ export function App() {
       setTabs([]);
       draft((n) => n + 1);
       setLatest(undefined);
-      discovered();
+      changeScope({kind: "project"});
+      activate("");
       choose("Intelligence");
       inspect(undefined);
       selectInvestigation(undefined);
@@ -213,7 +223,8 @@ export function App() {
       readHistory(undefined);
       readFinding(undefined);
       setTabs([]);
-      discovered();
+      changeScope({kind: "project"});
+      activate("");
       go("Welcome");
       reveal("Problems");
     }
@@ -493,7 +504,7 @@ export function App() {
                   </>
                 )}
               </div>
-              {report ? <Tree project={report} open={open} /> : <Empty>No project selected.</Empty>}
+              {report ? <Tree project={report} open={open} chooseScope={locked ? undefined : exploreScope} /> : <Empty>No project selected.</Empty>}
             </aside>
             <Splitter
               label="Explorer width"
@@ -572,6 +583,8 @@ export function App() {
                   section={section}
                   choose={choose}
                   scan={scan}
+                  scope={scope}
+                  changeScope={changeScope}
                   discovered={discovered}
                   selected={selected}
                   select={select}
@@ -611,7 +624,7 @@ export function App() {
                 <div hidden={mode !== "Source Mutation"}>
                   <MutationLab
                     project={report}
-                    selected={scan && !scan.source.incomplete && !scan.source.warnings.length ? selected : []}
+                    selected={scan?.scope.kind === "project" && !scan.source.incomplete && !scan.source.warnings.length ? selected : []}
                     edit={() => {
                       choose("Mutations");
                       go("Analysis");

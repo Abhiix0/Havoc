@@ -44,6 +44,7 @@ pub struct Mutation {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Discovery {
+    pub scope: source::Scope,
     pub source: SourceReport,
     pub candidates: Vec<Mutation>,
     pub truncated: bool,
@@ -83,30 +84,39 @@ impl Mutation {
 }
 
 pub fn discover(root: &ProjectRoot) -> Discovery {
+    discover_scoped(root, source::Scope::Project).expect("project root is already validated")
+}
+
+pub fn discover_scoped(
+    root: &ProjectRoot,
+    scope: source::Scope,
+) -> Result<Discovery, source::PreviewError> {
     let mut candidates = Vec::new();
     let mut truncated = false;
-    let source = source::scan(root, |file, text, tree| {
+    let mut limited = false;
+    let mut source = source::scan(root, &scope, |file, text, tree| {
         if test_or_declaration(&file.path) {
             return;
         }
-        if candidates.len() == MAX_CANDIDATES {
-            truncated = true;
-            return;
-        }
-        let (mut found, limited) = collect(
+        let (mut found, extra, work_limited) = collect(
             file,
             text,
             tree,
             PER_FILE.min(MAX_CANDIDATES - candidates.len()),
         );
         candidates.append(&mut found);
-        truncated |= limited;
-    });
-    Discovery {
+        truncated |= extra;
+        limited |= work_limited;
+    })?;
+    if limited {
+        source.exhaust(source::Budget::CandidateWork);
+    }
+    Ok(Discovery {
+        scope,
         source,
         candidates,
         truncated,
-    }
+    })
 }
 
 pub fn candidates(
@@ -127,7 +137,7 @@ pub fn candidates(
     Ok(collect(&file, text, &tree, PER_FILE).0)
 }
 
-fn collect(file: &SourceFile, text: &str, tree: &Tree, max: usize) -> (Vec<Mutation>, bool) {
+fn collect(file: &SourceFile, text: &str, tree: &Tree, max: usize) -> (Vec<Mutation>, bool, bool) {
     let mut cursor = tree.walk();
     let mut drafts = Vec::new();
     let mut visited = 0;
@@ -153,7 +163,7 @@ fn collect(file: &SourceFile, text: &str, tree: &Tree, max: usize) -> (Vec<Mutat
     };
     drafts.sort_by_key(|edit| (edit.range.len(), edit.range.start, edit.operator));
     let mut accepted = Vec::<Mutation>::new();
-    let mut limit = truncated;
+    let mut extra = false;
     for draft in drafts {
         if accepted
             .iter()
@@ -161,16 +171,16 @@ fn collect(file: &SourceFile, text: &str, tree: &Tree, max: usize) -> (Vec<Mutat
         {
             continue;
         }
-        if accepted.len() == max {
-            limit = true;
-            break;
-        }
         if draft.apply_to_verified(text).is_ok() {
+            if accepted.len() == max {
+                extra = true;
+                break;
+            }
             accepted.push(draft);
         }
     }
     accepted.sort_by_key(|edit| (edit.range.start, edit.range.end, edit.operator));
-    (accepted, limit)
+    (accepted, extra, truncated)
 }
 
 pub(crate) fn overlaps(left: &Range<usize>, right: &Range<usize>) -> bool {
@@ -436,6 +446,148 @@ mod tests {
             prop_assert_eq!(&changed[..edit.range.start], &text[..edit.range.start]);
             prop_assert_eq!(&changed[edit.range.start + edit.replacement.len()..], &text[edit.range.end..]);
             prop_assert!(text.is_char_boundary(edit.range.start) && text.is_char_boundary(edit.range.end));
+        }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod scoped_tests {
+    use super::*;
+    use crate::source::{Budget, PreviewError, Scope};
+    use std::fs;
+
+    #[test]
+    fn directory_and_file_scopes_reach_source_after_a_large_legacy_tree() {
+        let folder = tempfile::tempdir().unwrap();
+        for dir in ["a_legacy", "src", ".git"] {
+            fs::create_dir(folder.path().join(dir)).unwrap();
+        }
+        for index in 0..75 {
+            fs::write(
+                folder.path().join(format!("a_legacy/{index:03}.py")),
+                "x = 1",
+            )
+            .unwrap();
+        }
+        fs::write(folder.path().join("src/app.py"), "x = 1 + 2").unwrap();
+        fs::write(folder.path().join("src/broken.py"), "def (").unwrap();
+        fs::write(folder.path().join("src/large.py"), vec![b'x'; 131073]).unwrap();
+        fs::write(folder.path().join("src/README.md"), "Fixture").unwrap();
+        let root = ProjectRoot::open(folder.path()).unwrap();
+        let project = discover(&root);
+        assert!(project.source.exhausted.contains(&Budget::AcceptedFiles));
+        assert_eq!(project.source.files.len(), 64);
+        assert!(project.candidates.is_empty());
+        assert!(!project.truncated);
+        let scope = Scope::Directory { path: "src".into() };
+        let directory = discover_scoped(&root, scope.clone()).unwrap();
+        assert_eq!(directory.scope, scope);
+        assert_eq!(directory.source.attempted_files, 3);
+        assert_eq!(directory.source.files.len(), 1);
+        assert_eq!(directory.source.skipped_files, 3);
+        assert!(directory.source.rejected);
+        assert_eq!(directory.candidates.len(), 1);
+        let file = discover_scoped(
+            &root,
+            Scope::File {
+                path: "src/app.py".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(directory.candidates, file.candidates);
+        assert!(!file.source.incomplete);
+        assert_eq!(
+            discover_scoped(&root, scope).unwrap().candidates,
+            directory.candidates
+        );
+        for (path, error) in [
+            ("../src", PreviewError::UnsafePath),
+            ("C:/src", PreviewError::UnsafePath),
+            (".git", PreviewError::ExcludedFile),
+        ] {
+            assert_eq!(
+                discover_scoped(&root, Scope::Directory { path: path.into() }).err(),
+                Some(error)
+            );
+        }
+        assert_eq!(
+            fs::read_to_string(folder.path().join("src/app.py")).unwrap(),
+            "x = 1 + 2"
+        );
+    }
+
+    #[test]
+    fn verifies_an_extra_candidate_before_reporting_truncation() {
+        let folder = tempfile::tempdir().unwrap();
+        for index in 0..8 {
+            fs::write(
+                folder.path().join(format!("{index}.py")),
+                "x = 1 + 2\n".repeat(8),
+            )
+            .unwrap();
+        }
+        let root = ProjectRoot::open(folder.path()).unwrap();
+        let exact = discover(&root);
+        assert_eq!(exact.candidates.len(), 64);
+        assert!(!exact.truncated && !exact.source.incomplete);
+        let trailing = folder.path().join("z.py");
+        fs::write(&trailing, "x = 1").unwrap();
+        assert!(!discover(&root).truncated);
+        fs::write(&trailing, "x = 1 + 2").unwrap();
+        let extra = discover(&root);
+        assert!(extra.truncated);
+        assert_eq!(extra.candidates, exact.candidates);
+        let (_, tree) = source::parse(Language::Python, b"x = 1 + 2").unwrap();
+        let file = SourceFile {
+            path: "x.py".into(),
+            language: Language::Python,
+            sha256: String::new(),
+            bytes: 9,
+        };
+        // The tree contributes a draft, but applying it to unrelated text fails verification.
+        assert!(!collect(&file, "x = 1 + ?", &tree, 0).1);
+    }
+
+    #[test]
+    fn bounds_attempts_bytes_and_unordered_entries_independently() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = ProjectRoot::open(folder.path()).unwrap();
+        for dir in ["attempts", "bytes", "entries"] {
+            fs::create_dir(folder.path().join(dir)).unwrap();
+        }
+        for index in 0..97 {
+            fs::write(
+                folder.path().join(format!("attempts/{index:03}.py")),
+                "def (",
+            )
+            .unwrap();
+        }
+        for index in 0..9 {
+            fs::write(
+                folder.path().join(format!("bytes/{index}.py")),
+                "#".repeat(131072),
+            )
+            .unwrap();
+        }
+        for index in 0..4097 {
+            fs::write(folder.path().join(format!("entries/{index}.txt")), "").unwrap();
+        }
+        for (path, budget) in [
+            ("attempts", Budget::Attempts),
+            ("bytes", Budget::Bytes),
+            ("entries", Budget::Entries),
+        ] {
+            let result = discover_scoped(&root, Scope::Directory { path: path.into() }).unwrap();
+            assert!(result.source.exhausted.contains(&budget));
+            assert!(!result.truncated);
+            assert!(result.source.bytes_inspected <= 1_048_576);
+            if path == "attempts" {
+                assert_eq!(result.source.attempted_files, 96);
+                assert!(result.source.files.is_empty());
+            } else if path == "entries" {
+                assert_eq!(result.source.attempted_files, 0);
+                assert_eq!(result.source.skipped_files, 0);
+            }
         }
     }
 }

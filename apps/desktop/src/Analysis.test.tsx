@@ -86,7 +86,10 @@ test("visible selection stops at six and transfers without preparing", async () 
         },
       };
     if (name === "discover_project_mutations")
-      return { candidates, truncated: false, source: { files: [], warnings: [], incomplete: false } };
+      return { scope: {kind: "project"}, candidates, truncated: false, source: {
+        files: [], warnings: [], incomplete: false, rejected: false, attemptedFiles: 0,
+        skippedFiles: 0, bytesInspected: 0, exhausted: [],
+      } };
     throw "unavailable";
   });
   render(<App />);
@@ -99,4 +102,41 @@ test("visible selection stops at six and transfers without preparing", async () 
   fireEvent.click(screen.getByText("Configure Experiment"));
   expect(screen.getByRole("heading", { name: "Experiments" })).toBeTruthy();
   expect(bridge.mock.calls.some(([name]) => name.startsWith("prepare_"))).toBe(false);
+});
+
+test("switches scopes while discovery is pending and renders only current metadata", async () => {
+  const pending: Array<(response: unknown) => void> = [];
+  const intelligence = {
+    ecosystems: [], languages: [], packageManagers: [], frameworks: [],
+    manifests: [], git: null, candidates: [],
+  };
+  bridge.mockImplementation(async (name) => {
+    if (name === "open_project") return {
+      projectId, name: "Demo", root: "D:/Demo", complete: true, warnings: [], intelligence,
+      entries: [
+        { kind: "directory", path: "src" },
+        { kind: "file", path: "src/app.py" },
+      ],
+    };
+    if (name === "discover_project_mutations") return new Promise(resolve => pending.push(resolve));
+    throw "unavailable";
+  });
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Open Project" }));
+  fireEvent.click(await screen.findByText("Open Analysis"));
+  fireEvent.click(screen.getByText("Mutations"));
+  fireEvent.click(screen.getByRole("button", { name: "Discover project mutations" }));
+  fireEvent.change(screen.getByLabelText("Discovery scope"), {target: {value: "src"}});
+  fireEvent.click(screen.getByRole("button", { name: "Discover directory mutations" }));
+  const source = { files: [], warnings: [], rejected: false, incomplete: false,
+    attemptedFiles: 2, skippedFiles: 2, bytesInspected: 24, exhausted: [] };
+  await act(async () => {
+    pending[1]({scope: {kind: "directory", path: "src"}, source, candidates: [], truncated: false});
+  });
+  expect(await screen.findByText(/Directory.*src.*2 attempted/)).toBeTruthy();
+  await act(async () => {
+    pending[0]({scope: {kind: "project"}, source: {...source, attemptedFiles: 96}, candidates: [], truncated: false});
+  });
+  expect(screen.queryByText(/96 attempted/)).toBeNull();
+  expect(screen.getByText(/Directory.*src.*2 attempted/)).toBeTruthy();
 });
