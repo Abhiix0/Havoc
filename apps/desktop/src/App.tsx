@@ -643,7 +643,7 @@ export function App() {
             {visits.History && (
               <div hidden={!!current || screen !== "History"}>
                 <ExperimentHistory
-                  key={latest ?? report?.root}
+                  key={report?.projectId ?? "local"}
                   projectId={report?.projectId}
                   open={open}
                   inspect={readHistory}
@@ -668,7 +668,7 @@ export function App() {
               <div hidden={!!current || screen !== "Findings"}>
                 <InvestigationReport
                   key={investigation ?? latest ?? report?.root}
-                  experimentId={investigation ?? latest}
+                  experimentId={investigation ?? (report ? undefined : latest)}
                   projectId={report ? (report.projectId ?? null) : undefined}
                   open={open}
                   inspect={readFinding}

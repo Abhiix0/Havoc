@@ -41,7 +41,7 @@ export type ExperimentEntry = (typeof entry extends Check<infer T> ? T : never) 
 export const isExperimentEntry: Check<ExperimentEntry> = (value): value is ExperimentEntry =>
   entry(value) && (!("lifecycle" in value)||nullable(lifecycle)(value.lifecycle)) && (!("projectId" in value) || value.projectId === null || typeof value.projectId === "string" && /^[a-f0-9]{64}$/.test(value.projectId)) && (value.conclusion === null ||
     (!value.interrupted && value.conclusion.family === value.plan.selection.family));
-export const isExperimentHistory = array(isExperimentEntry, 20);
+export const isExperimentHistory = array(isExperimentEntry, 21);
 
 const completeness = oneOf("complete", "partial", "missing");
 const integer: Check<number> = (value): value is number =>

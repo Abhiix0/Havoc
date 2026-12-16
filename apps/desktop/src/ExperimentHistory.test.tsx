@@ -36,6 +36,21 @@ test("opens interrupted history and shows pending recovery without a workload ve
   expect(bridge).toHaveBeenCalledWith("experiment_detail", { request: { id } });
 });
 
+test("queries persisted history with project and outcome filters", async () => {
+  const projectId = "a".repeat(64);
+  bridge.mockImplementation(async (command) => command === "experiment_history"
+    ? []
+    : { blocked: false, blockers: [], issue: null });
+  const user = userEvent.setup();
+  render(<ExperimentHistory projectId={projectId} />);
+  await user.click(screen.getByRole("button", { name: "Load history" }));
+  await user.selectOptions(screen.getByRole("combobox", { name: "Workload outcome" }), "interrupted");
+  expect(bridge).toHaveBeenLastCalledWith("experiment_history", {
+    offset: 0, filter: {projectId, workload: "interrupted"},
+  });
+  expect(await screen.findByText("No investigations match these filters.")).toBeTruthy();
+});
+
 test("rejects malformed history responses", async () => {
   bridge.mockImplementation(async (command) => command === "experiment_history"
     ? [{ ...entry, plan: { ...entry.plan, schemaVersion: 99 } }]

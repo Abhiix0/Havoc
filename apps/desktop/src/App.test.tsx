@@ -114,7 +114,10 @@ test("history is never associated by display name", async () => {
   const { experimentHistory } = await import("./ipc");
   bridge.mockResolvedValueOnce([]);
   render(<Overview project={{ ...project, projectId: "a".repeat(64) }} go={() => {}} findings={() => {}} />);
-  await screen.findByText(/No matching investigation/);
+  await screen.findByText(/No investigation is associated/);
+  expect(bridge).toHaveBeenCalledWith("experiment_history", {
+    offset: 0, filter: { projectId: "a".repeat(64) },
+  });
   expect(bridge).not.toHaveBeenCalledWith("investigation_report", expect.anything());
   await expect(experimentHistory(0)).rejects.toBeDefined();
 });

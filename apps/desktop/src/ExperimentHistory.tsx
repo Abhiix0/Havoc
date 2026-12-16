@@ -99,12 +99,16 @@ export function ExperimentHistory(props: Props) {
     fail(false);
     set([]);
     select(undefined);
-    void Promise.all([experimentHistory(page), experimentRecovery()])
+    void experimentRecovery().then(view => { if (live) status(view); }, () => { if (live) status(undefined); });
+    void experimentHistory(page, {
+      projectId: scope === "Current project" ? projectId ?? undefined : undefined,
+      identifier: query || undefined, family: family || undefined,
+      workload: workload || undefined, cleanup: clean || undefined,
+    })
       .then(
-        ([entries, view]) => {
+        (entries) => {
           if (live) {
             set(entries);
-            status(view);
           }
         },
         () => {
@@ -117,45 +121,43 @@ export function ExperimentHistory(props: Props) {
     return () => {
       live = false;
     };
-  }, [page, refresh]);
+  }, [page, refresh, projectId, scope, query, family, workload, clean]);
   useEffect(() => {
     inspect?.(entry ? <Investigation {...props} entry={entry} /> : undefined);
   }, [entry, inspect]);
-  const visible = rows.filter(
-    (e) =>
-      (scope === "All local" || e.projectId === projectId) &&
-      (!family || family === e.plan.selection.family) &&
-      (!workload || workload === outcome(e)) &&
-      (!clean || clean === cleanup(e)) &&
-      e.plan.id.includes(query.toLowerCase()),
-  );
+  const visible = rows.slice(0, 20);
   const offset = page ?? 0;
   return (
     <div className="stack">
-      {projectId && <Choices items={scopes} label="History scope" value={scope} onChange={change} />}
+      {projectId && <Choices items={scopes} label="History scope" value={scope} onChange={(value) => { change(value); load(0); }} />}
       <div className="row">
         <input
           aria-label="Search history"
           type="search"
           placeholder="Investigation ID"
           value={query}
-          onChange={(e) => search(e.target.value)}
+          maxLength={36}
+          pattern="[0-9a-fA-F-]*"
+          onChange={(e) => {
+            search(e.target.value.toLowerCase().replace(/[^a-f0-9-]/g, ""));
+            load(0);
+          }}
         />
-        <select aria-label="Family" value={family} onChange={(e) => filter(e.target.value)}>
+        <select aria-label="Family" value={family} onChange={(e) => { filter(e.target.value); load(0); }}>
           <option value="">All families</option>
           <option value="sourceMutation">Source Mutation</option>
           <option value="runtimeFault">Runtime Chaos</option>
         </select>
-        <select aria-label="Workload outcome" value={workload} onChange={(e) => work(e.target.value)}>
+        <select aria-label="Workload outcome" value={workload} onChange={(e) => { work(e.target.value); load(0); }}>
           <option value="">All outcomes</option>
-          {[...new Set([...rows.map(outcome), workload].filter(Boolean))].map((s) => (
-            <option key={s}>{s}</option>
+          {["completed", "failed", "cancelled", "timedOut", "rejected", "interrupted", "unrecorded", "draft", "preparing", "awaitingAuthorization", "authorized", "runningBaseline", "runningExperiment", "cancelling", "cleaningUp", "terminal"].map((s) => (
+            <option key={s} value={s}>{words(s)}</option>
           ))}
         </select>
-        <select aria-label="Cleanup outcome" value={clean} onChange={(e) => resources(e.target.value)}>
+        <select aria-label="Cleanup outcome" value={clean} onChange={(e) => { resources(e.target.value); load(0); }}>
           <option value="">All cleanup</option>
-          {[...new Set([...rows.map(cleanup), clean].filter(Boolean))].map((s) => (
-            <option key={s}>{s}</option>
+          {["pending", "verified", "recoveryRequired", "unresolved", "unrecorded"].map((s) => (
+            <option key={s} value={s}>{words(s)}</option>
           ))}
         </select>
         <button
@@ -188,11 +190,10 @@ export function ExperimentHistory(props: Props) {
         </div>
       )}
       <small>
-        Page {offset / 20 + 1} · {visible.length} of {rows.length} loaded records · Filters apply to this page
-        only
+        Page {offset / 20 + 1} · {visible.length} matching records {rows.length > 20 && "· More available"}
       </small>
       {busy && <progress aria-label="Loading history" />}
-      {!busy && !error && !visible.length && <Empty>No matching records on this page.</Empty>}
+      {!busy && !error && !visible.length && <Empty>No investigations match these filters.</Empty>}
       {!!visible.length && (
         <table className="history">
           <thead>
@@ -241,7 +242,7 @@ export function ExperimentHistory(props: Props) {
         <button disabled={busy || !offset} onClick={() => load(offset - 20)}>
           Previous page
         </button>
-        <button disabled={busy || rows.length < 20 || offset >= 10000} onClick={() => load(offset + 20)}>
+        <button disabled={busy || rows.length <= 20 || offset >= 10000} onClick={() => load(offset + 20)}>
           Next page
         </button>
         {entry && props.findings && (

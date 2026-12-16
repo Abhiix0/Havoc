@@ -24,8 +24,16 @@ export async function investigationEvidence(id: string, reference: EvidenceRefer
   return result;
 }
 
-export async function experimentHistory(offset: number) {
-  const response = await invoke<unknown>("experiment_history", { offset });
+export type HistoryFilter = {
+  projectId?: string;
+  identifier?: string;
+  family?: string;
+  workload?: string;
+  cleanup?: string;
+};
+
+export async function experimentHistory(offset: number, filter?: HistoryFilter) {
+  const response = await invoke<unknown>("experiment_history", { offset, filter });
   if (!isExperimentHistory(response)) throw new Error("Malformed experiment history.");
   return response;
 }

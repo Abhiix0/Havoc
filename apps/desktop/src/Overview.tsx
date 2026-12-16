@@ -178,12 +178,12 @@ export function Overview({
         say("Current project identity unavailable. Use all local history.");
         return;
       }
-      const entries = await experimentHistory(0);
+      const entries = await experimentHistory(0, { projectId: project.projectId });
       if (!live) return;
       const match = entries.find((e) => e.projectId === project.projectId);
       if (!match) {
         say(
-          "No matching investigation in the latest 20 records. Older and unassociated runs are available in History.",
+          "No investigation is associated with this project. Use History to browse all local investigations.",
         );
         return;
       }

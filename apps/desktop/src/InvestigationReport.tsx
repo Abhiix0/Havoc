@@ -252,7 +252,7 @@ export function InvestigationReport({
     void (async () => {
       let id = experimentId;
       if (!id) {
-        const rows = await experimentHistory(0);
+        const rows = projectId === null ? [] : await experimentHistory(0, { projectId });
         id = rows.find((row) => projectId === undefined || (!!projectId && row.projectId === projectId))?.plan
           .id;
       }

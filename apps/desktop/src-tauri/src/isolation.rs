@@ -144,6 +144,7 @@ pub async fn experiment_recovery(state: State<'_, IsolationState>) -> Result<Rec
 #[tauri::command]
 pub async fn experiment_history(
     offset: u32,
+    filter: Option<havoc_core::experiment::history::HistoryFilter>,
     state: State<'_, IsolationState>,
 ) -> Result<Vec<Entry>, String> {
     if offset > 10_000 {
@@ -156,10 +157,12 @@ pub async fn experiment_history(
         .registry
         .clone()
         .ok_or("Experiment history is unavailable.")?;
-    async_runtime::spawn_blocking(move || registry.experiment_history(offset, 20))
-        .await
-        .map_err(|_| "Could not read experiment history.")?
-        .map_err(|e| e.to_string())
+    async_runtime::spawn_blocking(move || {
+        registry.filtered_experiment_history(offset, filter.unwrap_or_default())
+    })
+    .await
+    .map_err(|_| "Could not read experiment history.")?
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

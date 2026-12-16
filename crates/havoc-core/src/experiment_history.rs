@@ -17,6 +17,54 @@ const MAX_DOCUMENT_BYTES: usize = 16 * 1024;
 const MAX_PAGE: u32 = 50;
 const MAX_OFFSET: u32 = 10_000;
 
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HistoryFilter {
+    project_id: Option<String>,
+    identifier: Option<String>,
+    family: Option<Family>,
+    workload: Option<Workload>,
+    cleanup: Option<CleanupFilter>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Family {
+    SourceMutation,
+    RuntimeFault,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Workload {
+    Completed,
+    Failed,
+    Cancelled,
+    TimedOut,
+    Rejected,
+    Interrupted,
+    Unrecorded,
+    Draft,
+    Preparing,
+    AwaitingAuthorization,
+    Authorized,
+    RunningBaseline,
+    RunningExperiment,
+    Cancelling,
+    CleaningUp,
+    Terminal,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum CleanupFilter {
+    Pending,
+    Verified,
+    RecoveryRequired,
+    Unresolved,
+    Unrecorded,
+}
+
 pub(crate) const MIGRATE: &str = "
 BEGIN IMMEDIATE;
 CREATE TABLE experiments (
@@ -300,6 +348,57 @@ impl Registry {
         rows.map(|row| hydrate(row?)).collect()
     }
 
+    pub fn filtered_experiment_history(
+        &self,
+        offset: u32,
+        filter: HistoryFilter,
+    ) -> Result<Vec<Entry>, RegistryError> {
+        if offset > MAX_OFFSET
+            || filter
+                .project_id
+                .as_deref()
+                .is_some_and(|id| !crate::safety::valid_digest(id))
+            || filter.identifier.as_deref().is_some_and(|id| {
+                id.len() > 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+            })
+        {
+            return Err(RegistryError::Transition);
+        }
+        fn key(value: Option<impl Serialize>) -> Result<Option<String>, RegistryError> {
+            value
+                .map(|v| match serde_json::to_value(v) {
+                    Ok(serde_json::Value::String(s)) => Ok(s),
+                    _ => Err(RegistryError::Corrupt),
+                })
+                .transpose()
+        }
+        let db = self.db()?;
+        let mut query = db.prepare(&format!(
+            "WITH history(id, plan, created_at, completed_at, conclusion, interrupted, unresolved, project_id, lifecycle) AS ({SELECT})
+             SELECT * FROM history
+             WHERE (?1 IS NULL OR project_id = ?1)
+               AND (?2 IS NULL OR instr(id, lower(?2)) > 0)
+               AND (?3 IS NULL OR json_extract(plan, '$.selection.family') = ?3)
+               AND (?4 IS NULL OR CASE WHEN interrupted THEN 'interrupted'
+                   ELSE coalesce(json_extract(lifecycle, '$.outcome'), json_extract(lifecycle, '$.state'), 'unrecorded') END = ?4)
+               AND (?5 IS NULL OR CASE WHEN unresolved > 0 THEN 'unresolved'
+                   ELSE coalesce(json_extract(lifecycle, '$.cleanup'), 'unrecorded') END = ?5)
+             ORDER BY created_at DESC, id DESC LIMIT 21 OFFSET ?6"
+        ))?;
+        let rows = query.query_map(
+            params![
+                filter.project_id,
+                filter.identifier,
+                key(filter.family)?,
+                key(filter.workload)?,
+                key(filter.cleanup)?,
+                offset
+            ],
+            read_row,
+        )?;
+        rows.map(|row| hydrate(row?)).collect()
+    }
+
     pub fn experiment_detail(&self, id: ResourceId) -> Result<Option<Entry>, RegistryError> {
         let db = self.db()?;
         db.query_row(
@@ -463,6 +562,61 @@ mod tests {
         let registry = Registry::open(directory.path()).unwrap();
         assert_eq!(registry.get(reserved.id).unwrap(), reserved);
         assert!(registry.experiment_history(0, 50).unwrap().is_empty());
+    }
+
+    #[test]
+    fn filters_persisted_history_before_pagination() {
+        let directory = tempfile::tempdir().unwrap();
+        let registry = Registry::open(directory.path()).unwrap();
+        let project = "a".repeat(64);
+        let mut older = None;
+        for index in 0..26 {
+            let snapshot = || SnapshotIdentity {
+                id: ResourceId::new(),
+                digest: "b".repeat(64),
+            };
+            let plan = runtime::RuntimePlan::new(
+                runtime::Fixture::Defensive,
+                runtime::Fault::Latency,
+                snapshot(),
+                snapshot(),
+            );
+            let identity = PlanRef::RuntimeFault(&plan).identity().unwrap();
+            let id = identity.id();
+            if index == 0 {
+                older = Some(id);
+            }
+            registry.db().unwrap().execute(
+                "INSERT INTO experiments (id, plan, created_at, project_id) VALUES (?1, ?2, ?3, ?4)",
+                params![id.to_string(), encode(&identity).unwrap(), index, if index == 0 { Some(&project) } else { None }],
+            ).unwrap();
+        }
+        drop(registry);
+        let registry = Registry::open(directory.path()).unwrap();
+        let first = registry
+            .filtered_experiment_history(0, HistoryFilter::default())
+            .unwrap();
+        assert_eq!(first.len(), 21);
+        assert!(first.iter().all(|entry| entry.project_id.is_none()));
+        let tail = registry
+            .filtered_experiment_history(20, HistoryFilter::default())
+            .unwrap();
+        assert_eq!(tail.len(), 6);
+        assert_eq!(first[20].plan.id(), tail[0].plan.id());
+        let found = registry
+            .filtered_experiment_history(
+                0,
+                HistoryFilter {
+                    project_id: Some(project),
+                    family: Some(Family::RuntimeFault),
+                    workload: Some(Workload::Interrupted),
+                    cleanup: Some(CleanupFilter::Unrecorded),
+                    ..HistoryFilter::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(Some(found[0].plan.id()), older);
     }
 
     #[test]
