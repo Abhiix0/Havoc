@@ -410,16 +410,12 @@ export function App() {
     ) : current ? (
       <Facts values={{ View: current.type, Identity: tabId(current) }} />
     ) : (
-      ((screen === "History"
-        ? history
-        : screen === "Findings"
-          ? reading
-          : screen === "Experiments"
-            ? job?.inspector
-            : screen === "Analysis" && section === "Mutations"
-              ? context
-              : null) ??
-      (report ? (
+      screen === "History" ? (history ?? <Empty>Select a history record.</Empty>)
+      : screen === "Findings" ? (reading ?? <Empty>Select a finding.</Empty>)
+      : screen === "Experiments" ? (job?.inspector ?? <Empty>No plan or result selected.</Empty>)
+      : screen === "Settings" ? <Empty>No item selected.</Empty>
+      : screen === "Analysis" && section === "Mutations" && context ? context
+      : report ? (
         <>
           <Facts
             values={{ Project: report.name, Entries: report.entries.length, Warnings: report.warnings.length }}
@@ -427,9 +423,7 @@ export function App() {
           <small>Project root</small>
           <code>{report.root}</code>
         </>
-      ) : (
-        environment
-      )))
+      ) : environment
     );
   return (
     <div
@@ -575,6 +569,7 @@ export function App() {
               screen === "Overview" &&
               (report ? (
                 <Overview
+                  key={report.projectId ?? report.root}
                   project={report}
                   go={go}
                   latest={latest}
@@ -682,7 +677,7 @@ export function App() {
             {visits.Findings && (
               <div hidden={!!current || screen !== "Findings"}>
                 <InvestigationReport
-                  key={investigation ?? latest ?? report?.root}
+                  key={JSON.stringify([report?.projectId ?? report?.root, investigation ?? latest])}
                   experimentId={investigation ?? (report ? undefined : latest)}
                   projectId={report ? (report.projectId ?? null) : undefined}
                   open={open}

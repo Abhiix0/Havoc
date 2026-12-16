@@ -17,7 +17,7 @@ npm.cmd ci --prefix apps/desktop
 npm.cmd run tauri --prefix apps/desktop -- dev
 ```
 
-On **Welcome**, choose **Open Project** and select `fixtures/unittest-project` in the Windows folder picker. **Overview** shows capabilities and checks the latest 20 records for a project identity match. In **Analysis**, inspect source, open **Mutations**, select **Discover project mutations**, choose candidates and use **Configure Experiment**. Imported execution discovers `test_*.py` at the project root or in `tests/`. Other imported workloads remain discovery-only. See the [environment audit](docs/development/ENVIRONMENT.md) for Windows prerequisites.
+On **Welcome**, choose **Open Project** and select `fixtures/unittest-project` in the Windows folder picker. **Overview** shows capabilities and retrieves the latest persisted investigation associated with the project identity. **History** applies project and investigation filters before pagination. In **Analysis**, inspect source, open **Mutations**, choose a project, directory, or file scope, and select eligible candidates before using **Configure Experiment**. Rust verifies the complete execution snapshot independently of the discovery scope. Imported execution discovers `test_*.py` at the project root or in `tests/`. Other imported workloads remain discovery-only. See the [environment audit](docs/development/ENVIRONMENT.md) for Windows prerequisites.
 
 For execution, start Docker Desktop in Linux container mode and make the appropriate pinned image available locally. HAVOC does not pull images or fall back to host execution. Python and runtime fixtures use the Python image. JavaScript and TypeScript fixtures use the Node image.
 

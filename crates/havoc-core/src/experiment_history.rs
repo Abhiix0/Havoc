@@ -569,6 +569,7 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let registry = Registry::open(directory.path()).unwrap();
         let project = "a".repeat(64);
+        let another_project = "c".repeat(64);
         let mut older = None;
         for index in 0..26 {
             let snapshot = || SnapshotIdentity {
@@ -588,7 +589,11 @@ mod tests {
             }
             registry.db().unwrap().execute(
                 "INSERT INTO experiments (id, plan, created_at, project_id) VALUES (?1, ?2, ?3, ?4)",
-                params![id.to_string(), encode(&identity).unwrap(), index, if index == 0 { Some(&project) } else { None }],
+                params![id.to_string(), encode(&identity).unwrap(), index, match index {
+                    0 => Some(&project),
+                    1..=24 => Some(&another_project),
+                    _ => None,
+                }],
             ).unwrap();
         }
         drop(registry);
@@ -597,7 +602,12 @@ mod tests {
             .filtered_experiment_history(0, HistoryFilter::default())
             .unwrap();
         assert_eq!(first.len(), 21);
-        assert!(first.iter().all(|entry| entry.project_id.is_none()));
+        assert!(
+            first
+                .iter()
+                .all(|entry| entry.project_id.as_deref() != Some(project.as_str()))
+        );
+        assert!(first[0].project_id.is_none());
         let tail = registry
             .filtered_experiment_history(20, HistoryFilter::default())
             .unwrap();
@@ -617,6 +627,22 @@ mod tests {
             .unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(Some(found[0].plan.id()), older);
+        let another_page = registry
+            .filtered_experiment_history(
+                20,
+                HistoryFilter {
+                    project_id: Some(another_project.clone()),
+                    ..HistoryFilter::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(another_page.len(), 4);
+        assert!(
+            another_page
+                .iter()
+                .all(|entry| entry.project_id.as_deref() == Some(another_project.as_str()))
+        );
+        assert_eq!(another_page[0].created_at, 4);
     }
 
     #[test]
