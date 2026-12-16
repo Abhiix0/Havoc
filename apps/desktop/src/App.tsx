@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { getAppInfo, experimentRecovery, isolationStatus, recoverIsolation, type AppInfo } from "./ipc";
 import type { RecoveryView } from "./experimentContract";
 import type { IsolationView } from "./isolationContract";
@@ -33,6 +33,7 @@ export function App() {
   const [recovery, setRecovery] = useState<RecoveryView>();
   const [issue, setIssue] = useState("");
   const [checking, check] = useState(false);
+  const diagnostics = useRef(0);
   const project = useProject();
   const { state } = project;
   const [lastReport, retain] = useState(state.report);
@@ -139,7 +140,7 @@ export function App() {
     if (running) selectBottom("Output");
     if (job?.result) {
       setLatest(job.result);
-      selectInvestigation(job.result);
+
     }
     if (job?.recovery && !locked) reveal("Recovery");
     if (!locked && (job?.result || job?.recovery)) void diagnose();
@@ -168,19 +169,22 @@ export function App() {
     change({ output: true });
   }
   async function diagnose(reconcile = false) {
+    const request = ++diagnostics.current;
     check(true);
     try {
       const env = await (reconcile ? recoverIsolation() : isolationStatus());
-      setIsolation(env);
+      if (request !== diagnostics.current) return;
       const view = await experimentRecovery();
+      if (request !== diagnostics.current) return;
+      setIsolation(env);
       setRecovery(view);
       if (reconcile) refreshed((n) => n + 1);
       setIssue("");
       if (view.blocked) reveal("Recovery");
     } catch {
-      setIssue("Isolation or recovery status unavailable.");
+      if (request === diagnostics.current) setIssue("Isolation or recovery status unavailable.");
     } finally {
-      check(false);
+      if (request === diagnostics.current) check(false);
     }
   }
   useEffect(() => {
@@ -196,6 +200,7 @@ export function App() {
     void diagnose();
     return () => {
       live = false;
+      diagnostics.current += 1;
     };
   }, [attempt]);
   useEffect(() => {
@@ -319,7 +324,17 @@ export function App() {
     </button>
   );
   const connection = info ? "Connected to Rust" : info === null ? "Disconnected" : "Connecting to Rust…";
-  const docker = isolation?.engine
+  const environmentState = checking ? "loading"
+    : issue ? (isolation && recovery ? "stale" : "unavailable")
+      : isolation && recovery ? "current" : "loading";
+  const recoveryStatus = environmentState === "loading" ? "Checking recovery…"
+    : environmentState === "stale" ? "Recovery status stale"
+      : environmentState === "unavailable" ? "Recovery status unavailable"
+        : recovery?.blocked ? "Recovery required" : "Recovery clear";
+  const docker = environmentState === "loading" ? "Checking Docker…"
+    : environmentState === "stale" ? "Docker status stale"
+      : environmentState === "unavailable" ? "Docker status unavailable"
+        : isolation?.engine
     ? "Docker " + isolation.engine.version
     : isolation
       ? "Docker unavailable"
@@ -401,7 +416,7 @@ export function App() {
           ? reading
           : screen === "Experiments"
             ? job?.inspector
-            : screen === "Analysis"
+            : screen === "Analysis" && section === "Mutations"
               ? context
               : null) ??
       (report ? (
@@ -714,14 +729,10 @@ export function App() {
                   ) : (
                     <>
                       <p>
-                        {recovery?.blocked
-                          ? "Recovery required"
-                          : recovery
-                            ? "No recovery blockers reported."
-                            : "Recovery status unknown"}
+                        {recoveryStatus}
                       </p>
                       {issue || isolation?.issue || recovery?.issue}
-                      {recovery?.blockers.map((b) => (
+                      {environmentState === "current" && recovery?.blockers.map((b) => (
                         <p key={b.resource}>
                           {b.experiment} · {b.resource} · {b.lastKnownStage} · {b.reason} · {b.action}
                         </p>
@@ -765,8 +776,11 @@ export function App() {
         </button>
         <button onClick={() => reveal("Recovery")}>{docker}</button>
         <button onClick={() => go("Experiments")}>{status || "Experiments"}</button>
+        {latest && latest !== investigation && (screen !== "Experiments" || !!current) && (
+          <button onClick={() => findings(latest)}>Inspect latest result</button>
+        )}
         <button className={recovery?.blocked ? "recovery" : ""} onClick={() => reveal("Recovery")}>
-          {recovery?.blocked ? "Recovery required" : recovery ? "Recovery clear" : "Recovery unknown"}
+          {recoveryStatus}
         </button>
         {prefError && <span>Preferences unavailable</span>}
       </footer>

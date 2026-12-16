@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { invoke } from "@tauri-apps/api/core";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { StrictMode } from "react";
 import { App } from "./App";
 import { preferences, defaults, tabId } from "./workspace";
 
@@ -142,6 +143,32 @@ test("shortcuts toggle panels, persist layout and never invoke execution", async
   expect(screen.getByRole("group", { name: "Diagnostics" })).toBeTruthy();
   expect(bridge.mock.calls.some(([cmd]) => /^(prepare|authorize|start|cancel)_/.test(cmd))).toBe(false);
 });
+test("StrictMode discards obsolete diagnostics and failed refresh marks verified state stale", async () => {
+  const original = bridge.getMockImplementation()!;
+  const requests: Array<(value: unknown) => void> = [];
+  const verified = {
+    engine: { version: "current-engine", image: "test-image" }, issue: null, plan: null,
+    authorization: "required", running: null, result: null, recoveryPending: false,
+  };
+  bridge.mockImplementation(async (name, args) => {
+    if (name === "isolation_status") return new Promise(resolve => requests.push(resolve));
+    if (name === "experiment_recovery") return { blocked: false, issue: null, blockers: [] };
+    if (name === "recover_isolation") throw new Error("Unavailable");
+    return original(name, args);
+  });
+  render(<StrictMode><App /></StrictMode>);
+  expect(requests).toHaveLength(2);
+  await act(async () => requests[1](verified));
+  await act(async () => requests[0]({ ...verified, engine: null }));
+  const status = within(document.querySelector("footer")!);
+  expect(status.getByText("Docker current-engine")).toBeTruthy();
+  fireEvent.click(status.getByText("Recovery clear"));
+  fireEvent.click(screen.getByText("Recheck Docker and recover owned resources"));
+  await status.findByText("Recovery status stale");
+  expect(status.getByText("Docker status stale")).toBeTruthy();
+  expect(status.queryByText("Recovery clear")).toBeNull();
+});
+
 test("Docker unavailable permits read-only inspection and blocks preparation", async () => {
   const original = bridge.getMockImplementation()!;
   bridge.mockImplementation(async (name, args) => {

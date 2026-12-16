@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { experimentDetail, experimentHistory, experimentRecovery, recoverIsolation } from "./ipc";
 import type { ExperimentDetail, ExperimentEntry, RecoveryView } from "./experimentContract";
 import { Choices, Empty, Facts, words } from "./Ghost";
@@ -92,6 +92,8 @@ export function ExperimentHistory(props: Props) {
   const [clean, resources] = useState("");
   const scopes = ["Current project", "All local"] as const;
   const [scope, change] = useState<(typeof scopes)[number]>(projectId ? "Current project" : "All local");
+  const detailRequest = useRef(0);
+  useLayoutEffect(() => () => { detailRequest.current += 1; }, [page, refresh, projectId, scope, query, family, workload, clean]);
   useEffect(() => {
     if (page === undefined) return;
     let live = true;
@@ -216,9 +218,11 @@ export function ExperimentHistory(props: Props) {
                       select(undefined);
                       wait(true);
                       fail(false);
+                      const token = ++detailRequest.current;
                       void experimentDetail(e.plan.id)
-                        .then(select, () => fail(true))
-                        .finally(() => wait(false));
+                        .then(value => { if (token === detailRequest.current) select(value); },
+                              () => { if (token === detailRequest.current) fail(true); })
+                        .finally(() => { if (token === detailRequest.current) wait(false); });
                     }}
                   >
                     {label(e)} · {e.plan.id.slice(0, 8)}

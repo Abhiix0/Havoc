@@ -51,19 +51,22 @@ export function useRun<V extends View>(
   function fail(cause: unknown) {
     setError(typeof cause === "string" ? cause.slice(0, 1000) : "Could not verify the experiment response.");
   }
+  useEffect(() => () => { generation.current += 1; }, []);
+
   useEffect(() => {
-    const token = ++generation.current;
-    void read().then(
-      (next) => {
-        if (token === generation.current) setView(next);
-      },
-      (cause) => {
-        if (token === generation.current) fail(cause);
-      },
-    );
-    return () => {
-      generation.current++;
-    };
+    let live = true;
+    const token = generation.current;
+    if (!busy) {
+      void read().then(
+        (next) => {
+          if (live && token === generation.current) setView(next);
+        },
+        (cause) => {
+          if (live && token === generation.current) fail(cause);
+        },
+      );
+    }
+    return () => { live = false; };
   }, [read, dock.refresh]);
   useEffect(() => {
     if (!locked) {

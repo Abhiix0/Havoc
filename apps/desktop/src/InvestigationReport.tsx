@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { EvidenceReference, Finding, InvestigationReport as Report } from "./intelligenceContract";
 import type { ExperimentDetail } from "./experimentContract";
 import {
@@ -239,6 +239,8 @@ export function InvestigationReport({
   const [query, search] = useState("");
   const [filter, category] = useState("");
   const [request, load] = useState(open ? 1 : 0);
+  const findingRequest = useRef(0);
+  useLayoutEffect(() => () => { findingRequest.current += 1; }, [experimentId, projectId, request]);
   const [missing, empty] = useState(false);
   const [error, fail] = useState(false);
   useEffect(() => {
@@ -265,7 +267,10 @@ export function InvestigationReport({
       if (!live) return;
       set(r);
       if (r.findings.length && open && !document) select(r.findings[0]);
-      if (document) record(await experimentDetail(id));
+      if (document) {
+        const detail = await experimentDetail(id);
+        if (live) record(detail);
+      }
     })().catch(() => {
       if (live) fail(true);
     });
@@ -377,7 +382,12 @@ export function InvestigationReport({
                 aria-pressed={selected?.id === f.id}
                 onClick={() => {
                   if (open) select(f);
-                  else void investigationFinding(report.experimentId, f.id).then(select, () => fail(true));
+                  else {
+                    const token = ++findingRequest.current;
+                    void investigationFinding(report.experimentId, f.id)
+                      .then(value => { if (token === findingRequest.current) select(value); },
+                            () => { if (token === findingRequest.current) fail(true); });
+                  }
                 }}
               >
                 <strong>{f.title}</strong>
