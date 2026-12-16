@@ -205,12 +205,18 @@ pub async fn discover_project_mutations(
         }
         let discovery =
             havoc_core::mutation::discover_scoped(&root, scope).map_err(ProjectError::from)?;
-        let restriction = havoc_core::mutation_plan::imported_eligibility(&root.inspect()).err();
+        let compatibility = havoc_core::compatibility::ImportedConfiguration::validate(
+            &root.inspect(),
+            havoc_core::unittest::Discovery::ProjectRoot,
+        );
+        let restriction = compatibility.as_ref().err().copied();
         let selectable_ids = discovery
             .candidates
             .iter()
             .filter(|candidate| {
-                restriction.is_none() && candidate.language == havoc_core::source::Language::Python
+                compatibility
+                    .as_ref()
+                    .is_ok_and(|configuration| configuration.supports_language(candidate.language))
             })
             .map(|candidate| candidate.id.clone())
             .collect();

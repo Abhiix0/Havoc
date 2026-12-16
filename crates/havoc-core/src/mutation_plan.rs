@@ -225,63 +225,7 @@ pub enum PlanError {
     Edit(#[from] EditError),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Error)]
-#[serde(rename_all = "camelCase")]
-pub enum ImportRestriction {
-    #[error("Project inspection is incomplete. HAVOC cannot validate all execution prerequisites.")]
-    IncompleteInspection,
-    #[error(
-        "This project declares dependencies. Imported execution requires a dependency-free project."
-    )]
-    DeclaredDependencies,
-    #[error(
-        "Only Python unittest is supported for imported execution. Pytest and JavaScript runners cannot run."
-    )]
-    UnsupportedRunner,
-    #[error("The tests/ discovery directory is missing from the execution snapshot.")]
-    MissingTestDirectory,
-}
-
-pub fn imported_eligibility(
-    report: &crate::project::ProjectReport,
-) -> Result<(), ImportRestriction> {
-    use crate::project::EntryKind;
-    if !report.complete {
-        return Err(ImportRestriction::IncompleteInspection);
-    }
-    if report
-        .intelligence
-        .frameworks
-        .iter()
-        .any(|framework| framework.name == "pytest")
-        || report
-            .intelligence
-            .candidates
-            .iter()
-            .any(|candidate| candidate.name == "pytest")
-    {
-        return Err(ImportRestriction::UnsupportedRunner);
-    }
-    if report
-        .intelligence
-        .manifests
-        .iter()
-        .any(|manifest| !manifest.dependencies.is_empty())
-    {
-        return Err(ImportRestriction::DeclaredDependencies);
-    }
-    if !report.entries.iter().any(|entry| {
-        entry.kind == EntryKind::File
-            && entry
-                .path
-                .rsplit('/')
-                .next()
-                .is_some_and(|name| name.starts_with("test_") && name.ends_with(".py"))
-    }) {
-        return Err(ImportRestriction::UnsupportedRunner);
-    }
-    Ok(())
-}
+pub use crate::compatibility::ImportRestriction;
 
 impl Plan {
     pub fn imported(&self) -> bool {
@@ -376,7 +320,8 @@ impl Plan {
             let root = ProjectRoot::open(&payload).map_err(|_| PlanError::UnsupportedProject)?;
             let report = root.inspect();
             check_preparation(control)?;
-            imported_eligibility(&report)?;
+            let compatibility =
+                crate::compatibility::ImportedConfiguration::validate(&report, discovery)?;
             if discovery == unittest::Discovery::TestsDirectory
                 && !snapshot
                     .inventory
@@ -404,7 +349,8 @@ impl Plan {
                 .candidates
                 .into_iter()
                 .filter(|mutation| {
-                    mutation.language == Language::Python && selected.contains(&mutation.id)
+                    compatibility.supports_language(mutation.language)
+                        && selected.contains(&mutation.id)
                 })
                 .collect::<Vec<_>>();
             if changes.len() != selected.len() {
@@ -418,7 +364,7 @@ impl Plan {
                 unittest: Some(discovery),
                 scope: snapshot.scope,
                 baseline: snapshot.identity,
-                tests: discovery.specification(),
+                tests: compatibility.specification(),
                 mutants,
                 max_mutants: MAX_MUTANTS,
                 max_total_ms: MAX_EXPERIMENT_MS,

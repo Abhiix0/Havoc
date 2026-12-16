@@ -1,4 +1,5 @@
 pub mod baseline;
+pub mod compatibility;
 pub mod execution;
 pub mod experiment;
 pub mod intelligence;

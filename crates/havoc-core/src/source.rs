@@ -702,6 +702,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn parses_next_style_tsx_without_accepting_invalid_jsx() {
+        let text = br#"'use client';
+import Link from "next/link";
+type Props = {items: readonly string[]};
+const identity = <T,>(value: T): T => value;
+export default function Page({items}: Props) {
+    return <><Link href="/">Home</Link>{items.map(item =>
+        <span key={item}>{identity(item)}</span>
+    )}</>;
+}
+"#;
+        let language = Language::from_path("app/page.tsx").unwrap();
+        assert_eq!(language, Language::Tsx);
+        assert!(parse(language, text).is_ok());
+        assert!(matches!(
+            parse(language, b"const node = <div>"),
+            Err(ParseError::Syntax { .. })
+        ));
+    }
+
+    #[test]
     fn parses_nested_expressions_and_ignores_operators_inside_strings_and_comments() {
         for (language, source) in [
             (Language::Python, "# <\nx = ('!=', 1 + (2 * 3))"),
