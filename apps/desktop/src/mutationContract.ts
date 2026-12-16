@@ -77,8 +77,20 @@ export const discoveryBudget = oneOf("entries", "attempts", "bytes", "acceptedFi
 export const isDiscoveryScope: Check<DiscoveryScope> = (value): value is DiscoveryScope =>
   record({kind: oneOf("project")})(value) ||
   record({kind: oneOf("directory", "file"), path: text})(value);
+const importRestriction = oneOf("incompleteInspection", "declaredDependencies", "unsupportedRunner", "missingTestDirectory");
+export type ImportRestriction = "incompleteInspection" | "declaredDependencies" | "unsupportedRunner" | "missingTestDirectory";
+
+export const importRestrictionText: Record<ImportRestriction, string> = {
+  incompleteInspection: "Project inspection is incomplete. Execution prerequisites cannot be verified.",
+  declaredDependencies: "Imported execution requires a project with no declared dependencies.",
+  unsupportedRunner: "Imported execution requires Python unittest and test_*.py files. Pytest and JavaScript runners are unsupported.",
+  missingTestDirectory: "Choose project-root discovery or provide a tests/ directory.",
+};
+
 export interface Discovery {
   scope: DiscoveryScope;
+  restriction: ImportRestriction | null;
+  selectableIds: string[];
   source: {
     files: { path: string; language: Language; sha256: string; bytes: number }[];
     warnings: { path: string; issue: Issue }[];
@@ -139,6 +151,8 @@ const simpleIssue = record<{ kind: "unreadable" | "unsafeEntry" | "limit" }>({ k
 const issue: Check<Issue> = (value): value is Issue => simpleIssue(value) || parse(value);
 export const isMutationDiscovery = record<Discovery>({
   scope: isDiscoveryScope,
+  restriction: nullable(importRestriction),
+  selectableIds: array(hash, 64),
   source: record({
     files: array(record({ path: text, language, sha256: hash, bytes: uint }), 64),
     warnings: array(record({ path: text, issue }), 64), incomplete: boolean,

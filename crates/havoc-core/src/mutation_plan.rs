@@ -207,7 +207,11 @@ pub enum PlanError {
         "Select a dependency-free Python project and an existing supported unittest discovery directory."
     )]
     UnsupportedProject,
-    #[error("The fixture mutation selection is invalid or stale.")]
+    #[error("{0}")]
+    Ineligible(#[from] ImportRestriction),
+    #[error(
+        "A selected mutation is stale or outside the requested scope. Rediscover and select it again."
+    )]
     InvalidSelection,
     #[error("The snapshot does not match the immutable plan.")]
     SnapshotMismatch,
@@ -219,6 +223,64 @@ pub enum PlanError {
     Snapshot(#[from] SnapshotError),
     #[error(transparent)]
     Edit(#[from] EditError),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Error)]
+#[serde(rename_all = "camelCase")]
+pub enum ImportRestriction {
+    #[error("Project inspection is incomplete. HAVOC cannot validate all execution prerequisites.")]
+    IncompleteInspection,
+    #[error(
+        "This project declares dependencies. Imported execution requires a dependency-free project."
+    )]
+    DeclaredDependencies,
+    #[error(
+        "Only Python unittest is supported for imported execution. Pytest and JavaScript runners cannot run."
+    )]
+    UnsupportedRunner,
+    #[error("The tests/ discovery directory is missing from the execution snapshot.")]
+    MissingTestDirectory,
+}
+
+pub fn imported_eligibility(
+    report: &crate::project::ProjectReport,
+) -> Result<(), ImportRestriction> {
+    use crate::project::EntryKind;
+    if !report.complete {
+        return Err(ImportRestriction::IncompleteInspection);
+    }
+    if report
+        .intelligence
+        .frameworks
+        .iter()
+        .any(|framework| framework.name == "pytest")
+        || report
+            .intelligence
+            .candidates
+            .iter()
+            .any(|candidate| candidate.name == "pytest")
+    {
+        return Err(ImportRestriction::UnsupportedRunner);
+    }
+    if report
+        .intelligence
+        .manifests
+        .iter()
+        .any(|manifest| !manifest.dependencies.is_empty())
+    {
+        return Err(ImportRestriction::DeclaredDependencies);
+    }
+    if !report.entries.iter().any(|entry| {
+        entry.kind == EntryKind::File
+            && entry
+                .path
+                .rsplit('/')
+                .next()
+                .is_some_and(|name| name.starts_with("test_") && name.ends_with(".py"))
+    }) {
+        return Err(ImportRestriction::UnsupportedRunner);
+    }
+    Ok(())
 }
 
 impl Plan {
@@ -288,6 +350,7 @@ impl Plan {
         project: &ProjectRoot,
         discovery: unittest::Discovery,
         selected: &[String],
+        source_scope: crate::source::Scope,
         id: ResourceId,
         control: Option<&Preparation>,
     ) -> Result<Self, PlanError> {
@@ -313,30 +376,29 @@ impl Plan {
             let root = ProjectRoot::open(&payload).map_err(|_| PlanError::UnsupportedProject)?;
             let report = root.inspect();
             check_preparation(control)?;
-            if !report.complete
-                || report
-                    .intelligence
-                    .manifests
+            imported_eligibility(&report)?;
+            if discovery == unittest::Discovery::TestsDirectory
+                && !snapshot
+                    .inventory
+                    .directories
                     .iter()
-                    .any(|manifest| !manifest.dependencies.is_empty())
-                || report
-                    .intelligence
-                    .frameworks
-                    .iter()
-                    .any(|framework| framework.name == "pytest")
-                || discovery == unittest::Discovery::TestsDirectory
-                    && !snapshot
-                        .inventory
-                        .directories
-                        .iter()
-                        .any(|path| path == "tests")
+                    .any(|path| path == "tests")
             {
-                return Err(PlanError::UnsupportedProject);
+                return Err(ImportRestriction::MissingTestDirectory.into());
             }
-            let detected = mutation::discover(&root);
+            // The complete execution snapshot is independent of analysis coverage.
+            // Only regenerated candidates inside the requested snapshot scope can be selected.
+            let detected = mutation::discover_scoped(&root, source_scope)
+                .map_err(|_| PlanError::InvalidSelection)?;
             check_preparation(control)?;
-            if detected.source.incomplete || !detected.source.warnings.is_empty() {
-                return Err(PlanError::UnsupportedProject);
+            if detected.source.warnings.iter().any(|warning| {
+                matches!(
+                    warning.issue,
+                    crate::source::SourceIssue::UnsafeEntry
+                        | crate::source::SourceIssue::Unreadable
+                )
+            }) {
+                return Err(PlanError::SnapshotMismatch);
             }
             let changes = detected
                 .candidates
@@ -568,6 +630,7 @@ mod tests {
             let registry = Registry::open(storage.path()).unwrap();
             let original = Fixture::Python.source().2;
             std::fs::write(folder.path().join("subject.py"), original).unwrap();
+            std::fs::write(folder.path().join("test_subject.py"), "import unittest").unwrap();
             let project = ProjectRoot::open(folder.path()).unwrap();
             let selected = mutation::discover(&project)
                 .candidates
@@ -594,6 +657,7 @@ mod tests {
                     &project,
                     unittest::Discovery::ProjectRoot,
                     &selected,
+                    crate::source::Scope::Project,
                     id,
                     Some(&control),
                 );
@@ -641,6 +705,109 @@ mod tests {
             original
         );
         plan.discard(&registry).unwrap();
+    }
+
+    #[test]
+    fn scoped_selection_requires_snapshot_membership_and_complete_execution_inventory() {
+        use crate::{experiment::coordinator::Coordinator, source::Scope};
+
+        let folder = tempfile::tempdir().unwrap();
+        let storage = tempfile::tempdir().unwrap();
+        let path = folder.path();
+        std::fs::create_dir(path.join("app")).unwrap();
+        std::fs::create_dir(path.join("legacy")).unwrap();
+        let text = "x = 1 + 2";
+        std::fs::write(path.join("app/subject.py"), text).unwrap();
+        std::fs::write(path.join("app/unrelated.py"), "def (").unwrap();
+        std::fs::write(path.join("test_subject.py"), "import unittest").unwrap();
+        for i in 0..70 {
+            std::fs::write(path.join(format!("legacy/{i:03}.py")), "x = 1").unwrap();
+        }
+        let root = ProjectRoot::open(path).unwrap();
+        let registry = Registry::open(storage.path()).unwrap();
+        let file = Scope::File {
+            path: "app/subject.py".into(),
+        };
+        let directory = Scope::Directory { path: "app".into() };
+        let id = mutation::discover_scoped(&root, file.clone())
+            .unwrap()
+            .candidates
+            .remove(0)
+            .id;
+        let prepare = |scope, id: &str| {
+            Coordinator::prepare_imported_mutation_tracked(
+                &registry,
+                &root,
+                unittest::Discovery::ProjectRoot,
+                &[id.to_owned()],
+                scope,
+                ResourceId::new(),
+                None,
+            )
+        };
+        assert!(mutation::discover(&root).source.incomplete);
+        for scope in [Scope::Project, directory, file.clone()] {
+            let plan = prepare(scope, &id).unwrap();
+            let (_, baseline) = registry
+                .snapshots()
+                .owned_payload(
+                    plan.baseline.id,
+                    registry.get(plan.baseline_record).unwrap().owner,
+                )
+                .unwrap();
+            assert!(baseline.join("legacy/069.py").is_file());
+            assert!(baseline.join("app/unrelated.py").is_file());
+            plan.discard(&registry).unwrap();
+        }
+        assert!(matches!(
+            prepare(
+                Scope::Directory {
+                    path: "legacy".into()
+                },
+                &id
+            ),
+            Err(PlanError::InvalidSelection)
+        ));
+        assert!(matches!(
+            prepare(file.clone(), &"f".repeat(64)),
+            Err(PlanError::InvalidSelection)
+        ));
+        std::fs::write(path.join("app/subject.py"), "x = 3 + 4").unwrap();
+        assert!(matches!(
+            prepare(file.clone(), &id),
+            Err(PlanError::InvalidSelection)
+        ));
+        std::fs::write(path.join("app/subject.py"), text).unwrap();
+        std::fs::write(path.join("requirements.txt"), "requests==2.32.0").unwrap();
+        assert!(matches!(
+            prepare(file.clone(), &id),
+            Err(PlanError::Ineligible(
+                ImportRestriction::DeclaredDependencies
+            ))
+        ));
+        std::fs::remove_file(path.join("requirements.txt")).unwrap();
+        std::fs::write(path.join("pytest.ini"), "[pytest]").unwrap();
+        assert!(matches!(
+            prepare(file.clone(), &id),
+            Err(PlanError::Ineligible(ImportRestriction::UnsupportedRunner))
+        ));
+        std::fs::remove_file(path.join("pytest.ini")).unwrap();
+        std::fs::remove_file(path.join("test_subject.py")).unwrap();
+        std::fs::write(
+            path.join("package.json"),
+            r#"{"scripts":{"test":"node --test"}}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            prepare(file.clone(), &id),
+            Err(PlanError::Ineligible(ImportRestriction::UnsupportedRunner))
+        ));
+        std::fs::write(path.join("large.txt"), vec![b'x'; 8 * 1024 * 1024 + 1]).unwrap();
+        assert!(matches!(
+            prepare(file, &id),
+            Err(PlanError::Snapshot(SnapshotError::Limit))
+        ));
+        assert!(registry.pending().unwrap().is_empty());
     }
 
     #[test]

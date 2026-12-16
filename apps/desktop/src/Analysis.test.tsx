@@ -59,7 +59,7 @@ test("visible selection stops at six and transfers without preparing", async () 
     id: String(i).repeat(64),
     sourceHash: projectId,
     operator: "comparison",
-    language: "python",
+    language: i === 6 ? "typeScript" : "python",
     path: "app.py",
     range: { start: i, end: i + 1 },
     location: { line: i + 1, column: 1 },
@@ -86,7 +86,7 @@ test("visible selection stops at six and transfers without preparing", async () 
         },
       };
     if (name === "discover_project_mutations")
-      return { scope: {kind: "project"}, candidates, truncated: false, source: {
+      return { scope: {kind: "project"}, restriction: null, selectableIds: candidates.filter(m => m.language === "python").map(m => m.id), candidates, truncated: false, source: {
         files: [], warnings: [], incomplete: false, rejected: false, attemptedFiles: 0,
         skippedFiles: 0, bytesInspected: 0, exhausted: [],
       } };
@@ -99,6 +99,9 @@ test("visible selection stops at six and transfers without preparing", async () 
   fireEvent.click(screen.getByRole("button", { name: "Discover project mutations" }));
   fireEvent.click(await screen.findByText(/Select visible/));
   expect(screen.getByText("6 / 6 selected")).toBeTruthy();
+  expect(screen.getByText(/Inspectable only/)).toBeTruthy();
+  expect(screen.getByRole("checkbox", {name: "Select " + candidates[6].id})).toHaveProperty("disabled", true);
+  expect(screen.getAllByRole("button", {name: "View diff"})).toHaveLength(7);
   fireEvent.click(screen.getByText("Configure Experiment"));
   expect(screen.getByRole("heading", { name: "Experiments" })).toBeTruthy();
   expect(bridge.mock.calls.some(([name]) => name.startsWith("prepare_"))).toBe(false);
@@ -131,11 +134,11 @@ test("switches scopes while discovery is pending and renders only current metada
   const source = { files: [], warnings: [], rejected: false, incomplete: false,
     attemptedFiles: 2, skippedFiles: 2, bytesInspected: 24, exhausted: [] };
   await act(async () => {
-    pending[1]({scope: {kind: "directory", path: "src"}, source, candidates: [], truncated: false});
+    pending[1]({scope: {kind: "directory", path: "src"}, source, restriction: null, selectableIds: [], candidates: [], truncated: false});
   });
   expect(await screen.findByText(/Directory.*src.*2 attempted/)).toBeTruthy();
   await act(async () => {
-    pending[0]({scope: {kind: "project"}, source: {...source, attemptedFiles: 96}, candidates: [], truncated: false});
+    pending[0]({scope: {kind: "project"}, source: {...source, attemptedFiles: 96}, restriction: null, selectableIds: [], candidates: [], truncated: false});
   });
   expect(screen.queryByText(/96 attempted/)).toBeNull();
   expect(screen.getByText(/Directory.*src.*2 attempted/)).toBeTruthy();

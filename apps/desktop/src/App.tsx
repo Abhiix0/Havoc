@@ -591,6 +591,7 @@ export function App() {
                   open={open}
                   transfer={() => configure("Source Mutation")}
                   inspect={inspect}
+                  recoveryBlocked={Boolean(recovery?.blocked || job?.recovery)}
                   locked={locked}
                 />
               ) : (
@@ -624,7 +625,9 @@ export function App() {
                 <div hidden={mode !== "Source Mutation"}>
                   <MutationLab
                     project={report}
-                    selected={scan?.scope.kind === "project" && !scan.source.incomplete && !scan.source.warnings.length ? selected : []}
+                    selected={selected}
+                    sourceScope={scan?.scope}
+                    restriction={scan?.restriction}
                     edit={() => {
                       choose("Mutations");
                       go("Analysis");

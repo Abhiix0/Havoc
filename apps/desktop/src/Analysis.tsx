@@ -5,7 +5,7 @@ import { ProjectIntelligence } from "./ProjectIntelligence";
 import type { ProjectReport } from "./projectContract";
 import { isDiscoverableSource, type OpenTab } from "./workspace";
 import { discoverProjectMutations, readSource } from "./ipc";
-import { operators, type Discovery, type DiscoveryScope, type Mutation } from "./mutationContract";
+import { importRestrictionText, operators, type Discovery, type DiscoveryScope, type Mutation } from "./mutationContract";
 import "./analysis.css";
 
 export function Diff({ edit }: { edit: Mutation }) {
@@ -175,6 +175,7 @@ export function Analysis({
   transfer,
   inspect,
   locked,
+  recoveryBlocked = false,
 }: {
   project: ProjectReport;
   section: Section;
@@ -189,6 +190,7 @@ export function Analysis({
   transfer: () => void;
   inspect: (node: ReactNode) => void;
   locked: boolean;
+  recoveryBlocked?: boolean;
 }) {
   const [busy, wait] = useState(false);
   const [error, fail] = useState("");
@@ -207,7 +209,16 @@ export function Analysis({
         [m.path, m.id, m.original, m.replacement].join(" ").toLowerCase().includes(query.toLowerCase()),
     ) ?? [];
   const ids = new Set(selected.map((m) => m.id));
-  const selectable = visible.filter((m) => m.language === "python" && !ids.has(m.id));
+  const eligible = new Set(scan?.selectableIds);
+  const selectable = visible.filter((m) => eligible.has(m.id) && !ids.has(m.id));
+  const projectRestriction = scan?.restriction ? importRestrictionText[scan.restriction] : "";
+  const operationRestriction = locked ? "An experiment or prepared plan is active."
+    : recoveryBlocked ? "Resolve pending resource recovery before preparing another experiment." : "";
+  const configureReason = operationRestriction || projectRestriction ||
+    (!selected.length ? "Select eligible mutations from the current scope." : "");
+  const bulkReason = operationRestriction || projectRestriction ||
+    (selected.length >= 6 ? "The six-mutation selection limit has been reached."
+      : !selectable.length ? "No additional eligible candidates are visible." : "");
   const request = useRef(0);
   useLayoutEffect(() => {
     wait(false);
@@ -305,19 +316,17 @@ export function Analysis({
             </button>
             <span>{selected.length} / 6 selected</span>
             <button
-              disabled={
-                locked || !selected.length || scan?.scope.kind !== "project" || scan.source.incomplete || !!scan.source.warnings.length
-              }
+              disabled={Boolean(configureReason)}
+              aria-describedby={configureReason ? "configure-mutation-reason" : undefined}
               onClick={transfer}
             >
               Configure Experiment
             </button>
           </div>
           <small>
-            {scope.kind === "project"
-              ? "Only Python candidates can transfer to imported unittest experiments. Source files stay unchanged."
-              : "Scoped discovery is for investigation. Preparation requires eligible project-wide results."}
+            Selectable mutations can be configured for preparation. Rust checks the full execution snapshot and revalidates each selection.
           </small>
+          {configureReason && <small id="configure-mutation-reason">{configureReason}</small>}
           {busy && <progress aria-label="Parsing eligible project sources" />}
           {error && <p role="alert">{error}</p>}
           {scan && (
@@ -357,7 +366,8 @@ export function Analysis({
                   ))}
                 </select>
                 <button
-                  disabled={locked || !selectable.length || selected.length >= 6}
+                  disabled={Boolean(bulkReason)}
+                  aria-describedby={bulkReason ? "select-visible-reason" : undefined}
                   onClick={() => select([...selected, ...selectable].slice(0, 6))}
                 >
                   Select visible (up to 6)
@@ -366,16 +376,21 @@ export function Analysis({
                   Clear
                 </button>
               </div>
+              {bulkReason && <small id="select-visible-reason">{bulkReason}</small>}
               {!visible.length && <Empty>No matching candidates.</Empty>}
-              {visible.map((edit) => (
+              {visible.map((edit) => {
+                const reason = operationRestriction ||
+                  (edit.language !== "python" ? "Inspectable only. Imported mutation execution supports Python unittest." :
+                    !eligible.has(edit.id) ? projectRestriction || "Rediscover this candidate in the active scope." :
+                    !ids.has(edit.id) && selected.length >= 6 ? "The six-mutation selection limit has been reached." : "");
+                return (
                 <div key={edit.id} className="row candidate">
                   <input
                     type="checkbox"
                     aria-label={"Select " + edit.id}
                     checked={ids.has(edit.id)}
-                    disabled={
-                      locked || edit.language !== "python" || (!ids.has(edit.id) && selected.length >= 6)
-                    }
+                    disabled={Boolean(reason)}
+                    aria-describedby={reason ? "eligibility-" + edit.id : undefined}
                     onChange={(e) =>
                       select(e.target.checked ? [...selected, edit] : selected.filter((m) => m.id !== edit.id))
                     }
@@ -387,8 +402,10 @@ export function Analysis({
                     </code>
                   </button>
                   <button onClick={() => open({ type: "Diff", edit })}>View diff</button>
+                  {reason && <small id={"eligibility-" + edit.id}>{reason}</small>}
                 </div>
-              ))}
+                );
+              })}
             </>
           )}
         </>

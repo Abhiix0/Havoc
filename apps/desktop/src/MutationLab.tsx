@@ -13,6 +13,9 @@ import {
 import {
   fixtures,
   operators,
+  importRestrictionText,
+  type DiscoveryScope,
+  type ImportRestriction,
   type Fixture,
   type FixtureOption,
   type Mutation,
@@ -48,11 +51,15 @@ import { Diff } from "./Analysis";
 export function MutationLab({
   project,
   selected = [],
+  sourceScope,
+  restriction,
   edit,
   dock = {},
 }: {
-  project: { name: string; root: string } | null;
+  project: { name: string; root: string; projectId?: string | null } | null;
   selected?: Mutation[];
+  sourceScope?: DiscoveryScope;
+  restriction?: ImportRestriction | null;
   edit?: () => void;
   dock?: Dock;
 }) {
@@ -95,6 +102,11 @@ export function MutationLab({
     configure("projectRoot");
   }, [project?.root]);
   const locked = !!busy;
+  const prepareReason = restriction ? importRestrictionText[restriction]
+    : view?.recoveryPending ? "Recover pending isolation resources first."
+    : !canPrepare ? "Preparation is unavailable while another operation is active or the isolation provider is unavailable."
+    : !selected.length || !project?.projectId || !sourceScope
+      ? "Select eligible mutations from the active discovery scope." : "";
   return (
     <section className="stack">
       {message}
@@ -106,6 +118,7 @@ export function MutationLab({
           {project ? (
             <>
               <code>{project.root}</code>
+              {sourceScope && <p>Mutation discovery scope {sourceScope.kind === "project" ? "· Entire project" : "· " + sourceScope.path}</p>}
               <p>
                 Use trusted, dependency-free Python development code. A baseline must verify comparable unittest
                 execution.
@@ -130,19 +143,18 @@ export function MutationLab({
                 </button>
                 <button
                   className="primary"
-                  disabled={!canPrepare || !selected.length}
-                  onClick={() =>
-                    void action("Preparing", () =>
-                      prepareImportedMutation(
-                        config,
-                        selected.map((m) => m.id),
-                      ),
-                    )
-                  }
+                  disabled={Boolean(prepareReason)}
+                  aria-describedby={prepareReason ? "prepare-imported-reason" : undefined}
+                  onClick={() => {
+                    if (!project.projectId || !sourceScope || prepareReason) return;
+                    const id = project.projectId;
+                    void action("Preparing", () => prepareImportedMutation(config, selected.map(m => m.id), id, sourceScope));
+                  }}
                 >
                   Prepare Experiment
                 </button>
               </div>
+              {prepareReason && <small id="prepare-imported-reason">{prepareReason}</small>}
               {selected.map((m) => (
                 <EditPreview key={m.id} edit={m} />
               ))}

@@ -58,7 +58,7 @@ const observation: Observation = {
   cleanupVerified: true,
 };
 const discovery = {
-  scope: {kind: "project"}, candidates: [], truncated: false,
+  scope: {kind: "project"}, restriction: null, selectableIds: [], candidates: [], truncated: false,
   source: {files: [], warnings: [], incomplete: false, rejected: false,
     attemptedFiles: 0, skippedFiles: 0, bytesInspected: 0, exhausted: []},
 };

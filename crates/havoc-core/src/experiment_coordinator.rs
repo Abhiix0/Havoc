@@ -115,6 +115,7 @@ impl Coordinator {
             project,
             discovery,
             selected,
+            crate::source::Scope::Project,
             ResourceId::new(),
             None,
         )
@@ -125,12 +126,19 @@ impl Coordinator {
         project: &crate::project::ProjectRoot,
         discovery: crate::unittest::Discovery,
         selected: &[String],
+        source_scope: crate::source::Scope,
         id: ResourceId,
         control: Option<&crate::snapshot::Preparation>,
     ) -> Result<mutation_plan::Plan, mutation_plan::PlanError> {
         registry.advance_experiment(id, Event::Prepare, Instant::now())?;
         let plan = mutation_plan::Plan::prepare_imported(
-            registry, project, discovery, selected, id, control,
+            registry,
+            project,
+            discovery,
+            selected,
+            source_scope,
+            id,
+            control,
         );
         match &plan {
             Err(mutation_plan::PlanError::Snapshot(

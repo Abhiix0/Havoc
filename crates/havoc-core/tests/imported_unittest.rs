@@ -121,11 +121,20 @@ async fn real_selected_projects_run_comparable_unittest_experiments() {
         assert_eq!(ids.len(), 2);
         let store = support::TestStore::new();
         let registry = Registry::open(store.path()).unwrap();
-        let plan = Coordinator::prepare_imported_mutation(
+        let plan = Coordinator::prepare_imported_mutation_tracked(
             &registry,
             &project,
             Discovery::ProjectRoot,
             &ids,
+            if run == 0 {
+                havoc_core::source::Scope::Project
+            } else {
+                havoc_core::source::Scope::File {
+                    path: "subject.py".into(),
+                }
+            },
+            havoc_core::safety::ResourceId::new(),
+            None,
         )
         .unwrap();
         let authorization = MutationAuthorizations::default();

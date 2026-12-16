@@ -176,7 +176,9 @@ export async function discoverProjectMutations(projectId: string, scope: Discove
   const response = await invoke<unknown>("discover_project_mutations", { projectId, scope });
   if (response === null) return null;
   if (!isMutationDiscovery(response) || response.scope.kind !== scope.kind ||
-      (scope.kind !== "project" && (!("path" in response.scope) || response.scope.path !== scope.path))) {
+      (scope.kind !== "project" && (!("path" in response.scope) || response.scope.path !== scope.path)) ||
+      (response.restriction !== null && response.selectableIds.length !== 0) ||
+      response.selectableIds.some(id => !response.candidates.some(candidate => candidate.id === id && candidate.language === "python"))) {
     throw new Error("Unexpected project mutation discovery.");
   }
   return response;
@@ -233,7 +235,7 @@ export async function listMutationFixtures(): Promise<MutationFixtureOption[]> {
   return response;
 }
 
-async function readMutation(command: string, request?: { id: string } | { fixture: Fixture; selected: string[]; unittest?: UnittestDiscovery }): Promise<MutationView> {
+async function readMutation(command: string, request?: { id: string } | { fixture: Fixture; selected: string[]; unittest?: UnittestDiscovery; project_id?: string; source_scope?: DiscoveryScope }): Promise<MutationView> {
   const response = await invoke<unknown>(command, request ? { request } : undefined);
   if (!isMutationView(response)) throw new Error("Unexpected mutation response.");
   return response;
@@ -242,8 +244,11 @@ async function readMutation(command: string, request?: { id: string } | { fixtur
 export const mutationStatus = () => readMutation("mutation_status");
 export const prepareMutation = (fixture: Fixture, selected: string[]) => readMutation("prepare_mutation", { fixture, selected });
 export type UnittestDiscovery = "projectRoot" | "testsDirectory";
-export const prepareImportedMutation = (unittest: UnittestDiscovery, selected: string[]) =>
-  readMutation("prepare_mutation", { fixture: "python", unittest, selected });
+export const prepareImportedMutation = (
+  unittest: UnittestDiscovery, selected: string[], projectId: string, scope: DiscoveryScope,
+) => readMutation("prepare_mutation", {
+  fixture: "python", unittest, selected, project_id: projectId, source_scope: scope,
+});
 export const authorizeMutation = (id: string) => readMutation("authorize_mutation", { id });
 export const startMutation = (id: string) => readMutation("start_mutation", { id });
 export const cancelMutation = (id: string) => readMutation("cancel_mutation", { id });

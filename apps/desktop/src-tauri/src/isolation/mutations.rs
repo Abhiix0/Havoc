@@ -92,11 +92,16 @@ pub struct PrepareRequest {
     fixture: Fixture,
     selected: Vec<String>,
     unittest: Option<Discovery>,
+    project_id: Option<String>,
+    source_scope: Option<havoc_core::source::Scope>,
 }
 
 impl PrepareRequest {
     fn validate(&self) -> Result<(), String> {
-        if self.unittest.is_some() && (self.fixture != Fixture::Python || self.selected.is_empty())
+        if self.unittest.is_some() != self.project_id.is_some()
+            || self.unittest.is_some() != self.source_scope.is_some()
+            || self.unittest.is_some()
+                && (self.fixture != Fixture::Python || self.selected.is_empty())
             || self.selected.len() > MAX_MUTANTS
             || self.selected.iter().any(|id| {
                 id.len() != 64
@@ -145,12 +150,22 @@ pub async fn prepare_mutation(
                 .map_err(|_| "Select a local Python project.")
         })
         .transpose()?;
-    if let (Some(scope), Some(discovery)) = (&scope, request.unittest) {
+    if let (Some(scope), Some(discovery), Some(source_scope)) =
+        (&scope, request.unittest, request.source_scope)
+    {
+        if scope.project_id().as_deref() != request.project_id.as_deref()
+            || scope.project_id().is_none()
+        {
+            return Err(
+                "The selected project changed. Rediscover mutations in the active project.".into(),
+            );
+        }
         return prepare_imported_job(
             &state,
             project.inner().clone(),
             Arc::clone(scope),
             discovery,
+            source_scope,
             request.selected,
         )
         .await;
@@ -212,12 +227,15 @@ async fn prepare_imported_job(
     project: crate::project::ProjectState,
     scope: Arc<ProjectRoot>,
     discovery: Discovery,
+    source_scope: havoc_core::source::Scope,
     selected: Vec<String>,
 ) -> Result<MutationView, String> {
     let mut lab = state.inner.lock().await;
+    if lab.recovery_pending {
+        return Err("Recover isolation resources before preparing a new plan.".into());
+    }
     if state.exiting.load(Ordering::Acquire)
         || lab.active.is_some()
-        || lab.recovery_pending
         || lab.prepared.is_some()
         || lab.runtime.prepared.is_some()
         || lab.mutations.prepared.is_some()
@@ -257,6 +275,7 @@ async fn prepare_imported_job(
                     &source,
                     discovery,
                     &selected,
+                    source_scope,
                     id,
                     Some(&control),
                 )

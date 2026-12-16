@@ -182,21 +182,43 @@ pub async fn refresh_project(
     .map_err(|_| ProjectError::InspectionFailed)?
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MutationDiscovery {
+    #[serde(flatten)]
+    discovery: havoc_core::mutation::Discovery,
+    restriction: Option<havoc_core::mutation_plan::ImportRestriction>,
+    selectable_ids: Vec<String>,
+}
+
 #[tauri::command]
 pub async fn discover_project_mutations(
     project_id: String,
     scope: havoc_core::source::Scope,
     state: State<'_, ProjectState>,
-) -> Result<Option<havoc_core::mutation::Discovery>, ProjectError> {
+) -> Result<Option<MutationDiscovery>, ProjectError> {
     let operation = state.begin()?;
     let root = operation.selected()?;
     async_runtime::spawn_blocking(move || {
         if root.project_id().as_deref() != Some(project_id.as_str()) {
             return Err(ProjectError::DifferentProject);
         }
-        let report =
+        let discovery =
             havoc_core::mutation::discover_scoped(&root, scope).map_err(ProjectError::from)?;
-        Ok(operation.is_current()?.then_some(report))
+        let restriction = havoc_core::mutation_plan::imported_eligibility(&root.inspect()).err();
+        let selectable_ids = discovery
+            .candidates
+            .iter()
+            .filter(|candidate| {
+                restriction.is_none() && candidate.language == havoc_core::source::Language::Python
+            })
+            .map(|candidate| candidate.id.clone())
+            .collect();
+        Ok(operation.is_current()?.then_some(MutationDiscovery {
+            discovery,
+            restriction,
+            selectable_ids,
+        }))
     })
     .await
     .map_err(|_| ProjectError::InspectionFailed)?
