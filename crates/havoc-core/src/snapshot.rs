@@ -784,9 +784,20 @@ pub(crate) fn excluded(key: &str) -> Option<ExclusionReason> {
         Some(ExclusionReason::Generated)
     } else if matches!(
         key,
-        ".env" | ".ssh" | ".aws" | ".npmrc" | ".pypirc" | "credentials" | "id_rsa" | "id_ed25519"
+        ".env"
+            | ".ssh"
+            | ".aws"
+            | ".npmrc"
+            | ".pypirc"
+            | "credentials"
+            | "id_rsa"
+            | "id_ed25519"
+            | ".netrc"
+            | ".git-credentials"
+            | ".kube"
+            | "id_ecdsa"
     ) || key.starts_with(".env.")
-        || [".key", ".pem", ".pfx", ".p12"]
+        || [".key", ".pem", ".pfx", ".p12", ".jks", ".keystore"]
             .iter()
             .any(|suffix| key.ends_with(suffix))
     {

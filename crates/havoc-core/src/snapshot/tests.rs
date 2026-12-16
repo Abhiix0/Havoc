@@ -86,6 +86,59 @@ fn copies_hashes_and_excludes_sensitive_and_generated_entries_without_touching_s
 }
 
 #[test]
+fn shares_sensitive_path_exclusions_across_project_operations() {
+    use crate::source::{PreviewError, Scope, preview};
+    let src = tempfile::tempdir().unwrap();
+    let dest = tempfile::tempdir().unwrap();
+    let files = [
+        ".NETRC",
+        ".git-credentials",
+        "id_ECDSA",
+        "store.JKS",
+        "file.keystore",
+    ];
+    for name in files {
+        std::fs::write(src.path().join(name), "fixture marker").unwrap();
+    }
+    std::fs::create_dir(src.path().join(".Kube")).unwrap();
+    std::fs::write(src.path().join(".Kube/config.py"), "x = 1 + 2").unwrap();
+    std::fs::write(src.path().join("main.py"), "x = 1 + 2").unwrap();
+    let root = ProjectRoot::open(src.path()).unwrap();
+    assert_eq!(
+        root.inspect()
+            .entries
+            .iter()
+            .map(|entry| entry.path.as_str())
+            .collect::<Vec<_>>(),
+        ["main.py"]
+    );
+    for path in files.into_iter().chain([".Kube/config.py"]) {
+        assert_eq!(
+            preview(&root, path).unwrap_err(),
+            PreviewError::ExcludedFile
+        );
+    }
+    assert_eq!(
+        crate::mutation::discover_scoped(
+            &root,
+            Scope::Directory {
+                path: ".Kube".into()
+            }
+        )
+        .err(),
+        Some(PreviewError::ExcludedFile)
+    );
+    let store = SnapshotStore::open(dest.path()).unwrap();
+    let id = ResourceId::new();
+    let owner = ResourceId::new();
+    let snapshot = store.copy_project(id, owner, &root).unwrap();
+    assert_eq!(snapshot.inventory.exclusions.len(), files.len() + 1);
+    assert_eq!(snapshot.inventory.files.len(), 1);
+    assert_eq!(snapshot.inventory.files[0].path, "main.py");
+    store.cleanup(id, owner).unwrap();
+}
+
+#[test]
 fn rejects_source_changes_and_removes_the_partial_snapshot() {
     let src = tempfile::tempdir().unwrap();
     let dest = tempfile::tempdir().unwrap();

@@ -222,7 +222,7 @@ impl Scan {
             {
                 self.report.intelligence.git = Some(Evidence::new(&path, "Git marker is present"));
             }
-            if excluded(&name) {
+            if crate::snapshot::excluded(&name.to_ascii_lowercase()).is_some() {
                 continue;
             }
             let Ok(metadata) = directory.symlink_metadata(&name) else {
@@ -255,13 +255,6 @@ impl Scan {
             }
         }
     }
-}
-
-fn excluded(name: &str) -> bool {
-    matches!(
-        name.to_ascii_lowercase().as_str(),
-        ".git" | "node_modules" | "target" | ".venv" | "__pycache__" | "dist" | "build"
-    )
 }
 
 pub(crate) fn open_child(directory: &Dir, name: &str) -> Result<Dir, DiscoveryError> {
