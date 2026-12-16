@@ -179,17 +179,48 @@ export async function discoverProjectMutations(): Promise<Discovery | null> {
   return response;
 }
 
-type Preview = {file:Discovery["source"]["files"][number];content:string};
-export async function readSource(projectId:string,path:string):Promise<Preview|null> {
-  if(!/^[a-f0-9]{64}$/.test(projectId)||path.length>4096||/[\\:\0]/.test(path)||path.split("/").some(s=>!s||s==="."||s===".."))
-    throw new Error("Invalid source request.");
-  const data=await invoke<unknown>("read_source",{request:{projectId,path}});
-  if(data===null)return null;
-  if(!data||typeof data!=="object"||!("content" in data)||typeof data.content!=="string"||data.content.length>131072||
-    !("file" in data)||!data.file||typeof data.file!=="object"||!("path" in data.file)||data.file.path!==path||
-    !("bytes" in data.file)||data.file.bytes!==new TextEncoder().encode(data.content).length||data.file.bytes>131072||
-    !isMutationDiscovery({source:{files:[data.file],warnings:[],incomplete:false},candidates:[],truncated:false}))
-    throw new Error("Invalid source preview.");
+type Preview = {
+  file: {path: string; language: "python" | "javaScript" | "typeScript" | "tsx" | null; bytes: number; sha256: string};
+  content: string;
+};
+
+const sourceErrors = {
+  missingFile: "This file no longer exists. Refresh Explorer to update the file list.",
+  excludedFile: "This path is excluded because it may contain sensitive or generated files.",
+  unsupportedFormat: "This file format is not supported for read-only inspection.",
+  binaryText: "This file contains binary data or uses an unsupported text encoding.",
+  oversizedFile: "This file exceeds the 128 KiB inspection limit.",
+  unsafePath: "This path is unsafe for inspection. Links and special files are excluded.",
+  busy: "A project operation is in progress. Try again when it finishes.",
+  differentProject: "The selected project changed. Open the file from the active project.",
+  noProject: "The project was closed. Open a project to inspect its files.",
+  readFailed: "HAVOC could not read this file. Check access and try again.",
+} as const;
+
+export async function readSource(projectId: string, path: string): Promise<Preview> {
+  if (!/^[a-f0-9]{64}$/.test(projectId)) throw new Error(sourceErrors.differentProject);
+  if (path.length > 4096 || /[\\:\0]/.test(path) || path.split("/").some(s => !s || s === "." || s === "..")) {
+    throw new Error(sourceErrors.unsafePath);
+  }
+  let data: unknown;
+  try {
+    data = await invoke<unknown>("read_source", { request: { projectId, path } });
+  } catch (error) {
+    const message = typeof error === "string" && Object.hasOwn(sourceErrors, error)
+      ? sourceErrors[error as keyof typeof sourceErrors]
+      : sourceErrors.readFailed;
+    throw new Error(message);
+  }
+  if (!data || typeof data !== "object" || !("content" in data) || typeof data.content !== "string" ||
+    data.content.length > 131072 || !("file" in data) || !data.file || typeof data.file !== "object" ||
+    !("path" in data.file) || data.file.path !== path ||
+    !("bytes" in data.file) || data.file.bytes !== new TextEncoder().encode(data.content).length ||
+    data.file.bytes > 131072 || !("sha256" in data.file) || typeof data.file.sha256 !== "string" ||
+    !/^[a-f0-9]{64}$/.test(data.file.sha256) || !("language" in data.file) ||
+    !(data.file.language === null || (typeof data.file.language === "string" &&
+      ["python", "javaScript", "typeScript", "tsx"].includes(data.file.language)))) {
+    throw new Error("The file inspection response was invalid. Try again.");
+  }
   return data as Preview;
 }
 

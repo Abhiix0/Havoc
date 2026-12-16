@@ -104,55 +104,255 @@ pub struct SourceReport {
     pub incomplete: bool,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Preview {
-    pub file: SourceFile,
+    pub file: PreviewFile,
     pub content: String,
 }
 
-/// Resolve only exact entries accepted by the bounded, handle-relative source scanner.
-/// The caller's string is never joined to a filesystem path.
-pub fn preview(root: &ProjectRoot, path: &str) -> Option<Preview> {
-    if path.len() > 4096
-        || path.contains(['\\', ':', '\0'])
-        || path.split('/').any(|part| matches!(part, "" | "." | ".."))
-        || Language::from_path(path).is_none()
-    {
-        return None;
-    }
-    let mut result = None;
-    scan(root, |file, content, _| {
-        if file.path == path {
-            result = Some(Preview {
-                file: file.clone(),
-                content: content.to_owned(),
-            });
-        }
-    });
-    result
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewFile {
+    path: String,
+    language: Option<Language>,
+    sha256: String,
+    bytes: usize,
 }
 
-#[cfg(all(windows, test))]
-#[test]
-fn previews_only_supported_relative_scanned_sources() {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("ok.py"), "x = 1").unwrap();
-    std::fs::write(dir.path().join("large.py"), vec![b'x'; MAX_FILE_BYTES + 1]).unwrap();
-    let root = ProjectRoot::open(dir.path()).unwrap();
-    assert_eq!(preview(&root, "ok.py").unwrap().content, "x = 1");
-    for bad in [
-        "../ok.py",
-        "./ok.py",
-        "large.py",
-        "\\ok.py",
-        "C:/ok.py",
-        "ok.py:stream",
-        "ok.txt",
-        "/ok.py",
-        "a//ok.py",
-    ] {
-        assert!(preview(&root, bad).is_none());
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreviewError {
+    MissingFile,
+    ExcludedFile,
+    UnsupportedFormat,
+    BinaryText,
+    OversizedFile,
+    UnsafePath,
+    ReadFailed,
+}
+
+fn preview_io(error: std::io::Error) -> PreviewError {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => PreviewError::MissingFile,
+        std::io::ErrorKind::NotADirectory => PreviewError::UnsafePath,
+        _ => PreviewError::ReadFailed,
+    }
+}
+
+/// Open one eligible text file through the selected directory capability.
+pub fn preview(root: &ProjectRoot, path: &str) -> Result<Preview, PreviewError> {
+    use crate::snapshot::{SnapshotError, portable_key};
+
+    if path.len() > 4096 {
+        return Err(PreviewError::UnsafePath);
+    }
+    let parts = path
+        .split('/')
+        .map(|name| {
+            let key = portable_key(name).map_err(|_| PreviewError::UnsafePath)?;
+            if excluded(&key).is_some() {
+                return Err(PreviewError::ExcludedFile);
+            }
+            Ok((name, key))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut parts = parts.into_iter().peekable();
+    let mut parent = None;
+    while let Some((name, key)) = parts.next() {
+        let directory = parent.as_ref().unwrap_or_else(|| root.directory());
+        let metadata = directory.symlink_metadata(name).map_err(preview_io)?;
+        if linked_or_offline(&metadata) {
+            return Err(PreviewError::UnsafePath);
+        }
+        if parts.peek().is_some() {
+            parent = Some(open_child(directory, name).map_err(|error| match error {
+                crate::project::DiscoveryError::MissingRoot => PreviewError::MissingFile,
+                crate::project::DiscoveryError::LinkedRoot
+                | crate::project::DiscoveryError::NotDirectory => PreviewError::UnsafePath,
+                _ => PreviewError::ReadFailed,
+            })?);
+            continue;
+        }
+
+        let language = Language::from_path(name);
+        let text = key.rsplit_once('.').is_some_and(|(_, ext)| {
+            matches!(
+                ext,
+                "json"
+                    | "toml"
+                    | "yaml"
+                    | "yml"
+                    | "xml"
+                    | "md"
+                    | "txt"
+                    | "html"
+                    | "css"
+                    | "ini"
+                    | "cfg"
+            )
+        }) || matches!(
+            key.as_str(),
+            "dockerfile"
+                | "makefile"
+                | "license"
+                | "readme"
+                | ".editorconfig"
+                | ".gitignore"
+                | ".gitattributes"
+        );
+        if !metadata.is_file() {
+            return Err(PreviewError::UnsafePath);
+        }
+        if language.is_none() && !text {
+            return Err(PreviewError::UnsupportedFormat);
+        }
+        if metadata.len() > MAX_FILE_BYTES as u64 {
+            return Err(PreviewError::OversizedFile);
+        }
+        let file = open_file(directory, name).map_err(|error| match error {
+            SnapshotError::UnsafeEntry => PreviewError::UnsafePath,
+            _ => PreviewError::ReadFailed,
+        })?;
+        let mut bytes = Vec::new();
+        file.take(MAX_FILE_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(preview_io)?;
+        if bytes.len() > MAX_FILE_BYTES {
+            return Err(PreviewError::OversizedFile);
+        }
+        let content = String::from_utf8(bytes).map_err(|_| PreviewError::BinaryText)?;
+        if content
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\t' | '\r' | '\n' | '\x0c'))
+        {
+            return Err(PreviewError::BinaryText);
+        }
+        return Ok(Preview {
+            file: PreviewFile {
+                path: path.to_owned(),
+                language,
+                sha256: format!("{:x}", Sha256::digest(content.as_bytes())),
+                bytes: content.len(),
+            },
+            content,
+        });
+    }
+    Err(PreviewError::UnsafePath)
+}
+
+#[cfg(all(test, windows))]
+mod preview_tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn reads_text_without_requiring_syntax_or_discovery_capacity() {
+        let folder = tempfile::tempdir().unwrap();
+        let write = |path: &str, text: &str| fs::write(folder.path().join(path), text).unwrap();
+        for i in 0..70 {
+            write(&format!("a{i:02}.py"), "value = 1");
+        }
+        for (name, text) in [
+            ("README.md", "<script>throw Error()</script>"),
+            ("package.json", "{}"),
+            ("pyproject.toml", "[project]"),
+            ("Dockerfile", "FROM scratch"),
+            ("valid.tsx", "const x = <div/>;"),
+            ("zz.py", "def ("),
+        ] {
+            write(name, text);
+        }
+        let root = ProjectRoot::open(folder.path()).unwrap();
+        assert!(!inspect(&root).files.iter().any(|file| file.path == "zz.py"));
+        for name in [
+            "README.md",
+            "package.json",
+            "pyproject.toml",
+            "Dockerfile",
+            "valid.tsx",
+            "zz.py",
+        ] {
+            assert_eq!(
+                preview(&root, name).unwrap().content.as_bytes(),
+                fs::read(folder.path().join(name)).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn classifies_exclusions_path_errors_and_file_limits() {
+        use PreviewError::*;
+        let folder = tempfile::tempdir().unwrap();
+        for (name, bytes) in [
+            ("border.txt", vec![b'a'; MAX_FILE_BYTES]),
+            ("large.py", vec![b'x'; MAX_FILE_BYTES + 1]),
+            ("binary.txt", b"x\0y".to_vec()),
+            ("invalid.txt", vec![0xff]),
+            ("unknown.exe", vec![]),
+            (".ENV.local", b"fixture".to_vec()),
+        ] {
+            fs::write(folder.path().join(name), bytes).unwrap();
+        }
+        let root = ProjectRoot::open(folder.path()).unwrap();
+        assert_eq!(
+            preview(&root, "border.txt").unwrap().file.bytes,
+            MAX_FILE_BYTES
+        );
+        for (path, error) in [
+            ("missing.md", MissingFile),
+            ("node_modules/foo.txt", ExcludedFile),
+            (".env.local", ExcludedFile),
+            ("unknown.exe", UnsupportedFormat),
+            ("binary.txt", BinaryText),
+            ("invalid.txt", BinaryText),
+            ("large.py", OversizedFile),
+            ("../outside.py", UnsafePath),
+            ("missing/../outside.py", UnsafePath),
+            ("C:/outside.py", UnsafePath),
+            ("border.txt:stream", UnsafePath),
+            ("border.txt /nested.py", UnsafePath),
+            ("/outside.py", UnsafePath),
+        ] {
+            assert_eq!(preview(&root, path).unwrap_err(), error, "{path}");
+        }
+    }
+
+    #[test]
+    fn rejects_a_directory_junction_and_file_links() {
+        let folder = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let outside_file = outside.path().join("secret.txt");
+        fs::write(&outside_file, "fixture").unwrap();
+        let junction = folder.path().join("junction");
+        let status = std::process::Command::new("cmd.exe")
+            .args(["/d", "/c", "mklink", "/J"])
+            .arg(&junction)
+            .arg(outside.path())
+            .output()
+            .unwrap();
+        assert!(status.status.success(), "{status:?}");
+        let root = ProjectRoot::open(folder.path()).unwrap();
+        assert_eq!(
+            preview(&root, "junction/secret.txt").unwrap_err(),
+            PreviewError::UnsafePath
+        );
+        fs::hard_link(&outside_file, folder.path().join("hardlink.txt")).unwrap();
+        assert_eq!(
+            preview(&root, "hardlink.txt").unwrap_err(),
+            PreviewError::UnsafePath
+        );
+        match std::os::windows::fs::symlink_file(outside_file, folder.path().join("link.txt")) {
+            Ok(()) => assert_eq!(
+                preview(&root, "link.txt").unwrap_err(),
+                PreviewError::UnsafePath
+            ),
+            Err(error) if error.raw_os_error() == Some(1314) => {
+                eprintln!(
+                    "File symlink creation requires Windows privilege. Junction and hard-link checks passed."
+                );
+            }
+            Err(error) => panic!("{error}"),
+        }
     }
 }
 

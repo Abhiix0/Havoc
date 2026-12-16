@@ -741,7 +741,7 @@ fn split_snapshot_path(path: &str) -> Result<(&str, Vec<&str>), SnapshotError> {
     Ok((filename, components))
 }
 
-fn portable_key(name: &str) -> Result<String, SnapshotError> {
+pub(crate) fn portable_key(name: &str) -> Result<String, SnapshotError> {
     if name.is_empty()
         || name.len() > 120
         || name.ends_with(['.', ' '])

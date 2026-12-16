@@ -57,32 +57,49 @@ export function Source({
   scan?: Discovery;
   open: OpenTab;
 }) {
-  const [data, setData] = useState<Awaited<ReturnType<typeof readSource>>>();
+  const [attempt, retry] = useState(0);
+  const projectId = project.projectId ?? "";
+  const requestKey = JSON.stringify([projectId, path, attempt]);
+  const [result, setResult] = useState<{
+    key: string;
+    data?: Awaited<ReturnType<typeof readSource>>;
+    error?: string;
+  }>();
+  const current = result?.key === requestKey ? result : undefined;
+  const data = current?.data;
   const [query, search] = useState("");
   const [note, notify] = useState("");
   useEffect(() => {
     let live = true;
-    setData(undefined);
-    void readSource(project.projectId ?? "", path).then(
+    void readSource(projectId, path).then(
       (data) => {
-        if (live) setData(data);
+        if (live) setResult({ key: requestKey, data });
       },
-      () => {
-        if (live) setData(null);
+      (error: unknown) => {
+        if (live) setResult({
+          key: requestKey,
+          error: error instanceof Error ? error.message : "File inspection failed.",
+        });
       },
     );
     return () => {
       live = false;
     };
-  }, [project, path]);
+  }, [projectId, path, requestKey]);
   const edits = scan?.candidates.filter((m) => m.path === path) ?? [];
   if (!data)
     return (
-      <Empty>
-        {data === null
-          ? "Preview unavailable. Only parsed, eligible Python, JavaScript, TypeScript and TSX sources up to 128 KiB are available."
-          : "Loading read-only source…"}
-      </Empty>
+      <div className="stack">
+        <h2>{path}</h2>
+        {current?.error ? (
+          <>
+            <p role="alert">{current.error}</p>
+            <button onClick={() => retry(n => n + 1)}>Retry inspection</button>
+          </>
+        ) : (
+          <p role="status">Loading read-only source…</p>
+        )}
+      </div>
     );
   const lines = data.content.split("\n");
   const visible = lines
@@ -126,7 +143,7 @@ export function Source({
         {visible.map(({ line, n }) => (
           <div key={n}>
             <span className="gutter">{n}</span>
-            <code>{syntax(line)}</code>
+            <code>{data.file.language ? syntax(line) : line}</code>
             {edits
               .filter((m) => m.sourceHash === data.file.sha256 && m.location.line === n)
               .map((m) => (
@@ -177,9 +194,7 @@ export function Analysis({
   const tests = project.intelligence.candidates.filter((c) => c.kind === "test");
   const files = project.entries.filter(
     (e) =>
-      e.kind === "file" &&
-      /\.(py|[cm]?[jt]s|[jt]sx)$/i.test(e.path) &&
-      e.path.toLowerCase().includes(source.toLowerCase()),
+      e.kind === "file" && e.path.toLowerCase().includes(source.toLowerCase()),
   );
   const visible =
     scan?.candidates.filter(

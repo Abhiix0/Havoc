@@ -26,6 +26,13 @@ pub enum ProjectError {
     InaccessibleRoot,
     InspectionFailed,
     DifferentProject,
+    MissingFile,
+    ExcludedFile,
+    UnsupportedFormat,
+    BinaryText,
+    OversizedFile,
+    UnsafePath,
+    ReadFailed,
 }
 
 impl From<DiscoveryError> for ProjectError {
@@ -213,13 +220,22 @@ pub struct SourceRequest {
 }
 
 impl SourceRequest {
-    fn read(self, root: &ProjectRoot) -> Result<Option<havoc_core::source::Preview>, ProjectError> {
+    fn read(self, root: &ProjectRoot) -> Result<havoc_core::source::Preview, ProjectError> {
         if self.project_id.len() != 64
             || root.project_id().as_deref() != Some(self.project_id.as_str())
         {
             return Err(ProjectError::DifferentProject);
         }
-        Ok(havoc_core::source::preview(root, &self.path))
+        use havoc_core::source::PreviewError;
+        havoc_core::source::preview(root, &self.path).map_err(|error| match error {
+            PreviewError::MissingFile => ProjectError::MissingFile,
+            PreviewError::ExcludedFile => ProjectError::ExcludedFile,
+            PreviewError::UnsupportedFormat => ProjectError::UnsupportedFormat,
+            PreviewError::BinaryText => ProjectError::BinaryText,
+            PreviewError::OversizedFile => ProjectError::OversizedFile,
+            PreviewError::UnsafePath => ProjectError::UnsafePath,
+            PreviewError::ReadFailed => ProjectError::ReadFailed,
+        })
     }
 }
 
@@ -227,15 +243,19 @@ impl SourceRequest {
 pub async fn read_source(
     request: SourceRequest,
     state: State<'_, ProjectState>,
-) -> Result<Option<havoc_core::source::Preview>, ProjectError> {
+) -> Result<havoc_core::source::Preview, ProjectError> {
     let selected = state.selected_local()?;
     let session = state.inner().clone();
     async_runtime::spawn_blocking(move || {
-        let result = request.read(&selected)?;
-        if !Arc::ptr_eq(&session.selected_local()?, &selected) {
+        let result = request.read(&selected);
+        let current = session.selected_local().map_err(|error| match error {
+            ProjectError::NoProject => ProjectError::DifferentProject,
+            other => other,
+        })?;
+        if !Arc::ptr_eq(&current, &selected) {
             return Err(ProjectError::DifferentProject);
         }
-        Ok(result)
+        result
     })
     .await
     .map_err(|_| ProjectError::InspectionFailed)?
@@ -257,6 +277,26 @@ fn source_cannot_supply_a_root_or_stale_identity() {
         request.read(&root),
         Err(ProjectError::DifferentProject)
     ));
+}
+
+#[cfg(test)]
+#[test]
+fn source_errors_keep_distinct_ipc_codes() {
+    let root = ProjectRoot::open(&std::env::current_dir().unwrap()).unwrap();
+    for (path, expected) in [
+        ("../Cargo.toml", "unsafePath"),
+        (".env", "excludedFile"),
+        ("missing-preview-test.md", "missingFile"),
+    ] {
+        let request = SourceRequest {
+            project_id: root.project_id().unwrap(),
+            path: path.into(),
+        };
+        assert_eq!(
+            serde_json::to_value(request.read(&root).unwrap_err()).unwrap(),
+            expected
+        );
+    }
 }
 
 #[cfg(test)]

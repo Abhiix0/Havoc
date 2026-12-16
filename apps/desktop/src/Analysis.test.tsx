@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { invoke } from "@tauri-apps/api/core";
-import { render, screen, fireEvent, cleanup } from "@testing-library/react";
+import { act, render, screen, fireEvent, cleanup } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { readSource } from "./ipc";
 import { App } from "./App";
+import { Source } from "./Analysis";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 afterEach(cleanup);
 const bridge = vi.mocked(invoke);
@@ -16,6 +17,43 @@ test("source rejects traversal, different files and oversized returns", async ()
   bridge.mockResolvedValueOnce({ file: { path: "a.py" }, content: "x".repeat(131073) });
   await expect(readSource(projectId, "a.py")).rejects.toThrow();
 });
+test("shows typed errors and retries with inert text", async () => {
+  bridge.mockRejectedValueOnce("oversizedFile");
+  const content = "<button>inert</button>";
+  bridge.mockResolvedValueOnce({
+    file: { path: "a.html", language: null, sha256: projectId, bytes: content.length },
+    content,
+  });
+  render(<Source project={{projectId} as Parameters<typeof Source>[0]["project"]} path="a.html" open={vi.fn()} />);
+  expect((await screen.findByRole("alert")).textContent).toContain("128 KiB");
+  fireEvent.click(screen.getByRole("button", { name: "Retry inspection" }));
+  expect(await screen.findByText(content)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "inert" })).toBeNull();
+});
+
+test("late responses cannot overwrite another project or file", async () => {
+  const pending: Array<(value: unknown) => void> = [];
+  bridge.mockImplementation(() => new Promise(resolve => pending.push(resolve)));
+  const makeView = (id: string, path: string) =>
+    <Source project={{projectId: id} as Parameters<typeof Source>[0]["project"]} path={path} open={vi.fn()} />;
+  const {rerender} = render(makeView(projectId, "a.txt"));
+  rerender(makeView(projectId, "b.txt"));
+  rerender(makeView("b".repeat(64), "b.txt"));
+  const preview = (path: string, content: string) => ({
+    file: { path, language: null, sha256: projectId, bytes: content.length },
+    content,
+  });
+  await act(async () => { pending[2](preview("b.txt", "current content")); });
+  await screen.findByText("current content");
+  await act(async () => {
+    pending[1](preview("b.txt", "old project"));
+    pending[0](preview("a.txt", "old file"));
+  });
+  expect(screen.getByText("current content")).toBeTruthy();
+  expect(screen.queryByText("old project")).toBeNull();
+  expect(screen.queryByText("old file")).toBeNull();
+});
+
 test("visible selection stops at six and transfers without preparing", async () => {
   const candidates = Array.from({ length: 7 }, (_, i) => ({
     id: String(i).repeat(64),
