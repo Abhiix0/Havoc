@@ -10,6 +10,8 @@
 
 Native WebView2 verification at 125% covered all seven workspaces at four window sizes, scoped execution and approval expiry, and persisted history beyond the first global page. Windows scaling at 100% and 150%, Linux core tests, and Windows file-symlink coverage remain unverified in this environment. Native Docker-unavailable and unresolved-recovery project-switching journeys still need dedicated verification. Owner review and hands-on acceptance are pending.
 
+**X02 release blocker.** An imported-unittest cancellation and restart regression left an owned resource pending after the first reconciliation. A later ownership-checked recovery cleared it. Three focused reruns passed. The original failure remains unexplained, and the regression now reports the blocker and resource identity on recurrence.
+
 **Phase 08 status:** Verified on Windows x64. Investigation reports were checked against persisted imported mutation evidence and real Docker runtime observations. Native WebView2 opened a finding and resolved its supporting unittest evidence. Owner acceptance is pending.
 
 **Phase 07 status:** Verified on Windows x64 with Docker Desktop Linux containers. Three consecutive imported Python unittest experiments produced a passing baseline, one killed mutant, one surviving mutant, and verified cleanup. Native verification covered folder selection, explicit approval, preparation cancellation, and history after restart. Imported execution is limited to trusted, dependency-free Python unittest projects. Owner acceptance is pending.

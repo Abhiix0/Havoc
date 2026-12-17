@@ -94,7 +94,11 @@ async fn active_imported_cancellation_and_restart_keep_owned_resources_recoverab
         drop(docker);
         drop(registry);
         let registry = Registry::open(store.path()).unwrap();
-        assert!(coordinator.reconcile(&registry).await.unwrap().is_empty());
+        let blockers = coordinator.reconcile(&registry).await.unwrap();
+        assert!(
+            blockers.is_empty(),
+            "restart reconciliation left blockers (interrupt={interrupt}): {blockers:?}"
+        );
         let entry = registry.experiment_detail(id).unwrap().unwrap();
         assert!(root.project_id().is_some());
         assert_eq!(entry.project_id, root.project_id());
