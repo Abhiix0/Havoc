@@ -3,6 +3,11 @@
 #[cfg(windows)]
 mod windows;
 
+#[cfg(any(windows, test))]
+mod dependency_transfer;
+#[cfg(any(windows, test))]
+use dependency_transfer::DependencyTransfer;
+
 use serde::Serialize;
 use std::{
     ffi::OsString,
@@ -131,6 +136,12 @@ pub enum ExecutionError {
     WaitFailed,
     #[error("A process output stream could not be captured.")]
     OutputFailed,
+    #[error("The dependency bundle exceeded its receiving byte limit.")]
+    DependencyTransferLimit,
+    #[error("The dependency bundle could not be staged.")]
+    DependencyTransferFailed,
+    #[error("The dependency bundle transfer exceeded its deadline.")]
+    DependencyTransferTimedOut,
     #[error("Termination of the process tree could not be verified.")]
     CleanupUnverified,
 }
@@ -183,6 +194,8 @@ impl Buffer {
 struct Capture {
     streams: [Buffer; 2],
     terminal: Option<(ExecutionResult, u64)>,
+    #[cfg(windows)]
+    dependency_bundle: Option<tempfile::NamedTempFile>,
 }
 
 fn lock(capture: &Mutex<Capture>) -> MutexGuard<'_, Capture> {
@@ -276,6 +289,45 @@ pub(crate) fn start_with_workspace(
     limits: ExecutionLimits,
     workspace: Option<tempfile::TempDir>,
 ) -> Result<Run, ExecutionError> {
+    start_inner(
+        id,
+        spec,
+        limits,
+        workspace,
+        #[cfg(windows)]
+        None,
+    )
+}
+
+#[cfg(windows)]
+#[allow(dead_code)] // Internal provisioning caller will supply registered staging storage.
+pub(crate) fn start_dependency_transfer(
+    id: RunId,
+    spec: ExecutionSpec,
+    limits: ExecutionLimits,
+    staging: tempfile::NamedTempFile,
+    byte_limit: u64,
+    transfer_timeout: Duration,
+) -> Result<Run, ExecutionError> {
+    let transfer = DependencyTransfer::new(staging, byte_limit, transfer_timeout, limits.timeout)?;
+    start_inner(id, spec, limits, None, Some(transfer))
+}
+
+#[cfg(windows)]
+#[allow(dead_code)] // Consumed by provisioning bundle verification.
+pub(crate) fn take_dependency_bundle(run: &Run) -> Option<tempfile::NamedTempFile> {
+    let mut capture = lock(&run.capture);
+    capture.terminal?;
+    capture.dependency_bundle.take()
+}
+
+fn start_inner(
+    id: RunId,
+    spec: ExecutionSpec,
+    limits: ExecutionLimits,
+    workspace: Option<tempfile::TempDir>,
+    #[cfg(windows)] transfer: Option<DependencyTransfer>,
+) -> Result<Run, ExecutionError> {
     if !spec.executable.is_absolute() {
         return Err(ExecutionError::InvalidExecutable);
     }
@@ -303,6 +355,8 @@ pub(crate) fn start_with_workspace(
             begin,
             requests,
             Arc::clone(&completion.capture),
+            #[cfg(windows)]
+            transfer,
         )
         .await;
         if let Some(workspace) = workspace
@@ -333,6 +387,7 @@ async fn supervise(
     begin: Instant,
     mut cancel: watch::Receiver<bool>,
     capture: Arc<Mutex<Capture>>,
+    transfer: Option<DependencyTransfer>,
 ) -> ExecutionResult {
     if *cancel.borrow() {
         return ExecutionResult::terminated(TerminationReason::Cancelled, None);
@@ -359,20 +414,44 @@ async fn supervise(
         Ok(Err(result)) => return result,
         Err(_) => return ExecutionResult::error(ExecutionError::SupervisionUnavailable),
     };
-    let readers = [stdout, stderr]
-        .into_iter()
-        .enumerate()
-        .map(|(index, reader)| {
-            let capture = Arc::clone(&capture);
-            tokio::task::spawn_blocking(move || {
-                drain(reader, index, limits.output_bytes_per_stream, &capture)
-            })
-        })
-        .collect::<Vec<_>>();
+    let stderr_capture = Arc::clone(&capture);
+    let stderr_reader = tokio::task::spawn_blocking(move || {
+        drain(stderr, 1, limits.output_bytes_per_stream, &stderr_capture)
+    });
+    let transfer_deadline = transfer.as_ref().map(|transfer| begin + transfer.timeout());
+    let stdout_capture = Arc::clone(&capture);
+    let mut stdout_reader =
+        tokio::task::spawn_blocking(move || match (transfer, transfer_deadline) {
+            (Some(transfer), Some(deadline)) => transfer.receive(stdout, deadline).map(Some),
+            _ => drain(stdout, 0, limits.output_bytes_per_stream, &stdout_capture)
+                .map(|()| None)
+                .map_err(|_| ExecutionError::OutputFailed),
+        });
+    let mut stdout_result = None;
 
     let mut result = loop {
+        if let Some(transfer_deadline) = transfer_deadline
+            && stdout_result.is_none()
+        {
+            if stdout_reader.is_finished() {
+                let output = (&mut stdout_reader)
+                    .await
+                    .unwrap_or(Err(ExecutionError::OutputFailed));
+                let error = output.as_ref().err().copied();
+                stdout_result = Some(output);
+                if error == Some(ExecutionError::DependencyTransferTimedOut) {
+                    break ExecutionResult::terminated(TerminationReason::TimedOut, None);
+                }
+                if let Some(error) = error {
+                    break ExecutionResult::error(error);
+                }
+            } else if Instant::now() >= transfer_deadline {
+                break ExecutionResult::terminated(TerminationReason::TimedOut, None);
+            }
+        }
         // Once an exit is observable it takes priority over a concurrent cancel or deadline.
         match process.exit_code() {
+            Ok(Some(0)) if transfer_deadline.is_some() && stdout_result.is_none() => {}
             Ok(Some(code)) => {
                 break ExecutionResult::terminated(TerminationReason::Exited, Some(code));
             }
@@ -400,14 +479,30 @@ async fn supervise(
     };
     // KILL_ON_JOB_CLOSE is also the fallback when the accounting query fails.
     drop(process);
-    for reader in readers {
-        if !matches!(
-            tokio::time::timeout_at(cleanup_deadline, reader).await,
-            Ok(Ok(Ok(())))
-        ) && result.error.is_none()
+    if !matches!(
+        tokio::time::timeout_at(cleanup_deadline, stderr_reader).await,
+        Ok(Ok(Ok(())))
+    ) && result.error.is_none()
+    {
+        result.error = Some(ExecutionError::OutputFailed);
+    }
+    let stdout_result = match stdout_result {
+        Some(output) => output,
+        None => match tokio::time::timeout_at(cleanup_deadline, stdout_reader).await {
+            Ok(Ok(output)) => output,
+            _ => Err(ExecutionError::OutputFailed),
+        },
+    };
+    match stdout_result {
+        Ok(Some(bundle))
+            if result.exit_code == Some(0)
+                && result.error.is_none()
+                && result.cleanup == ProcessCleanup::Verified =>
         {
-            result.error = Some(ExecutionError::OutputFailed);
+            lock(&capture).dependency_bundle = Some(bundle);
         }
+        Err(error) if result.error.is_none() => result.error = Some(error),
+        _ => {}
     }
     result
 }

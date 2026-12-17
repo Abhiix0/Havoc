@@ -3,6 +3,10 @@
 #[cfg(windows)]
 mod trusted_windows;
 
+#[cfg(all(test, windows))]
+#[path = "dependency_docker_test.rs"]
+mod dependency_docker_test;
+
 use crate::{
     execution::{
         self, ExecutionLimits, ExecutionSpec, ProcessCleanup, Run, RunId, RunSnapshot,
@@ -141,6 +145,14 @@ struct Target<'a> {
     id: ResourceId,
     spec: ContainerSpec<'a>,
     deadline: Option<Instant>,
+    #[cfg(windows)]
+    dependency_output: Option<&'a mut DependencyOutput>,
+}
+
+#[cfg(windows)]
+struct DependencyOutput {
+    staging: Option<tempfile::NamedTempFile>,
+    received: Option<tempfile::NamedTempFile>,
 }
 
 pub struct Docker {
@@ -257,6 +269,18 @@ impl Docker {
         timeout: Duration,
         output: usize,
     ) -> Result<Run, IsolationError> {
+        execution::start(
+            RunId(0),
+            self.command(args),
+            ExecutionLimits {
+                timeout,
+                output_bytes_per_stream: output,
+            },
+        )
+        .map_err(|_| IsolationError::Control)
+    }
+
+    fn command(&self, args: impl IntoIterator<Item = OsString>) -> ExecutionSpec {
         let mut arguments: Vec<OsString> = vec![
             "--host".into(),
             HOST.into(),
@@ -264,20 +288,12 @@ impl Docker {
             self.config.path().into(),
         ];
         arguments.extend(args);
-        execution::start(
-            RunId(0),
-            ExecutionSpec {
-                executable: self.executable.clone(),
-                args: arguments,
-                working_directory: self.config.path().to_owned(),
-                environment: Vec::new(),
-            },
-            ExecutionLimits {
-                timeout,
-                output_bytes_per_stream: output,
-            },
-        )
-        .map_err(|_| IsolationError::Control)
+        ExecutionSpec {
+            executable: self.executable.clone(),
+            args: arguments,
+            working_directory: self.config.path().to_owned(),
+            environment: Vec::new(),
+        }
     }
 
     async fn checked(&self, args: &[&str]) -> Result<String, IsolationError> {
@@ -367,6 +383,8 @@ impl Docker {
                 id,
                 spec: plan.into(),
                 deadline: None,
+                #[cfg(windows)]
+                dependency_output: None,
             },
             cancel,
             verify,
@@ -401,6 +419,8 @@ impl Docker {
                     id,
                     spec: (&plan.tests).into(),
                     deadline: Some(authorization.deadline()),
+                    #[cfg(windows)]
+                    dependency_output: None,
                 },
                 cancel,
                 verify,
@@ -427,6 +447,8 @@ impl Docker {
                     id,
                     spec: (&tests).into(),
                     deadline: Some(deadline),
+                    #[cfg(windows)]
+                    dependency_output: None,
                 },
                 cancel,
                 || {
@@ -486,18 +508,51 @@ impl Docker {
             }
         }
         registry.running(target.id)?;
-        let run = self.launch(
-            ["container", "start", "--attach", &container_id]
-                .into_iter()
-                .map(OsString::from),
-            timeout,
-            target.spec.limits.output_bytes as usize,
-        )?;
+        let attach = ["container", "start", "--attach", &container_id]
+            .into_iter()
+            .map(OsString::from);
+        let output_limit = target.spec.limits.output_bytes as usize;
+        #[cfg(windows)]
+        let mut dependency_output = target.dependency_output;
+        #[cfg(windows)]
+        let run = if let Some(output) = dependency_output.as_deref_mut() {
+            if target.spec.executable != "/usr/local/bin/python3"
+                || target.spec.arguments != ["-I", "-B", "-u", "/workspace/provision.py"]
+                || target.spec.image.reference != FIXTURE_IMAGE
+                || target.spec.image.id != FIXTURE_IMAGE_ID
+            {
+                return Err(IsolationError::Configuration);
+            }
+            execution::start_dependency_transfer(
+                RunId(0),
+                self.command(attach),
+                ExecutionLimits {
+                    timeout,
+                    output_bytes_per_stream: output_limit,
+                },
+                output.staging.take().ok_or(IsolationError::Configuration)?,
+                64 * MIB,
+                timeout,
+            )
+            .map_err(|_| IsolationError::Control)?
+        } else {
+            self.launch(attach, timeout, output_limit)?
+        };
+        #[cfg(not(windows))]
+        let run = self.launch(attach, timeout, output_limit)?;
         let frame = tokio::select! {
             frame = run.wait() => frame,
             _ = async { let _ = cancel.wait_for(|ready| *ready).await; } => { run.cancel(); run.wait().await }
         };
-        self.classify(&record, &container_id, frame).await
+        let result = self.classify(&record, &container_id, frame).await?;
+        #[cfg(windows)]
+        if let Some(output) = dependency_output
+            && result.outcome == Outcome::Passed
+        {
+            output.received =
+                Some(execution::take_dependency_bundle(&run).ok_or(IsolationError::Control)?);
+        }
+        Ok(result)
     }
 
     async fn classify(
