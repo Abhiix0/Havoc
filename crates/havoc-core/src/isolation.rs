@@ -13,7 +13,7 @@ use crate::{
         TerminationReason,
     },
     mutation_plan::TestSpec,
-    registry::{Record, Registry, RegistryError},
+    registry::{DependencyIdentity, Record, Registry, RegistryError},
     safety::{
         AuthorizedPlan, ExecutionPlan, FIXTURE_IMAGE, FIXTURE_IMAGE_ID, ImageIdentity, Rejection,
         ResourceId, ResourceLimits, valid_digest,
@@ -145,6 +145,7 @@ struct Target<'a> {
     id: ResourceId,
     spec: ContainerSpec<'a>,
     deadline: Option<Instant>,
+    dependencies: Option<&'a DependencyIdentity>,
     #[cfg(windows)]
     dependency_output: Option<&'a mut DependencyOutput>,
 }
@@ -383,6 +384,7 @@ impl Docker {
                 id,
                 spec: plan.into(),
                 deadline: None,
+                dependencies: None,
                 #[cfg(windows)]
                 dependency_output: None,
             },
@@ -419,6 +421,7 @@ impl Docker {
                     id,
                     spec: (&plan.tests).into(),
                     deadline: Some(authorization.deadline()),
+                    dependencies: None,
                     #[cfg(windows)]
                     dependency_output: None,
                 },
@@ -447,6 +450,7 @@ impl Docker {
                     id,
                     spec: (&tests).into(),
                     deadline: Some(deadline),
+                    dependencies: None,
                     #[cfg(windows)]
                     dependency_output: None,
                 },
@@ -471,13 +475,28 @@ impl Docker {
         authorize: impl Fn() -> Result<(), IsolationError>,
     ) -> Result<FixtureResult, IsolationError> {
         authorize()?;
+        if target.dependencies.is_some()
+            && (target.spec.image.reference != FIXTURE_IMAGE
+                || target.spec.image.id != FIXTURE_IMAGE_ID)
+        {
+            return Err(IsolationError::ImageMismatch);
+        }
         if let Some(reason) = stopped(cancel, target.deadline) {
             return Ok(FixtureResult::outcome(reason));
         }
         self.engine().await?;
         let image = self.image(target.spec.image).await?;
         let payload = verify()?;
-        let arguments = create_arguments(&registry.get(target.id)?, &target.spec, &payload)?;
+        let dependencies = target
+            .dependencies
+            .map(|identity| registry.verified_dependency_payload(identity))
+            .transpose()?;
+        let arguments = create_arguments(
+            &registry.get(target.id)?,
+            &target.spec,
+            &payload,
+            dependencies.as_deref(),
+        )?;
         authorize()?;
         if let Some(reason) = stopped(cancel, target.deadline) {
             return Ok(FixtureResult::outcome(reason));
@@ -492,8 +511,20 @@ impl Docker {
         if let Some(reason) = stopped(cancel, target.deadline) {
             return Ok(FixtureResult::outcome(reason));
         }
-        verify_config(&config, &target.spec, &payload, &image)?;
-        if verify()? != payload {
+        verify_config(
+            &config,
+            &target.spec,
+            &payload,
+            &image,
+            dependencies.as_deref(),
+        )?;
+        if verify()? != payload
+            || target
+                .dependencies
+                .map(|identity| registry.verified_dependency_payload(identity))
+                .transpose()?
+                != dependencies
+        {
             return Err(IsolationError::Ownership);
         }
         authorize()?;
@@ -721,6 +752,7 @@ fn create_arguments(
     record: &Record,
     plan: &ContainerSpec<'_>,
     payload: &Path,
+    dependencies: Option<&Path>,
 ) -> Result<Vec<String>, IsolationError> {
     let path = payload
         .to_str()
@@ -802,6 +834,17 @@ fn create_arguments(
     .into_iter()
     .map(str::to_owned)
     .collect();
+    if let Some(dependencies) = dependencies {
+        let path = dependencies
+            .to_str()
+            .filter(|path| !path.contains([',', '"', '\r', '\n']))
+            .ok_or(IsolationError::Configuration)?;
+        let mount = format!(
+            "type=bind,source={path},target=/dependencies,readonly,bind-recursive=disabled"
+        );
+        let position = args.len() - 1;
+        args.splice(position..position, ["--mount".to_owned(), mount]);
+    }
     args.extend(plan.arguments.iter().cloned());
     Ok(args)
 }
@@ -817,20 +860,43 @@ fn verify_config(
     plan: &ContainerSpec<'_>,
     payload: &Path,
     image: &Value,
+    dependencies: Option<&Path>,
 ) -> Result<(), IsolationError> {
     let host = &config["HostConfig"];
     let runtime = &config["Config"];
     let limits = plan.limits;
     let bytes = u64::from(limits.memory_mib) * MIB;
+    let bindings = [
+        Some(("/workspace", payload)),
+        dependencies.map(|path| ("/dependencies", path)),
+    ];
+    let expected_count = bindings.iter().flatten().count();
     let mounts = config["Mounts"]
         .as_array()
-        .filter(|items| items.len() == 1)
+        .filter(|items| items.len() == expected_count)
         .ok_or(IsolationError::Configuration)?;
-    let mount = &mounts[0];
     let specs = host["Mounts"]
         .as_array()
-        .filter(|items| items.len() == 1)
+        .filter(|items| items.len() == expected_count)
         .ok_or(IsolationError::Configuration)?;
+    for (target, path) in bindings.into_iter().flatten() {
+        let mounted = mounts
+            .iter()
+            .find(|mount| mount["Destination"] == target)
+            .ok_or(IsolationError::Configuration)?;
+        let spec = specs
+            .iter()
+            .find(|spec| spec["Target"] == target)
+            .ok_or(IsolationError::Configuration)?;
+        if mounted["Type"] != "bind"
+            || mounted["RW"] != false
+            || !source_matches(mounted["Source"].as_str(), path)
+            || spec["ReadOnly"] != true
+            || spec["BindOptions"]["NonRecursive"] != true
+        {
+            return Err(IsolationError::Configuration);
+        }
+    }
     let tmp = format!(
         "rw,noexec,nosuid,nodev,size={},mode=1777",
         u64::from(limits.tmp_mib) * MIB
@@ -866,12 +932,6 @@ fn verify_config(
         ]
         .iter()
         .any(|key| !empty(&host[key]))
-        || mount["Type"] != "bind"
-        || mount["RW"] != false
-        || mount["Destination"] != "/workspace"
-        || !source_matches(mount["Source"].as_str(), payload)
-        || specs[0]["ReadOnly"] != true
-        || specs[0]["BindOptions"]["NonRecursive"] != true
         || runtime["User"] != "65534:65534"
         || runtime["WorkingDir"] != "/workspace"
         || runtime["OpenStdin"] != false
@@ -927,7 +987,7 @@ mod tests {
             .snapshots()
             .fixture_payload(record.snapshot, record.owner)
             .unwrap();
-        let args = create_arguments(&record, &ContainerSpec::from(&plan), &payload).unwrap();
+        let args = create_arguments(&record, &ContainerSpec::from(&plan), &payload, None).unwrap();
         registry.creating(record.id).unwrap();
         let docker = Docker::open(&registry).unwrap();
 
@@ -1009,7 +1069,7 @@ mod tests {
             if scenario == "failed_start" {
                 spec.executable = "/havoc-fixture-missing-entrypoint";
             }
-            let args = create_arguments(&record, &spec, &payload).unwrap();
+            let args = create_arguments(&record, &spec, &payload, None).unwrap();
             let operation = async {
                 registry.creating(record.id)?;
                 let id = docker
@@ -1106,7 +1166,8 @@ mod tests {
                 &serde_json::json!({"HostConfig":{}}),
                 &ContainerSpec::from(&plan),
                 Path::new("/missing"),
-                &Value::Null
+                &Value::Null,
+                None,
             ),
             Err(IsolationError::Configuration)
         ));

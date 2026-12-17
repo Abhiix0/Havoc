@@ -16,6 +16,69 @@ const MAX_PATH_BYTES: usize = 512;
 const MAX_EXPANDED_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 
+pub(crate) fn published_digest(
+    directory: &cap_std::fs::Dir,
+    input_digest: &str,
+) -> Result<String, BundleError> {
+    let input = decode_digest(input_digest)?;
+    let inventory =
+        crate::snapshot::scan(directory, None, false).map_err(|_| BundleError::UnsafePath)?;
+    let files = inventory
+        .files
+        .into_iter()
+        .map(|file| {
+            let sha256 = decode_digest(&file.sha256)?;
+            Ok((
+                file.path,
+                ExpectedFile {
+                    size: file.bytes,
+                    sha256,
+                },
+            ))
+        })
+        .collect::<Result<BTreeMap<_, _>, BundleError>>()?;
+    validate_inventory(&files)?;
+    let parents: std::collections::BTreeSet<_> = files
+        .keys()
+        .flat_map(|path| path.match_indices('/').map(move |(end, _)| &path[..end]))
+        .collect();
+    if !inventory
+        .directories
+        .iter()
+        .map(String::as_str)
+        .collect::<std::collections::BTreeSet<_>>()
+        .eq(&parents)
+    {
+        return Err(BundleError::IdentityMismatch);
+    }
+    let mut digest = Sha256::new();
+    digest.update(MAGIC);
+    digest.update(input);
+    for (path, file) in files {
+        hash_record(&mut digest, path.as_bytes(), &file);
+    }
+    Ok(format!("{:x}", digest.finalize()))
+}
+
+fn decode_digest(digest: &str) -> Result<[u8; 32], BundleError> {
+    if !crate::safety::valid_digest(digest) {
+        return Err(BundleError::IdentityMismatch);
+    }
+    let mut output = [0; 32];
+    for (index, byte) in output.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&digest[index * 2..index * 2 + 2], 16)
+            .map_err(|_| BundleError::IdentityMismatch)?;
+    }
+    Ok(output)
+}
+
+fn hash_record(digest: &mut Sha256, path: &[u8], file: &ExpectedFile) {
+    digest.update((path.len() as u16).to_le_bytes());
+    digest.update(path);
+    digest.update(file.size.to_le_bytes());
+    digest.update(file.sha256);
+}
+
 pub(crate) struct ExpectedFile {
     pub(crate) size: u64,
     pub(crate) sha256: [u8; 32],
@@ -103,10 +166,7 @@ pub(crate) fn verify_into_staging(
         if <[u8; 32]>::from(digest.finalize()) != file.sha256 {
             return Err(BundleError::IdentityMismatch);
         }
-        payload_digest.update((path_len as u16).to_le_bytes());
-        payload_digest.update(name);
-        payload_digest.update(file.size.to_le_bytes());
-        payload_digest.update(file.sha256);
+        hash_record(&mut payload_digest, name, file);
         output.sync_all().map_err(BundleError::Staging)?;
     }
     if bundle.read(&mut [0]).map_err(|_| BundleError::Invalid)? != 0 {

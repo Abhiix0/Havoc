@@ -138,6 +138,7 @@ async fn offline_dependency_installation_streams_and_verifies_the_payload() {
                         },
                     },
                     deadline: None,
+                    dependencies: None,
                     dependency_output: Some(&mut output),
                 },
                 &mut requests,
@@ -178,14 +179,110 @@ async fn offline_dependency_installation_streams_and_verifies_the_payload() {
     }
     assert_eq!(result.outcome, Outcome::Passed, "{result:?}");
     assert!(registry.pending().unwrap().is_empty());
-    let published = registry
+    let payload_digest = registry
         .db()
         .unwrap()
         .query_row(
-            "SELECT payload_digest IS NOT NULL FROM dependency_payloads WHERE resource_id=?1",
+            "SELECT payload_digest FROM dependency_payloads WHERE resource_id=?1",
             [record.id.to_string()],
-            |row| row.get::<_, bool>(0),
+            |row| row.get::<_, String>(0),
         )
         .unwrap();
-    assert!(published);
+    let dependency = DependencyIdentity {
+        input_digest,
+        payload_digest,
+    };
+    let read_script = b"
+from pathlib import Path
+import hashlib
+payload = Path('/dependencies/example/__init__.py')
+print(hashlib.sha256(payload.read_bytes()).hexdigest())
+try:
+    payload.write_bytes(b'changed')
+except OSError as error:
+    if error.errno not in (13, 30):
+        raise
+else:
+    raise RuntimeError('dependency bind allowed writes')
+print(Path('/workspace/variant').read_text())
+";
+    let mut observed = Vec::new();
+    for variant in ["baseline", "mutant"] {
+        let consumer = registry.reserve().unwrap();
+        let operation = async {
+            let snapshot = registry.snapshots().create_owned_payload(
+                consumer.snapshot,
+                consumer.owner,
+                ProjectScope {
+                    id: ResourceId::new(),
+                    kind: ScopeKind::Fixture,
+                },
+                &[("verify.py", read_script), ("variant", variant.as_bytes())],
+            )?;
+            registry.prepared(consumer.id)?;
+            let image = ImageIdentity {
+                reference: FIXTURE_IMAGE.into(),
+                id: FIXTURE_IMAGE_ID.into(),
+            };
+            let args = ["-I", "-B", "-u", "/workspace/verify.py"].map(str::to_owned);
+            let (_cancel, mut requests) = watch::channel(false);
+            docker
+                .run_container(
+                    &registry,
+                    Target {
+                        id: consumer.id,
+                        spec: ContainerSpec {
+                            image: &image,
+                            executable: "/usr/local/bin/python3",
+                            arguments: &args,
+                            limits: ResourceLimits {
+                                cpu_millis: 500,
+                                memory_mib: 64,
+                                pids: 16,
+                                tmp_mib: 16,
+                                timeout_ms: 12_000,
+                                output_bytes: 4096,
+                            },
+                        },
+                        deadline: None,
+                        dependencies: Some(&dependency),
+                        dependency_output: None,
+                    },
+                    &mut requests,
+                    || {
+                        let (current, path) = registry
+                            .snapshots()
+                            .owned_payload(consumer.snapshot, consumer.owner)?;
+                        if current.identity != snapshot.identity {
+                            return Err(IsolationError::Ownership);
+                        }
+                        Ok(path)
+                    },
+                    || Ok(()),
+                )
+                .await
+        }
+        .await;
+        let result = docker.finish(&registry, consumer.id, operation).await;
+        if !result.cleanup_verified {
+            let path = temporary.keep();
+            panic!(
+                "Dependency consumer recovery retained at {}: {result:?}",
+                path.display()
+            );
+        }
+        assert_eq!(result.outcome, Outcome::Passed, "{result:?}");
+        let output = result.stdout.lines().collect::<Vec<_>>();
+        assert_eq!(output.len(), 2);
+        assert_eq!(output[1], variant);
+        observed.push(output[0].to_owned());
+    }
+    assert_eq!(observed[0], observed[1]);
+    let published = registry.verified_dependency_payload(&dependency).unwrap();
+    std::fs::write(published.join("example/__init__.py"), b"tampered").unwrap();
+    assert_eq!(
+        registry.verified_dependency_payload(&dependency),
+        Err(RegistryError::Corrupt)
+    );
+    assert!(registry.pending().unwrap().is_empty());
 }

@@ -3,6 +3,8 @@
 #[allow(dead_code)] // Provisioning attaches to this store before enabling public IPC.
 #[path = "dependency_storage.rs"]
 mod dependency_storage;
+#[allow(unused_imports)]
+pub(crate) use dependency_storage::DependencyIdentity;
 
 use crate::{
     project::{ProjectRoot, linked_or_offline},

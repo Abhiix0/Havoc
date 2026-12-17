@@ -22,7 +22,49 @@ const WORK_BYTES: i64 = 128 * 1024 * 1024;
 const READY_BYTES: i64 = 32 * 1024 * 1024;
 const TOTAL_BYTES: i64 = 256 * 1024 * 1024;
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DependencyIdentity {
+    pub(crate) input_digest: String,
+    pub(crate) payload_digest: String,
+}
+
 impl Registry {
+    pub(crate) fn verified_dependency_payload(
+        &self,
+        identity: &DependencyIdentity,
+    ) -> Result<PathBuf, RegistryError> {
+        let resource: String = self
+            .db()?
+            .query_row(
+                "SELECT d.resource_id FROM dependency_payloads d
+             JOIN records r ON r.id=d.resource_id
+             WHERE d.input_digest=?1 AND d.payload_digest=?2 AND r.stage='cleaned'",
+                params![identity.input_digest, identity.payload_digest],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(RegistryError::Transition)?;
+        let id = resource.parse().map_err(|_| RegistryError::Corrupt)?;
+        let record = self.get(id)?;
+        let directory = self
+            .dependency_directory(&record)?
+            .ok_or(RegistryError::Corrupt)?;
+        let payload = open_child(&directory, PAYLOAD).map_err(|_| RegistryError::Corrupt)?;
+        let digest =
+            crate::dependency_lock::bundle::published_digest(&payload, &identity.input_digest)
+                .map_err(|_| RegistryError::Corrupt)?;
+        if digest != identity.payload_digest {
+            return Err(RegistryError::Corrupt);
+        }
+        Ok(self
+            ._root
+            .canonical_path()
+            .join(ROOT)
+            .join(resource)
+            .join(PAYLOAD))
+    }
+
     /// Reserve the peak allocation before creating entries. The existing resource
     /// intent blocks other work until staging and any container are reconciled.
     pub(crate) fn reserve_dependency_staging(
@@ -120,7 +162,14 @@ impl Registry {
             .file_name()
             .and_then(|name| name.to_str())
             .ok_or(RegistryError::Corrupt)?;
-        open_child(&staging, name).map_err(|_| RegistryError::Corrupt)?;
+        let candidate = open_child(&staging, name).map_err(|_| RegistryError::Corrupt)?;
+        if crate::dependency_lock::bundle::published_digest(&candidate, &input_digest)
+            .map_err(|_| RegistryError::Corrupt)?
+            != payload_digest
+        {
+            return Err(RegistryError::Corrupt);
+        }
+        drop(candidate);
         match owned.symlink_metadata(PAYLOAD) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             _ => return Err(RegistryError::Corrupt),

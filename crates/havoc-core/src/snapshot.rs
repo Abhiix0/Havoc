@@ -564,7 +564,7 @@ struct Scan<'a> {
     inventory: Inventory,
 }
 
-fn scan(
+pub(crate) fn scan(
     source: &Dir,
     destination: Option<&Dir>,
     exclusions: bool,
