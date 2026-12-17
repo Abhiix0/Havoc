@@ -30,8 +30,10 @@ const WHEEL: &str = concat!(
 );
 
 fn decode_hex(hex: &str) -> Vec<u8> {
-    hex.as_bytes()
-        .chunks_exact(2)
+    let (pairs, remainder) = hex.as_bytes().as_chunks::<2>();
+    assert!(remainder.is_empty());
+    pairs
+        .iter()
         .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
         .collect()
 }
@@ -121,6 +123,33 @@ async fn offline_dependency_installation_streams_and_verifies_the_payload() {
     let (_cancel, requests) = watch::channel(false);
     let result = match prepared {
         Ok(work) => {
+            let unrelated_plan = crate::dependency_provisioning::Plan::new(
+                work.resource,
+                work.snapshot.clone(),
+                "08".repeat(32),
+            )
+            .unwrap();
+            let unrelated_approval = crate::dependency_provisioning::Authorizations::default();
+            unrelated_approval
+                .record_native_approval(&unrelated_plan)
+                .unwrap();
+            let rejected = docker
+                .provision_dependencies(
+                    &registry,
+                    ProvisioningWork {
+                        resource: work.resource,
+                        snapshot: work.snapshot.clone(),
+                        input_digest: work.input_digest,
+                        inventory: BTreeMap::new(),
+                        permit: unrelated_approval.consume(&unrelated_plan).unwrap(),
+                    },
+                    requests.clone(),
+                )
+                .await;
+            assert_eq!(rejected.outcome, Outcome::Rejected);
+            let pending = registry.get(record.id).unwrap();
+            assert_eq!(pending.stage, crate::registry::Stage::Prepared);
+            assert!(!pending.runtime_intent);
             docker
                 .provision_dependencies(&registry, work, requests)
                 .await

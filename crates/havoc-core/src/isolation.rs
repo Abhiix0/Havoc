@@ -412,11 +412,22 @@ impl Docker {
         mut cancel: watch::Receiver<bool>,
     ) -> FixtureResult {
         let id = work.resource;
+        let digest = format!(
+            "{:x}",
+            sha2::digest::Output::<sha2::Sha256>::from(work.input_digest)
+        );
+        if !work.permit.binds(id, &work.snapshot, &digest)
+            || !registry.get(id).is_ok_and(|record| {
+                record.stage == crate::registry::Stage::Prepared
+                    && record.snapshot == work.snapshot.id
+            })
+            || registry.verify_dependency_reservation(id, &digest).is_err()
+        {
+            let mut rejected = FixtureResult::outcome(Outcome::Rejected);
+            rejected.error = Some(IsolationError::Ownership.to_string());
+            return rejected;
+        }
         let result = async {
-            let digest = format!(
-                "{:x}",
-                sha2::digest::Output::<sha2::Sha256>::from(work.input_digest)
-            );
             work.permit.verify(id, &work.snapshot, &digest)?;
             let stage = registry.dependency_staging_path(id, &digest)?;
             let record = registry.get(id)?;

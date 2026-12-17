@@ -69,6 +69,17 @@ pub(crate) struct Permit {
 }
 
 impl Permit {
+    pub(crate) fn binds(
+        &self,
+        resource: ResourceId,
+        snapshot: &SnapshotIdentity,
+        input_digest: &str,
+    ) -> bool {
+        self.plan.resource == resource
+            && &self.plan.snapshot == snapshot
+            && self.plan.input_digest == input_digest
+    }
+
     pub(crate) fn verify(
         &self,
         resource: ResourceId,
@@ -80,10 +91,7 @@ impl Permit {
         if now >= self.until {
             return Err(Rejection::ApprovalExpired);
         }
-        if self.plan.resource != resource
-            || &self.plan.snapshot != snapshot
-            || self.plan.input_digest != input_digest
-        {
+        if !self.binds(resource, snapshot, input_digest) {
             return Err(Rejection::PlanChanged);
         }
         Ok(())
