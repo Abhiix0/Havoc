@@ -37,6 +37,12 @@ const LABEL_OWNER: &str = "com.abhiix0.havoc.owner";
 const LABEL_SNAPSHOT: &str = "com.abhiix0.havoc.snapshot";
 const CONTROL: Duration = Duration::from_secs(12);
 const MIB: u64 = 1024 * 1024;
+#[cfg(windows)]
+pub(crate) const PROVISIONER_SCRIPT: &str = concat!(
+    include_str!("wheel_inspector.py"),
+    "\n",
+    include_str!("wheel_provisioner.py")
+);
 
 #[derive(Debug, Error)]
 pub enum IsolationError {
@@ -154,6 +160,41 @@ struct Target<'a> {
 struct DependencyOutput {
     staging: Option<tempfile::NamedTempFile>,
     received: Option<tempfile::NamedTempFile>,
+    permit: crate::dependency_provisioning::Permit,
+    snapshot: crate::safety::SnapshotIdentity,
+    input_digest: String,
+}
+
+#[cfg(windows)]
+#[allow(dead_code)] // Pending desktop preparation and native approval wiring.
+pub(crate) struct ProvisioningWork {
+    pub(crate) resource: ResourceId,
+    pub(crate) snapshot: crate::safety::SnapshotIdentity,
+    pub(crate) input_digest: [u8; 32],
+    pub(crate) inventory:
+        std::collections::BTreeMap<String, crate::dependency_lock::bundle::ExpectedFile>,
+    pub(crate) permit: crate::dependency_provisioning::Permit,
+}
+
+#[cfg(windows)]
+impl DependencyOutput {
+    fn verify(
+        &self,
+        registry: &Registry,
+        id: ResourceId,
+        payload: &Path,
+    ) -> Result<(), IsolationError> {
+        self.permit.verify(id, &self.snapshot, &self.input_digest)?;
+        registry.verify_dependency_reservation(id, &self.input_digest)?;
+        let record = registry.get(id)?;
+        let (snapshot, path) = registry
+            .snapshots()
+            .owned_payload(record.snapshot, record.owner)?;
+        if snapshot.identity != self.snapshot || path != payload {
+            return Err(IsolationError::Ownership);
+        }
+        Ok(())
+    }
 }
 
 pub struct Docker {
@@ -360,6 +401,103 @@ impl Docker {
         result
     }
 
+    /// Execute one fully prepared offline installation, verify the binary output
+    /// against the plan's trusted inventory, then reconcile container and staging.
+    #[cfg(windows)]
+    #[allow(dead_code)] // Pending desktop preparation and native approval wiring.
+    pub(crate) async fn provision_dependencies(
+        &self,
+        registry: &Registry,
+        work: ProvisioningWork,
+        mut cancel: watch::Receiver<bool>,
+    ) -> FixtureResult {
+        let id = work.resource;
+        let result = async {
+            let digest = format!(
+                "{:x}",
+                sha2::digest::Output::<sha2::Sha256>::from(work.input_digest)
+            );
+            work.permit.verify(id, &work.snapshot, &digest)?;
+            let stage = registry.dependency_staging_path(id, &digest)?;
+            let record = registry.get(id)?;
+            let staging =
+                tempfile::NamedTempFile::new_in(&stage).map_err(|_| IsolationError::Control)?;
+            let deadline = work.permit.deadline();
+            let mut output = DependencyOutput {
+                staging: Some(staging),
+                received: None,
+                permit: work.permit,
+                snapshot: work.snapshot.clone(),
+                input_digest: digest,
+            };
+            let image = ImageIdentity {
+                reference: FIXTURE_IMAGE.into(),
+                id: FIXTURE_IMAGE_ID.into(),
+            };
+            let args = ["-I", "-B", "-u", "/workspace/provision.py"].map(str::to_owned);
+            let result = self
+                .run_container(
+                    registry,
+                    Target {
+                        id,
+                        spec: ContainerSpec {
+                            image: &image,
+                            executable: "/usr/local/bin/python3",
+                            arguments: &args,
+                            limits: ResourceLimits {
+                                cpu_millis: 500,
+                                memory_mib: 256,
+                                pids: 16,
+                                tmp_mib: 48,
+                                timeout_ms: 20_000,
+                                output_bytes: 16 * 1024,
+                            },
+                        },
+                        deadline: Some(deadline),
+                        dependencies: None,
+                        dependency_output: Some(&mut output),
+                    },
+                    &mut cancel,
+                    || {
+                        let (snapshot, path) = registry
+                            .snapshots()
+                            .owned_payload(record.snapshot, record.owner)?;
+                        if snapshot.identity != work.snapshot
+                            || !snapshot.inventory.files.iter().any(|file| {
+                                file.path == "provision.py"
+                                    && file.sha256
+                                        == crate::source::hash(PROVISIONER_SCRIPT.as_bytes())
+                            })
+                        {
+                            return Err(IsolationError::Ownership);
+                        }
+                        Ok(path)
+                    },
+                    || Ok(()),
+                )
+                .await?;
+            if result.outcome != Outcome::Passed {
+                return Ok(result);
+            }
+            let file = output.received.ok_or(IsolationError::Control)?;
+            let reader = file.reopen().map_err(|_| IsolationError::Control)?;
+            let verified = crate::dependency_lock::bundle::verify_into_staging(
+                reader,
+                &work.input_digest,
+                &work.inventory,
+                &stage,
+            )
+            .map_err(|_| IsolationError::Control)?;
+            if let Some(reason) = stopped(&cancel, Some(deadline)) {
+                return Ok(FixtureResult::outcome(reason));
+            }
+            registry.publish_dependency_payload(id, verified)?;
+            Ok(result)
+        }
+        .await;
+        self.finish(registry, id, result).await
+    }
+
     async fn execute_approved(
         &self,
         registry: &Registry,
@@ -487,6 +625,10 @@ impl Docker {
         self.engine().await?;
         let image = self.image(target.spec.image).await?;
         let payload = verify()?;
+        #[cfg(windows)]
+        if let Some(output) = target.dependency_output.as_deref() {
+            output.verify(registry, target.id, &payload)?;
+        }
         let dependencies = target
             .dependencies
             .map(|identity| registry.verified_dependency_payload(identity))
@@ -531,6 +673,10 @@ impl Docker {
         if let Some(reason) = stopped(cancel, target.deadline) {
             return Ok(FixtureResult::outcome(reason));
         }
+        #[cfg(windows)]
+        if let Some(output) = target.dependency_output.as_deref() {
+            output.verify(registry, target.id, &payload)?;
+        }
         let mut timeout = Duration::from_millis(target.spec.limits.timeout_ms.into());
         if let Some(deadline) = target.deadline {
             timeout = timeout.min(deadline.saturating_duration_since(Instant::now()));
@@ -553,6 +699,15 @@ impl Docker {
                 || target.spec.image.id != FIXTURE_IMAGE_ID
             {
                 return Err(IsolationError::Configuration);
+            }
+            let timeout = timeout.min(
+                output
+                    .permit
+                    .deadline()
+                    .saturating_duration_since(Instant::now()),
+            );
+            if timeout < Duration::from_millis(10) {
+                return Ok(FixtureResult::outcome(Outcome::TimedOut));
             }
             execution::start_dependency_transfer(
                 RunId(0),

@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    dependency_lock::bundle::{ExpectedFile, verify_into_staging},
+    dependency_lock::bundle::ExpectedFile,
     safety::{ProjectScope, ScopeKind},
 };
 use std::collections::BTreeMap;
@@ -78,11 +78,6 @@ async fn offline_dependency_installation_streams_and_verifies_the_payload() {
     let wheel = decode_hex(WHEEL);
     let identity = [7; 32];
     let input_digest = "07".repeat(32);
-    let script = concat!(
-        include_str!("wheel_inspector.py"),
-        "\n",
-        include_str!("wheel_provisioner.py")
-    );
     let control = serde_json::to_vec(&serde_json::json!({
         "python": "3.12.16",
         "input": input_digest,
@@ -91,8 +86,8 @@ async fn offline_dependency_installation_streams_and_verifies_the_payload() {
     }))
     .unwrap();
     let record = registry.reserve().unwrap();
-    let outcome = async {
-        let stage = registry.reserve_dependency_staging(record.id, &input_digest)?;
+    let prepared = (|| {
+        registry.reserve_dependency_staging(record.id, &input_digest)?;
         let snapshot = registry.snapshots().create_owned_payload(
             record.snapshot,
             record.owner,
@@ -101,75 +96,37 @@ async fn offline_dependency_installation_streams_and_verifies_the_payload() {
                 kind: ScopeKind::Fixture,
             },
             &[
-                ("provision.py", script.as_bytes()),
+                ("provision.py", PROVISIONER_SCRIPT.as_bytes()),
                 ("plan.json", &control),
                 ("example-1.0-py3-none-any.whl", &wheel),
             ],
         )?;
         registry.prepared(record.id)?;
-        let image = ImageIdentity {
-            reference: FIXTURE_IMAGE.into(),
-            id: FIXTURE_IMAGE_ID.into(),
-        };
-        let args = ["-I", "-B", "-u", "/workspace/provision.py"].map(str::to_owned);
-        let mut output = DependencyOutput {
-            staging: Some(
-                tempfile::NamedTempFile::new_in(&stage).map_err(|_| IsolationError::Control)?,
-            ),
-            received: None,
-        };
-        let (_cancel, mut requests) = watch::channel(false);
-        let result = docker
-            .run_container(
-                &registry,
-                Target {
-                    id: record.id,
-                    spec: ContainerSpec {
-                        image: &image,
-                        executable: "/usr/local/bin/python3",
-                        arguments: &args,
-                        limits: ResourceLimits {
-                            cpu_millis: 500,
-                            memory_mib: 256,
-                            pids: 16,
-                            tmp_mib: 32,
-                            timeout_ms: 20_000,
-                            output_bytes: 16 * 1024,
-                        },
-                    },
-                    deadline: None,
-                    dependencies: None,
-                    dependency_output: Some(&mut output),
-                },
-                &mut requests,
-                || {
-                    let (current, path) = registry
-                        .snapshots()
-                        .owned_payload(record.snapshot, record.owner)?;
-                    if current.identity != snapshot.identity {
-                        return Err(IsolationError::Ownership);
-                    }
-                    Ok(path)
-                },
-                || Ok(()),
-            )
-            .await?;
-        if result.outcome == Outcome::Passed {
-            let file = output.received.take().ok_or(IsolationError::Control)?;
-            let reader = file.reopen().map_err(|_| IsolationError::Control)?;
-            let verified =
-                verify_into_staging(reader, &identity, &expected, &stage).map_err(|error| {
-                    eprintln!("Bundle verification failed: {error}");
-                    IsolationError::Control
-                })?;
-            registry.publish_dependency_payload(record.id, verified)?;
+        let plan = crate::dependency_provisioning::Plan::new(
+            record.id,
+            snapshot.identity.clone(),
+            input_digest.clone(),
+        )?;
+        let approvals = crate::dependency_provisioning::Authorizations::default();
+        approvals.record_native_approval(&plan)?;
+        let permit = approvals.consume(&plan)?;
+        Ok::<_, IsolationError>(ProvisioningWork {
+            resource: record.id,
+            snapshot: snapshot.identity,
+            input_digest: identity,
+            inventory: expected,
+            permit,
+        })
+    })();
+    let (_cancel, requests) = watch::channel(false);
+    let result = match prepared {
+        Ok(work) => {
+            docker
+                .provision_dependencies(&registry, work, requests)
+                .await
         }
-        Ok::<_, IsolationError>(result)
-    }
-    .await;
-    // Convert the controlled test result through the same cleanup path as
-    // other workloads, including validation failures and ambiguous creation.
-    let result = docker.finish(&registry, record.id, outcome).await;
+        Err(error) => docker.finish(&registry, record.id, Err(error)).await,
+    };
     if !result.cleanup_verified {
         let path = temporary.keep();
         panic!(

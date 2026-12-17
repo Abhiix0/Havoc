@@ -13,7 +13,7 @@ pub const FIXTURE_IMAGE_ID: &str =
     "sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016";
 pub const FIXTURE_IMAGE: &str = "docker.io/library/python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016";
 pub(crate) const MAX_PLAN_AGE: Duration = Duration::from_secs(120);
-const APPROVAL_TTL: Duration = Duration::from_secs(45);
+pub(crate) const APPROVAL_TTL: Duration = Duration::from_secs(45);
 const MAX_RECORDS: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]

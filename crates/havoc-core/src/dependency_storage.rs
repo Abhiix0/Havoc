@@ -30,6 +30,42 @@ pub(crate) struct DependencyIdentity {
 }
 
 impl Registry {
+    pub(crate) fn verify_dependency_reservation(
+        &self,
+        id: ResourceId,
+        input_digest: &str,
+    ) -> Result<(), RegistryError> {
+        let matched: bool = self.db()?.query_row(
+            "SELECT EXISTS(SELECT 1 FROM dependency_payloads
+                           WHERE resource_id=?1 AND input_digest=?2 AND payload_digest IS NULL)",
+            params![id.to_string(), input_digest],
+            |row| row.get(0),
+        )?;
+        if !matched {
+            return Err(RegistryError::Transition);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn dependency_staging_path(
+        &self,
+        id: ResourceId,
+        input_digest: &str,
+    ) -> Result<PathBuf, RegistryError> {
+        self.verify_dependency_reservation(id, input_digest)?;
+        let record = self.get(id)?;
+        let owned = self
+            .dependency_directory(&record)?
+            .ok_or(RegistryError::Corrupt)?;
+        open_child(&owned, STAGING).map_err(|_| RegistryError::Corrupt)?;
+        Ok(self
+            ._root
+            .canonical_path()
+            .join(ROOT)
+            .join(id.to_string())
+            .join(STAGING))
+    }
+
     pub(crate) fn verified_dependency_payload(
         &self,
         identity: &DependencyIdentity,

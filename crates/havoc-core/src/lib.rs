@@ -1,6 +1,8 @@
 pub mod baseline;
 pub mod compatibility;
 pub mod dependency_lock;
+#[allow(dead_code)] // The desktop has no public provisioning command yet.
+mod dependency_provisioning;
 pub mod execution;
 pub mod experiment;
 pub mod intelligence;
