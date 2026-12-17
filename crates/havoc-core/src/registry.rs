@@ -1,5 +1,9 @@
 //! SQLite stores intent and ownership metadata; an OS file lock serializes recovery.
 
+#[allow(dead_code)] // Provisioning attaches to this store before enabling public IPC.
+#[path = "dependency_storage.rs"]
+mod dependency_storage;
+
 use crate::{
     project::{ProjectRoot, linked_or_offline},
     safety::{ResourceId, valid_digest},
@@ -167,7 +171,7 @@ impl Registry {
             )?;
         } else if version == 1 {
             db.execute_batch("BEGIN IMMEDIATE; ALTER TABLE records ADD COLUMN image TEXT; PRAGMA user_version=2; COMMIT;")?;
-        } else if !matches!(version, 2..=6) {
+        } else if !matches!(version, 2..=7) {
             return Err(RegistryError::Corrupt);
         }
         if version < 3 {
@@ -185,6 +189,9 @@ impl Registry {
                 ALTER TABLE experiments ADD COLUMN project_id TEXT;
                 PRAGMA user_version=6; COMMIT;",
             )?;
+        }
+        if version < 7 {
+            db.execute_batch(dependency_storage::MIGRATION)?;
         }
         let registry = Self {
             db: Mutex::new(db),
@@ -259,6 +266,7 @@ impl Registry {
         tx.execute(
             "DELETE FROM records WHERE stage='cleaned'
              AND NOT EXISTS (SELECT 1 FROM experiment_resources WHERE resource_id=records.id)
+             AND NOT EXISTS (SELECT 1 FROM dependency_payloads WHERE resource_id=records.id)
              AND id NOT IN (SELECT id FROM records WHERE stage='cleaned' ORDER BY created_at DESC,id DESC LIMIT 64)",
             [],
         )?;
@@ -366,6 +374,7 @@ impl Registry {
                 .snapshots
                 .cleanup(record.snapshot, record.owner)
                 .is_err()
+            || self.cleanup_dependency_staging(&record).is_err()
         {
             self.advance(id, Stage::Cleaning, Stage::RecoveryRequired)?;
             return Err(RegistryError::Cleanup);

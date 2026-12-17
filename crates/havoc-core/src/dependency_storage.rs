@@ -1,0 +1,307 @@
+use super::*;
+use crate::{project::open_child, snapshot::open_file};
+use rusqlite::OptionalExtension;
+use std::io::{self, Read, Write};
+
+pub(super) const MIGRATION: &str = "
+BEGIN IMMEDIATE;
+CREATE TABLE dependency_payloads (
+    resource_id TEXT PRIMARY KEY,
+    input_digest TEXT NOT NULL UNIQUE,
+    payload_digest TEXT,
+    reserved_bytes INTEGER NOT NULL CHECK(reserved_bytes > 0)
+) STRICT;
+PRAGMA user_version=7;
+COMMIT;";
+
+const ROOT: &str = "dependency-payloads";
+const OWNER: &str = "owner";
+const STAGING: &str = "staging";
+const PAYLOAD: &str = "payload";
+const WORK_BYTES: i64 = 128 * 1024 * 1024;
+const READY_BYTES: i64 = 32 * 1024 * 1024;
+const TOTAL_BYTES: i64 = 256 * 1024 * 1024;
+
+impl Registry {
+    /// Reserve the peak allocation before creating entries. The existing resource
+    /// intent blocks other work until staging and any container are reconciled.
+    pub(crate) fn reserve_dependency_staging(
+        &self,
+        id: ResourceId,
+        input_digest: &str,
+    ) -> Result<PathBuf, RegistryError> {
+        if !valid_digest(input_digest) {
+            return Err(RegistryError::Corrupt);
+        }
+        let record = self.get(id)?;
+        {
+            let mut db = self.db()?;
+            let tx = db.transaction()?;
+            let (other_intents, reserved): (bool, i64) = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM records WHERE stage<>'cleaned' AND id<>?1),
+                        (SELECT COALESCE(SUM(reserved_bytes),0) FROM dependency_payloads)",
+                [id.to_string()],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            if other_intents || !(0..=TOTAL_BYTES - WORK_BYTES).contains(&reserved) {
+                return Err(RegistryError::Pending);
+            }
+            require_one(tx.execute(
+                "INSERT INTO dependency_payloads(resource_id,input_digest,reserved_bytes)
+                 SELECT id,?2,?3 FROM records WHERE id=?1 AND stage='intent'
+                   AND NOT EXISTS(SELECT 1 FROM dependency_payloads WHERE input_digest=?2)",
+                params![id.to_string(), input_digest, WORK_BYTES],
+            )?)?;
+            tx.commit()?;
+        }
+        let root_path = ensure_child(&self._root, ROOT)?;
+        let root = open_child(self._root.directory(), ROOT).map_err(|_| RegistryError::Corrupt)?;
+        let name = id.to_string();
+        root.create_dir(&name)
+            .map_err(|_| RegistryError::Unavailable)?;
+        let owned = open_child(&root, &name).map_err(|_| RegistryError::Corrupt)?;
+        let mut marker = owned
+            .open_with(
+                OWNER,
+                OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .follow(FollowSymlinks::No),
+            )
+            .map_err(|_| RegistryError::Unavailable)?;
+        marker
+            .write_all(record.owner.to_string().as_bytes())
+            .map_err(|_| RegistryError::Unavailable)?;
+        marker.sync_all().map_err(|_| RegistryError::Unavailable)?;
+        owned
+            .create_dir(STAGING)
+            .map_err(|_| RegistryError::Unavailable)?;
+        Ok(root_path.join(name).join(STAGING))
+    }
+
+    // Publication renames within the allocation. If the DB commit does not
+    // persist, normal recovery discards the entire unpublished directory.
+    pub(crate) fn publish_dependency_payload(
+        &self,
+        id: ResourceId,
+        verified: crate::dependency_lock::bundle::VerifiedBundle,
+    ) -> Result<(), RegistryError> {
+        let record = self.get(id)?;
+        if record.stage != Stage::Running {
+            return Err(RegistryError::Transition);
+        }
+        let (directory, input_digest, payload_digest) = verified.into_parts();
+        let mut db = self.db()?;
+        let tx = db.transaction()?;
+        let exists: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM dependency_payloads
+                           WHERE resource_id=?1 AND input_digest=?2 AND payload_digest IS NULL)",
+            params![id.to_string(), input_digest],
+            |row| row.get(0),
+        )?;
+        if !exists {
+            return Err(RegistryError::Transition);
+        }
+        let owned = self
+            .dependency_directory(&record)?
+            .ok_or(RegistryError::Corrupt)?;
+        let staging = open_child(&owned, STAGING).map_err(|_| RegistryError::Corrupt)?;
+        let expected = self
+            ._root
+            .canonical_path()
+            .join(ROOT)
+            .join(id.to_string())
+            .join(STAGING);
+        if directory.path().parent() != Some(expected.as_path()) {
+            return Err(RegistryError::Corrupt);
+        }
+        let name = directory
+            .path()
+            .file_name()
+            .and_then(|name| name.to_str())
+            .ok_or(RegistryError::Corrupt)?;
+        open_child(&staging, name).map_err(|_| RegistryError::Corrupt)?;
+        match owned.symlink_metadata(PAYLOAD) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            _ => return Err(RegistryError::Corrupt),
+        }
+        staging
+            .rename(name, &owned, PAYLOAD)
+            .map_err(|_| RegistryError::Unavailable)?;
+        require_one(tx.execute(
+            "UPDATE dependency_payloads SET payload_digest=?2 WHERE resource_id=?1",
+            params![id.to_string(), payload_digest],
+        )?)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn dependency_directory(&self, record: &Record) -> Result<Option<Dir>, RegistryError> {
+        let Some(root) = child_if_present(self._root.directory(), ROOT)? else {
+            return Ok(None);
+        };
+        let Some(owned) = child_if_present(&root, &record.id.to_string())? else {
+            return Ok(None);
+        };
+        let mut marker = String::new();
+        open_file(&owned, OWNER)
+            .map_err(|_| RegistryError::Corrupt)?
+            .take(37)
+            .read_to_string(&mut marker)
+            .map_err(|_| RegistryError::Corrupt)?;
+        if marker != record.owner.to_string() {
+            return Err(RegistryError::Corrupt);
+        }
+        Ok(Some(owned))
+    }
+
+    pub(super) fn cleanup_dependency_staging(&self, record: &Record) -> Result<(), RegistryError> {
+        let mut db = self.db()?;
+        let tx = db.transaction()?;
+        let Some(published) = tx
+            .query_row(
+                "SELECT payload_digest IS NOT NULL FROM dependency_payloads WHERE resource_id=?1",
+                [record.id.to_string()],
+                |row| row.get::<_, bool>(0),
+            )
+            .optional()?
+        else {
+            return Ok(());
+        };
+        // A crash between mkdir and marker creation can leave an empty
+        // directory. Only remove it non-recursively without an owner marker.
+        if !published
+            && let Some(root) = child_if_present(self._root.directory(), ROOT)?
+            && let Some(owned) = child_if_present(&root, &record.id.to_string())?
+            && matches!(owned.symlink_metadata(OWNER), Err(error) if error.kind() == io::ErrorKind::NotFound)
+        {
+            drop(owned);
+            root.remove_dir(record.id.to_string())
+                .map_err(|_| RegistryError::Cleanup)?;
+        }
+        if let Some(directory) = self.dependency_directory(record)? {
+            if published {
+                open_child(&directory, PAYLOAD).map_err(|_| RegistryError::Corrupt)?;
+                remove_child(&directory, STAGING)?;
+                require_one(tx.execute(
+                    "UPDATE dependency_payloads SET reserved_bytes=?2 WHERE resource_id=?1",
+                    params![record.id.to_string(), READY_BYTES],
+                )?)?;
+            } else {
+                directory
+                    .remove_open_dir_all()
+                    .map_err(|_| RegistryError::Cleanup)?;
+                if self.dependency_directory(record)?.is_some() {
+                    return Err(RegistryError::Cleanup);
+                }
+            }
+        } else if published {
+            return Err(RegistryError::Corrupt);
+        }
+        if !published {
+            require_one(tx.execute(
+                "DELETE FROM dependency_payloads WHERE resource_id=?1",
+                [record.id.to_string()],
+            )?)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+fn remove_child(parent: &Dir, name: &str) -> Result<(), RegistryError> {
+    if let Some(child) = child_if_present(parent, name)? {
+        child
+            .remove_open_dir_all()
+            .map_err(|_| RegistryError::Cleanup)?;
+    }
+    if child_if_present(parent, name)?.is_some() {
+        return Err(RegistryError::Cleanup);
+    }
+    Ok(())
+}
+
+fn child_if_present(parent: &Dir, name: &str) -> Result<Option<Dir>, RegistryError> {
+    match parent.symlink_metadata(name) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Ok(_) => open_child(parent, name)
+            .map(Some)
+            .map_err(|_| RegistryError::Corrupt),
+        Err(_) => Err(RegistryError::Unavailable),
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use crate::dependency_lock::bundle::{ExpectedFile, verify_into_staging};
+    use sha2::{Digest, Sha256};
+    use std::collections::BTreeMap;
+
+    const DIGEST: &str = "0101010101010101010101010101010101010101010101010101010101010101";
+
+    #[test]
+    fn restart_reclaims_reserved_staging_and_rolls_back_uncommitted_rename() {
+        let root = tempfile::tempdir().unwrap();
+        let registry = Registry::open(root.path()).unwrap();
+        let record = registry.reserve().unwrap();
+        let stage = registry
+            .reserve_dependency_staging(record.id, DIGEST)
+            .unwrap();
+        std::fs::write(stage.join("partial"), b"unfinished").unwrap();
+        let payload = stage.parent().unwrap().join(PAYLOAD);
+        std::fs::create_dir(&payload).unwrap();
+        assert!(matches!(registry.reserve(), Err(RegistryError::Pending)));
+        drop(registry);
+        let registry = Registry::open(root.path()).unwrap();
+        registry.cleanup_prepared(record.id).unwrap();
+        assert!(!stage.exists());
+        assert!(!payload.exists());
+        assert!(registry.pending().unwrap().is_empty());
+        let replacement = registry.reserve().unwrap();
+        registry
+            .reserve_dependency_staging(replacement.id, DIGEST)
+            .unwrap();
+        registry.cleanup_prepared(replacement.id).unwrap();
+    }
+
+    #[test]
+    fn publication_retains_only_verified_payload_after_owned_runtime_cleanup() {
+        let root = tempfile::tempdir().unwrap();
+        let registry = Registry::open(root.path()).unwrap();
+        let record = registry.reserve().unwrap();
+        let stage = registry
+            .reserve_dependency_staging(record.id, DIGEST)
+            .unwrap();
+        let mut wire = b"HAVDEP01".to_vec();
+        wire.extend([1; 32]);
+        wire.extend(4u16.to_le_bytes());
+        wire.extend(b"file");
+        wire.extend(4u64.to_le_bytes());
+        wire.extend(b"data");
+        let expected = BTreeMap::from([(
+            "file".into(),
+            ExpectedFile {
+                size: 4,
+                sha256: Sha256::digest(b"data").into(),
+            },
+        )]);
+        let verified = verify_into_staging(&wire[..], &[1; 32], &expected, &stage).unwrap();
+        registry.prepared(record.id).unwrap();
+        registry.creating(record.id).unwrap();
+        registry.registered(record.id, DIGEST).unwrap();
+        registry.running(record.id).unwrap();
+        registry
+            .publish_dependency_payload(record.id, verified)
+            .unwrap();
+        assert_eq!(registry.pending().unwrap().len(), 1);
+        registry.begin_cleanup(record.id).unwrap();
+        registry.conclude_cleanup(record.id, true).unwrap();
+        assert_eq!(
+            std::fs::read(stage.parent().unwrap().join(PAYLOAD).join("file")).unwrap(),
+            b"data"
+        );
+        assert!(!stage.exists());
+        assert!(registry.pending().unwrap().is_empty());
+    }
+}

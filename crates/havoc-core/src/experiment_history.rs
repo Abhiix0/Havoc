@@ -554,7 +554,7 @@ mod tests {
             .unwrap()
             .execute_batch(
                 "DROP TABLE experiment_observations; DROP TABLE experiment_lifecycle; DROP TABLE experiment_resources;
-                 DROP TABLE experiments; PRAGMA user_version=2;",
+                 DROP TABLE experiments; DROP TABLE dependency_payloads; PRAGMA user_version=2;",
             )
             .unwrap();
         drop(registry);
