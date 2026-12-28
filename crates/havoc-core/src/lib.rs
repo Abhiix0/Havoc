@@ -6,6 +6,7 @@ mod dependency_provisioning;
 pub mod execution;
 pub mod experiment;
 pub mod intelligence;
+pub mod node_test;
 pub mod project;
 mod pytest;
 

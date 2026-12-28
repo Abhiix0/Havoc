@@ -347,6 +347,13 @@ pub(crate) fn test_or_declaration(path: &str) -> bool {
         || stem.ends_with(".test")
         || stem.ends_with(".spec")
         || stem.ends_with(".d")
+        || stem.ends_with(".config")
+        || stem.ends_with(".generated")
+        || stem.ends_with(".setup")
+        || matches!(
+            stem,
+            "setup" | "setuptests" | "globalsetup" | "globalteardown" | "teardown"
+        )
         || matches!(leaf, "conftest.py" | "setup.py")
 }
 

@@ -98,22 +98,13 @@ export function Welcome({
 export function Capabilities({ project }: { project: ProjectReport }) {
   const { intelligence: i } = project;
   const tests = i.candidates.filter((c) => c.kind === "test");
-  const python = i.languages.some((x) => x.name === "Python");
-  const blocked =
-    !project.complete ||
-    i.manifests.some((m) => m.dependencies.length) ||
-    i.frameworks.some((f) => f.name === "pytest");
   return (
     <Facts
       values={{
         Ecosystems: i.ecosystems.map((x) => x.name).join(", ") || "None detected",
         "Test candidates": tests.map((x) => x.name + " · " + x.confidence).join(", ") || "None detected",
         "Source inspection": "Read only · Python, JavaScript, TypeScript and TSX",
-        "Imported execution": !python
-          ? "Unsupported · no Python detected"
-          : blocked
-            ? "Blocked · check discovery warnings, pytest and declared dependencies"
-            : "Trusted Python unittest with optional verified wheels. Eligibility checked during preparation.",
+        "Imported execution": project.complete ? "Discover mutations for unittest or node:test in Analysis. Verify Python wheels in Test Candidates." : "Resolve inspection warnings first.",
         "Runtime chaos": "HAVOC fixtures only",
       }}
     />

@@ -85,9 +85,23 @@ fn validate(plan: &Plan, now: Instant) -> Result<(), Rejection> {
     }) {
         return Err(Rejection::ImportedExecution);
     }
-    let expected = match (plan.scope.kind, plan.unittest) {
-        (ScopeKind::Fixture, None) => plan.fixture.tests(),
-        (ScopeKind::Imported, Some(discovery))
+    let expected = match (plan.scope.kind, plan.unittest, &plan.node) {
+        (ScopeKind::Imported, None, Some(node))
+            if plan.wheels.is_none()
+                && plan.fixture == crate::mutation_plan::Fixture::JavaScript
+                && plan.mutants.iter().all(|m| {
+                    crate::node_test::NodeTests::supports(
+                        &m.diff.mutation.path,
+                        m.diff.mutation.language,
+                    )
+                }) =>
+        {
+            node.specification()
+                .map_err(|_| Rejection::ImportedExecution)?
+        }
+
+        (ScopeKind::Fixture, None, None) => plan.fixture.tests(),
+        (ScopeKind::Imported, Some(discovery), None)
             if plan.fixture == crate::mutation_plan::Fixture::Python
                 && plan.mutants.iter().all(|mutant| {
                     mutant.diff.mutation.language == crate::source::Language::Python
@@ -264,7 +278,7 @@ async fn run_batch(
                 0,
                 &crate::experiment::observations::StageEvidence::mutation_stage(
                     None,
-                    plan.imported(),
+                    plan.adapter(),
                     plan.wheels.as_ref(),
                     &evidence.baseline,
                     None,
@@ -323,7 +337,7 @@ fn store_mutant(
             index + 1,
             &crate::experiment::observations::StageEvidence::mutation_stage(
                 Some(plan.mutants[index].diff.clone()),
-                plan.imported(),
+                plan.adapter(),
                 plan.wheels.as_ref(),
                 step,
                 Some(baseline),
@@ -354,8 +368,9 @@ fn step_stop(
         return Some(reason);
     }
     if baseline
-        && !(if approval.plan().imported() {
-            crate::unittest::parse(result).is_some_and(|evidence| evidence.baseline_passed())
+        && !(if let Some(adapter) = approval.plan().adapter() {
+            crate::unittest::bound(adapter, result, approval.plan().wheels.as_ref())
+                .is_some_and(|evidence| evidence.baseline_passed())
         } else {
             crate::mutation_results::tests_passed(result)
         })

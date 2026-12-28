@@ -390,7 +390,9 @@ async fn approved_wheel_unittest_persists_comparable_observations() {
     );
     let wheel = wheel
         .as_bytes()
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|bytes| u8::from_str_radix(std::str::from_utf8(bytes).unwrap(), 16).unwrap())
         .collect::<Vec<_>>();
     use sha2::{Digest, Sha256};

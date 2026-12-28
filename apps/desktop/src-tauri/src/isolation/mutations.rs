@@ -89,6 +89,7 @@ pub struct FixtureOption {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PrepareRequest {
+    runner: Option<NodeRunner>,
     fixture: Fixture,
     selected: Vec<String>,
     unittest: Option<Discovery>,
@@ -96,10 +97,20 @@ pub struct PrepareRequest {
     source_scope: Option<havoc_core::source::Scope>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum NodeRunner {
+    NodeTest,
+}
 impl PrepareRequest {
     fn validate(&self) -> Result<(), String> {
-        if self.unittest.is_some() != self.project_id.is_some()
-            || self.unittest.is_some() != self.source_scope.is_some()
+        let imported = self.unittest.is_some() || self.runner.is_some();
+        if imported != self.project_id.is_some()
+            || imported != self.source_scope.is_some()
+            || self.runner.is_some()
+                && (self.unittest.is_some()
+                    || self.fixture != Fixture::JavaScript
+                    || self.selected.is_empty())
             || self.unittest.is_some()
                 && (self.fixture != Fixture::Python || self.selected.is_empty())
             || self.selected.len() > MAX_MUTANTS
@@ -143,16 +154,15 @@ pub async fn prepare_mutation(
 ) -> Result<MutationView, String> {
     request.validate()?;
     let scope = request
-        .unittest
+        .project_id
+        .as_ref()
         .map(|_| {
             project
                 .selected_local()
                 .map_err(|_| "Select a local Python project.")
         })
         .transpose()?;
-    if let (Some(scope), Some(discovery), Some(source_scope)) =
-        (&scope, request.unittest, request.source_scope)
-    {
+    if let (Some(scope), Some(source_scope)) = (&scope, request.source_scope) {
         if scope.project_id().as_deref() != request.project_id.as_deref()
             || scope.project_id().is_none()
         {
@@ -164,7 +174,7 @@ pub async fn prepare_mutation(
             &state,
             project.inner().clone(),
             Arc::clone(scope),
-            discovery,
+            request.unittest,
             source_scope,
             request.selected,
         )
@@ -227,7 +237,7 @@ async fn prepare_imported_job(
     state: &IsolationState,
     project: crate::project::ProjectState,
     scope: Arc<ProjectRoot>,
-    discovery: Discovery,
+    discovery: Option<Discovery>,
     source_scope: havoc_core::source::Scope,
     selected: Vec<String>,
 ) -> Result<MutationView, String> {
@@ -266,7 +276,11 @@ async fn prepare_imported_job(
         let result = async {
             Docker::open(&registry)
                 .map_err(|error| error.to_string())?
-                .mutation_runtime(Fixture::Python)
+                .mutation_runtime(if discovery.is_some() {
+                    Fixture::Python
+                } else {
+                    Fixture::JavaScript
+                })
                 .await
                 .map_err(|error| error.to_string())?;
             let storage = Arc::clone(&registry);
@@ -276,10 +290,12 @@ async fn prepare_imported_job(
                 Coordinator::prepare_imported_mutation_tracked(
                     &storage,
                     &source,
-                    wheels.as_ref().map_or_else(
-                        || discovery.into(),
-                        |w| w.ready.unittest(discovery, &w.folder),
-                    ),
+                    match discovery {
+                        Some(d) => wheels
+                            .as_ref()
+                            .map_or_else(|| d.into(), |w| w.ready.unittest(d, &w.folder)),
+                        None => havoc_core::compatibility::Runner::node_test(),
+                    },
                     &selected,
                     source_scope,
                     id,

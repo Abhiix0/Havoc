@@ -10,12 +10,15 @@ use crate::{
 
 pub fn signals(detail: &Detail) -> Vec<Signal> {
     let Selection::SourceMutation {
-        unittest, wheels, ..
+        unittest,
+        wheels,
+        node,
+        ..
     } = detail.entry.plan.selection()
     else {
         return Vec::new();
     };
-    let imported = unittest.is_some();
+    let imported = unittest.is_some() || node.is_some();
     let baseline = detail
         .observations
         .iter()
@@ -27,6 +30,15 @@ pub fn signals(detail: &Detail) -> Vec<Signal> {
             && match evidence {
                 StageEvidence::SourceMutation { unittest, .. } => {
                     unittest.as_ref().and_then(|u| u.wheels.as_ref()) == wheels.as_ref()
+                        && (!imported
+                            || unittest.as_ref().is_some_and(|u| {
+                                u.adapter
+                                    == if node.is_some() {
+                                        crate::unittest::Adapter::NodeTestV1
+                                    } else {
+                                        crate::unittest::Adapter::Unittest
+                                    }
+                            }))
                         && wheels.as_ref().is_none_or(|w| imported && w.valid())
                 }
                 _ => false,
@@ -184,7 +196,11 @@ pub fn signals(detail: &Detail) -> Vec<Signal> {
             location: edit.location,
         });
         if imported {
-            signal.limitation = "Trusted project Python shares the unittest runner’s interpreter and can interfere with instrumentation.";
+            signal.limitation = if node.is_some() {
+                "Trusted project code can affect node:test observations."
+            } else {
+                "Trusted project Python shares the unittest runner’s interpreter and can interfere with instrumentation."
+            };
         }
         findings.push(signal);
     }

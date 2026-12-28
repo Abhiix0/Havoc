@@ -63,7 +63,7 @@ interface Report {
 }
 export interface MutationView {
   preparing?: string;
-  plan: (Plan & {wheels?:WheelBinding}) | null;
+  plan: (Plan & {wheels?:WheelBinding;node?:NodeTests}) | null;
   authorization: "required" | "approved" | "expired" | "consumed";
   progress: { baselineFinished: boolean; finished: number; total: number } | null;
   result: Report | null;
@@ -84,11 +84,12 @@ export const importRestrictionText: Record<ImportRestriction, string> = {
   incompleteInspection: "Project inspection is incomplete. Execution prerequisites cannot be verified.",
   declaredDependencies: "Verify an offline wheel folder for root requirements.txt in Test Candidates before rediscovering Python mutations.",
   staleDependencies: "The manifest, wheel folder or payload changed. Verify dependencies again in Test Candidates.",
-  unsupportedRunner: "Imported execution requires Python unittest and test_*.py files. Pytest and JavaScript runners are unsupported.",
+  unsupportedRunner: "Use Python unittest or a supported node:test project with root or tests/ .test or .spec files. Pytest, Jest and Vitest remain unavailable.",
   missingTestDirectory: "Choose project-root discovery or provide a tests/ directory.",
 };
 
 export interface Discovery {
+  runner?: "nodeTest";
   scope: DiscoveryScope;
   restriction: ImportRestriction | null;
   selectableIds: string[];
@@ -126,13 +127,19 @@ export type WheelBinding = typeof wheelBinding extends Check<infer T> ? T : neve
 export function hasValidBinding(value: object): value is { wheels?: WheelBinding } {
   return !("wheels" in value) || wheelBinding(value.wheels);
 }
+export interface NodeTests {files: string[]}
+export function nodeBinding(value: object): value is {node?: NodeTests} {
+  if (!("node" in value)) return true;
+  return record({files:array(text,16)})(value.node) && value.node.files.length > 0 &&
+    value.node.files.every(file => /^(?:tests\/)?[a-zA-Z0-9._-]+\.(test|spec)\.[cm]?[jt]s$/.test(file));
+}
 const planBase = record<Plan>({
   id, fixture, scope: record({ id, kind: oneOf("fixture", "imported") }), baseline: snapshot,
   tests: record({ image: record({ id: text, reference: text }), executable: text, arguments: array(text, 8), limits, network: oneOf("disabled") }),
   mutants: array(record({ diff, snapshot }), 6), maxMutants: uint, maxTotalMs: uint,
 });
-const plan: Check<Plan & {wheels?:WheelBinding}> = (value): value is Plan & {wheels?:WheelBinding} =>
-  planBase(value) && hasValidBinding(value) && (!value.wheels || (value.scope.kind === "imported" && value.fixture === "python"));
+const plan: Check<Plan & {wheels?:WheelBinding;node?:NodeTests}> = (value): value is Plan & {wheels?:WheelBinding;node?:NodeTests} =>
+  planBase(value) && hasValidBinding(value) && nodeBinding(value) && (!value.node || (value.scope.kind==="imported" && value.fixture==="javaScript")) && (!value.wheels || (value.scope.kind === "imported" && value.fixture === "python"));
 const observation = record<Observation>({
   verdict: oneOf(...verdicts), reason: text, evidence: nullable(oneOf("HAVOC:passed", "HAVOC:assertion", "HAVOC:invalid")),
   durationMs: nullable(uint), exitCode: nullable(int), cleanupVerified: nullable(boolean),
@@ -160,7 +167,7 @@ const parseIssue: Check<ParseIssue> = (value): value is ParseIssue => simplePars
 const parse = record<{ kind: "parse"; detail: ParseIssue }>({ kind: oneOf("parse"), detail: parseIssue });
 const simpleIssue = record<{ kind: "unreadable" | "unsafeEntry" | "limit" }>({ kind: oneOf("unreadable", "unsafeEntry", "limit") });
 const issue: Check<Issue> = (value): value is Issue => simpleIssue(value) || parse(value);
-export const isMutationDiscovery = record<Discovery>({
+const discovery = record<Omit<Discovery,"runner">>({
   scope: isDiscoveryScope,
   restriction: nullable(importRestriction),
   selectableIds: array(hash, 64),
@@ -172,4 +179,6 @@ export const isMutationDiscovery = record<Discovery>({
   }),
   candidates: array(mutation, 64), truncated: boolean,
 });
+export const isMutationDiscovery: Check<Discovery> = (value): value is Discovery =>
+  discovery(value) && (!("runner" in value) || value.runner === "nodeTest");
 export const isFixtureOptions = array(record<FixtureOption>({ fixture, candidates: array(mutation, 12) }), 3);

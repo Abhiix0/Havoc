@@ -28,6 +28,8 @@ pub enum Selection {
         unittest: Option<crate::unittest::Discovery>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         wheels: Option<Box<crate::compatibility::WheelBinding>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        node: Option<crate::node_test::NodeTests>,
     },
     RuntimeFault {
         fixture: runtime::Fixture,
@@ -78,6 +80,7 @@ impl PlanRef<'_> {
                 Selection::SourceMutation {
                     fixture: plan.fixture,
                     unittest: plan.unittest,
+                    node: plan.node.clone(),
                     wheels: plan.wheels.clone().map(Box::new),
                 },
                 serde_json::to_vec(plan)?,

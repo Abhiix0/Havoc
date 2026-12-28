@@ -118,6 +118,7 @@ impl Ready {
         folder: &'a ProjectRoot,
     ) -> crate::compatibility::Runner<'a> {
         crate::compatibility::Runner {
+            node: false,
             discovery,
             wheels: Some((
                 crate::compatibility::WheelBinding {

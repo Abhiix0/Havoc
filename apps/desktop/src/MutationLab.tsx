@@ -7,7 +7,7 @@ import {
   mutationStatus,
   prepareMutation,
   startMutation,
-  prepareImportedMutation,
+  prepareImportedMutation, prepareNodeMutation,
   type UnittestDiscovery,
 } from "./ipc";
 import {
@@ -102,6 +102,7 @@ export function MutationLab({
     configure("projectRoot");
   }, [project?.root]);
   const locked = !!busy;
+  const node = selected.some(m => m.language === "javaScript" || m.language === "typeScript");
   const prepareReason = restriction ? importRestrictionText[restriction]
     : view?.recoveryPending ? "Recover pending isolation resources first."
     : !canPrepare ? "Preparation is unavailable while another operation is active or the isolation provider is unavailable."
@@ -119,6 +120,7 @@ export function MutationLab({
             <>
               <code>{project.root}</code>
               {sourceScope && <p>Mutation discovery scope {sourceScope.kind === "project" ? "· Entire project" : "· " + sourceScope.path}</p>}
+              {node ? <p>node:test runs the detected test files in one isolated container per stage. Trusted tests share the runner process. TypeScript types are stripped without type checking.</p> : <>
               <p>
                 Use trusted Python code and approved wheel publishers. Project code shares the runner interpreter. A baseline must verify comparable unittest
                 execution.
@@ -135,7 +137,7 @@ export function MutationLab({
                   <option value="projectRoot">Project root (test_*.py)</option>
                   <option value="testsDirectory">tests/ (test_*.py)</option>
                 </select>
-              </label>
+              </label></>}
               <div className="row">
                 {selected.length} selected
                 <button disabled={locked} onClick={edit}>
@@ -148,7 +150,7 @@ export function MutationLab({
                   onClick={() => {
                     if (!project.projectId || !sourceScope || prepareReason) return;
                     const id = project.projectId;
-                    void action("Preparing", () => prepareImportedMutation(config, selected.map(m => m.id), id, sourceScope));
+                    void action("Preparing", () => node ? prepareNodeMutation(selected.map(m=>m.id),id,sourceScope) : prepareImportedMutation(config, selected.map(m => m.id), id, sourceScope));
                   }}
                 >
                   Prepare Experiment
@@ -224,7 +226,7 @@ export function MutationLab({
         <>
           <Review plan={plan} authorization={view.authorization} />
           <h3>
-            {plan.scope.kind === "imported" ? "Imported Python unittest" : fixtureName[plan.fixture]} experiment
+            {plan.node ? "Imported node:test" : plan.scope.kind === "imported" ? "Imported Python unittest" : fixtureName[plan.fixture]} experiment
             plan
           </h3>
           <dl className="facts">
@@ -257,7 +259,7 @@ export function MutationLab({
               <dt>Test command</dt>
               <dd>
                 <code>
-                  {plan.scope.kind === "imported"
+                  {plan.node ? "node:test / " + plan.node.files.join(", ") : plan.scope.kind === "imported"
                     ? `${plan.tests.executable} · HAVOC unittest runner · ${plan.tests.arguments.at(-1)}/test_*.py`
                     : [plan.tests.executable, ...plan.tests.arguments].join(" ")}
                 </code>

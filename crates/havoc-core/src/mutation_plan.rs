@@ -189,6 +189,8 @@ pub struct Plan {
     pub(crate) unittest: Option<unittest::Discovery>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) wheels: Option<crate::compatibility::WheelBinding>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) node: Option<crate::node_test::NodeTests>,
     pub(crate) scope: ProjectScope,
     pub(crate) baseline: SnapshotIdentity,
     pub(crate) tests: TestSpec,
@@ -230,8 +232,15 @@ pub enum PlanError {
 pub use crate::compatibility::ImportRestriction;
 
 impl Plan {
+    pub(crate) fn adapter(&self) -> Option<unittest::Adapter> {
+        if self.node.is_some() {
+            Some(unittest::Adapter::NodeTestV1)
+        } else {
+            self.unittest.map(|_| unittest::Adapter::Unittest)
+        }
+    }
     pub fn imported(&self) -> bool {
-        self.unittest.is_some()
+        self.unittest.is_some() || self.node.is_some()
     }
 
     pub fn id(&self) -> ResourceId {
@@ -247,6 +256,9 @@ impl Plan {
         let limits = self.tests.limits;
         let workload = self.unittest.map_or_else(
             || {
+                if let Some(node) = &self.node {
+                    return node.review();
+                }
                 format!(
                     "{:?} fixture / {:?} arguments",
                     self.fixture, self.tests.arguments
@@ -337,7 +349,13 @@ impl Plan {
             check_preparation(control)?;
             let runner = runner.into();
             let discovery = runner.discovery;
-            let (wheels, tests) = if let Some((binding, folder)) = runner.wheels {
+            let node = runner
+                .node
+                .then(|| crate::node_test::NodeTests::discover(&root, &report))
+                .transpose()?;
+            let (wheels, tests) = if let Some(suite) = &node {
+                (None, suite.specification()?)
+            } else if let Some((binding, folder)) = runner.wheels {
                 binding.verify(registry, project, &root, &report, folder)?;
                 (Some(binding), discovery.with_wheels())
             } else {
@@ -372,7 +390,12 @@ impl Plan {
                 .candidates
                 .into_iter()
                 .filter(|mutation| {
-                    mutation.language == Language::Python && selected.contains(&mutation.id)
+                    selected.contains(&mutation.id)
+                        && if node.is_some() {
+                            crate::node_test::NodeTests::supports(&mutation.path, mutation.language)
+                        } else {
+                            mutation.language == Language::Python
+                        }
                 })
                 .collect::<Vec<_>>();
             if changes.len() != selected.len() {
@@ -382,8 +405,13 @@ impl Plan {
             check_preparation(control)?;
             Ok(Self {
                 id,
-                fixture: Fixture::Python,
-                unittest: Some(discovery),
+                fixture: if node.is_some() {
+                    Fixture::JavaScript
+                } else {
+                    Fixture::Python
+                },
+                unittest: node.is_none().then_some(discovery),
+                node,
                 wheels,
                 scope: snapshot.scope,
                 baseline: snapshot.identity,
@@ -460,6 +488,7 @@ impl Plan {
             id,
             fixture,
             unittest: None,
+            node: None,
             wheels: None,
             scope,
             baseline: snapshot.identity,

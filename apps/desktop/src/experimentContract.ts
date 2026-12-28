@@ -1,6 +1,6 @@
 import { array, boolean, nullable, oneOf, record, text, type Check } from "./ipcValidation";
 import { faults, fixtures, schedule, stage } from "./runtimeContract";
-import { diff, hasValidBinding, type WheelBinding } from "./mutationContract";
+import { diff, hasValidBinding, nodeBinding, type NodeTests, type WheelBinding } from "./mutationContract";
 
 const uint: Check<number> = (value): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -15,9 +15,9 @@ function either<A, B>(first: Check<A>, second: Check<B>): Check<A | B> {
 }
 
 const sourceBase = record({ family: oneOf("sourceMutation"), fixture: oneOf("python", "javaScript", "typeScript") });
-type SourceSelection = (typeof sourceBase extends Check<infer T> ? T : never) & { wheels?:WheelBinding };
+type SourceSelection = (typeof sourceBase extends Check<infer T> ? T : never) & { wheels?:WheelBinding;node?:NodeTests };
 const sourceSelection: Check<SourceSelection> = (value): value is SourceSelection =>
-  sourceBase(value) && hasValidBinding(value) && (!value.wheels || value.fixture === "python");
+  sourceBase(value) && hasValidBinding(value) && nodeBinding(value) && (!value.node || value.fixture==="javaScript") && (!value.wheels || value.fixture === "python");
 export const selection = either(
   sourceSelection,
   record({ family: oneOf("runtimeFault"), fixture: oneOf(...fixtures), fault: oneOf(...faults) }),
@@ -50,6 +50,8 @@ export const isExperimentHistory = array(isExperimentEntry, 21);
 const completeness = oneOf("complete", "partial", "missing");
 const integer: Check<number> = (value): value is number =>
   typeof value === "number" && Number.isSafeInteger(value);
+const nodeId: Check<string> = (value): value is string => typeof value==="string" && value.length<=160 &&
+  /^(?:tests\/)?[a-zA-Z0-9._-]+\.(test|spec)\.[cm]?[jt]s::[a-zA-Z0-9_. ()-]{1,90}$/.test(value);
 const testOutcome = oneOf("passed", "assertionFailure", "error", "importError", "skipped", "expectedFailure", "unexpectedSuccess");
 const testIdentity: Check<string> = (value): value is string => typeof value === "string"
   && value.length <= 160 && /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+$/.test(value);
@@ -61,13 +63,16 @@ const unittestEvidence = record({
   discovered: array(testIdentity, 64),
   executed: array(testExecution, 64),
 });
+const nodeExecution: Check<[string,TestOutcome|null]> = (value): value is [string,TestOutcome|null] =>
+  Array.isArray(value) && value.length===2 && nodeId(value[0]) && (value[1]===null || testOutcome(value[1]));
+const nodeEvidence = record({adapter:oneOf("nodeTestV1"),status:oneOf("complete","incomplete","discoveryError"),discovered:array(nodeId,64),executed:array(nodeExecution,64)});
 const mutationStageBase = record({ family: oneOf("sourceMutation"), diff: nullable(diff), verdict: mutationVerdict,
   assertion: nullable(text), durationMs: nullable(uint), exitCode: nullable(integer),
   cleanupVerified: nullable(boolean), completeness });
 type MutationStage = (typeof mutationStageBase extends Check<infer T> ? T : never) &
   { unittest?: typeof unittestEvidence extends Check<infer T> ? T : never };
 const mutationStage: Check<MutationStage> = (value): value is MutationStage =>
-  mutationStageBase(value) && (!("unittest" in value) || (unittestEvidence(value.unittest) && hasValidBinding(value.unittest)));
+  mutationStageBase(value) && (!("unittest" in value) || (nodeEvidence(value.unittest) || (unittestEvidence(value.unittest) && !("adapter" in value.unittest) && hasValidBinding(value.unittest))));
 const stageEvidence = either(
   mutationStage,
   record({ family: oneOf("runtimeFault"), approvedFault: nullable(schedule),

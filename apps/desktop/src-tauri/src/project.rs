@@ -185,6 +185,8 @@ pub async fn refresh_project(
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MutationDiscovery {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    runner: Option<&'static str>,
     #[serde(flatten)]
     discovery: havoc_core::mutation::Discovery,
     restriction: Option<havoc_core::mutation_plan::ImportRestriction>,
@@ -208,7 +210,10 @@ pub async fn discover_project_mutations(
         let discovery =
             havoc_core::mutation::discover_scoped(&root, scope).map_err(ProjectError::from)?;
         let report = root.inspect();
+        let node =
+            wheels.is_none() && havoc_core::node_test::NodeTests::discover(&root, &report).is_ok();
         let restriction = match wheels {
+            None if node => None,
             Some((selection, registry)) => selection
                 .ready
                 .eligibility(&registry, &root, &selection.folder, &report)
@@ -219,11 +224,20 @@ pub async fn discover_project_mutations(
             .candidates
             .iter()
             .filter(|candidate| {
-                restriction.is_none() && candidate.language == havoc_core::source::Language::Python
+                restriction.is_none()
+                    && if node {
+                        havoc_core::node_test::NodeTests::supports(
+                            &candidate.path,
+                            candidate.language,
+                        )
+                    } else {
+                        candidate.language == havoc_core::source::Language::Python
+                    }
             })
             .map(|candidate| candidate.id.clone())
             .collect();
         Ok(operation.is_current()?.then_some(MutationDiscovery {
+            runner: node.then_some("nodeTest"),
             discovery,
             restriction,
             selectable_ids,

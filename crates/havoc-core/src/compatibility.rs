@@ -105,13 +105,24 @@ pub(crate) fn eligible(report: &ProjectReport, wheels: bool) -> Result<(), Impor
 /// An artifact capability is required again to compare the immutable baseline
 /// with the lock and all selected wheel bytes during experiment preparation.
 pub struct Runner<'a> {
+    pub(crate) node: bool,
     pub(crate) discovery: unittest::Discovery,
     pub(crate) wheels: Option<(WheelBinding, &'a crate::project::ProjectRoot)>,
+}
+impl Runner<'static> {
+    pub fn node_test() -> Self {
+        Self {
+            node: true,
+            discovery: unittest::Discovery::ProjectRoot,
+            wheels: None,
+        }
+    }
 }
 impl From<unittest::Discovery> for Runner<'_> {
     fn from(discovery: unittest::Discovery) -> Self {
         Self {
             discovery,
+            node: false,
             wheels: None,
         }
     }

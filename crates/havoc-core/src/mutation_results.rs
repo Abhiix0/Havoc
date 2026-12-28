@@ -75,7 +75,7 @@ pub struct Report {
 
 impl Report {
     pub fn from_evidence(batch: BatchEvidence) -> Self {
-        let imported = batch.plan.imported();
+        let imported = batch.plan.adapter();
         let baseline =
             classify_workload(&batch.baseline, None, imported, batch.plan.wheels.as_ref());
         let mutants = batch
@@ -109,13 +109,13 @@ impl Report {
 pub(crate) fn classify_workload(
     step: &Step,
     baseline: Option<&Step>,
-    imported: bool,
+    imported: Option<crate::unittest::Adapter>,
     wheels: Option<&crate::compatibility::WheelBinding>,
 ) -> Observation {
     let mut observation = classify(step, baseline.is_none());
-    if !imported {
+    let Some(adapter) = imported else {
         return observation;
-    }
+    };
     let Step::Executed { result, .. } = step else {
         return observation;
     };
@@ -123,7 +123,7 @@ pub(crate) fn classify_workload(
         return observation;
     }
     observation.evidence = None;
-    observation.verdict = match (baseline, crate::unittest::bound(result, wheels)) {
+    observation.verdict = match (baseline, crate::unittest::bound(adapter, result, wheels)) {
         (None, Some(tests)) if tests.baseline_passed() => Verdict::Passed,
         (None, Some(tests))
             if tests.status == crate::unittest::Status::Complete
@@ -134,17 +134,17 @@ pub(crate) fn classify_workload(
             Verdict::TestFailed
         }
         (Some(Step::Executed { result, .. }), Some(tests)) => {
-            crate::unittest::bound(result, wheels)
+            crate::unittest::bound(adapter, result, wheels)
                 .map_or(Verdict::Inconclusive, |baseline| baseline.compare(&tests))
         }
         _ => Verdict::Inconclusive,
     };
     observation.reason = match observation.verdict {
-        Verdict::Passed => "The runner observed passing unittest cases.",
-        Verdict::TestFailed => "The baseline has a unittest assertion failure.",
-        Verdict::Killed => "Comparable unittest execution observed a new assertion failure.",
-        Verdict::Survived => "Comparable unittest execution preserved the baseline outcomes.",
-        _ => "The unittest run did not establish comparable passing or assertion evidence.",
+        Verdict::Passed => "The runner observed passing test cases.",
+        Verdict::TestFailed => "The baseline has a test assertion failure.",
+        Verdict::Killed => "Comparable test execution observed a new assertion failure.",
+        Verdict::Survived => "Comparable test execution preserved the baseline outcomes.",
+        _ => "The test run did not establish comparable passing or assertion evidence.",
     };
     observation
 }

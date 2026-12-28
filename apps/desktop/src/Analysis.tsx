@@ -312,7 +312,7 @@ export function Analysis({
         <>
           <p>
             Detection is unverified. Python unittest with no dependencies or verified offline wheels and test_*.py at the root or in
-            tests/ can be prepared for Linux containers with external networking disabled.
+            tests/ can be prepared for Linux containers with external networking disabled. Dependency-free node:test supports JS and erasable TypeScript without JSX.
           </p>
           {project.projectId && <Dependencies key={project.projectId} projectId={project.projectId} locked={locked} />}
           {!tests.length && <Empty>No candidate detected.</Empty>}
@@ -412,7 +412,7 @@ export function Analysis({
               {!visible.length && <Empty>No matching candidates.</Empty>}
               {visible.map((edit) => {
                 const reason = operationRestriction ||
-                  (edit.language !== "python" ? "Inspectable only. Imported mutation execution supports Python unittest." :
+                  (!eligible.has(edit.id) && edit.language !== "python" ? "Inspectable only. This candidate requires a compatible verified runner." :
                     !eligible.has(edit.id) ? projectRestriction || "Rediscover this candidate in the active scope." :
                     !ids.has(edit.id) && selected.length >= 6 ? "The six-mutation selection limit has been reached." : "");
                 return (

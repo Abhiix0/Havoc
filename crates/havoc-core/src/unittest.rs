@@ -74,6 +74,7 @@ pub enum Adapter {
     #[default]
     Unittest,
     PytestV1,
+    NodeTestV1,
 }
 
 impl Adapter {
@@ -83,6 +84,7 @@ impl Adapter {
     fn valid(self, id: &str) -> bool {
         match self {
             Self::Unittest => valid_id(id),
+            Self::NodeTestV1 => crate::node_test::valid_id(id),
             Self::PytestV1 => crate::pytest::valid_id(id),
         }
     }
@@ -101,22 +103,34 @@ pub struct Evidence {
 }
 
 pub(crate) fn bound(
+    adapter: Adapter,
     result: &FixtureResult,
     wheels: Option<&crate::compatibility::WheelBinding>,
 ) -> Option<Evidence> {
-    let mut evidence = parse(result)?;
+    let mut evidence = if adapter == Adapter::NodeTestV1 {
+        if !successful(result) {
+            return None;
+        }
+        parse_adapter(&result.stdout, adapter, "HAVOC_NODE_TEST_V1:")?
+    } else if adapter == Adapter::Unittest {
+        parse(result)?
+    } else {
+        return None;
+    };
     evidence.wheels = wheels.cloned().map(Box::new);
     Some(evidence)
 }
 
-pub fn parse(result: &FixtureResult) -> Option<Evidence> {
-    if !result.cleanup_verified
+fn successful(result: &FixtureResult) -> bool {
+    !(!result.cleanup_verified
         || result.error.is_some()
         || result.outcome != Outcome::Passed
         || result.exit_code != Some(0)
         || result.truncated
-        || !result.stderr.is_empty()
-    {
+        || !result.stderr.is_empty())
+}
+pub fn parse(result: &FixtureResult) -> Option<Evidence> {
+    if !successful(result) {
         return None;
     }
     parse_frame(&result.stdout)
