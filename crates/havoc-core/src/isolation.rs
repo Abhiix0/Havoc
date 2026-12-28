@@ -1,6 +1,9 @@
 //! Restricted Docker Desktop provider for the compiled-in isolation fixture.
 
 #[cfg(windows)]
+#[path = "offline_python.rs"]
+pub mod offline_python;
+#[cfg(windows)]
 mod trusted_windows;
 
 #[cfg(all(test, windows))]
@@ -46,6 +49,8 @@ pub(crate) const PROVISIONER_SCRIPT: &str = concat!(
 
 #[derive(Debug, Error)]
 pub enum IsolationError {
+    #[error(transparent)]
+    Inputs(#[from] crate::dependency_lock::LockError),
     #[error("Install or repair Docker Desktop at its standard Windows location.")]
     DockerMissing,
     #[error("Start Docker Desktop with the Linux engine selected.")]

@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
-    dependency_lock::bundle::ExpectedFile,
+    dependency_lock::CapturedInputs,
+    project::ProjectRoot,
     safety::{ProjectScope, ScopeKind},
 };
 use std::collections::BTreeMap;
@@ -44,117 +45,52 @@ async fn offline_dependency_installation_streams_and_verifies_the_payload() {
     let temporary = tempfile::tempdir().unwrap();
     let registry = Registry::open(temporary.path()).unwrap();
     let docker = Docker::open(&registry).unwrap();
-    let expected = [
-        (
-            "example-1.0.dist-info/METADATA",
-            73,
-            "a7db0ec394cc0a42953d37faea4cc1df248a648523e5be1c525d7fa79019e1c8",
-        ),
-        (
-            "example-1.0.dist-info/RECORD",
-            271,
-            "09ac927b34d14a7c0bb71062c14b0182225999db49a7368234673a9410ac669c",
-        ),
-        (
-            "example-1.0.dist-info/WHEEL",
-            59,
-            "242557f73f15fa3b36695e6a9904761377e20acf98bb7bcf3bdd5c08198ed493",
-        ),
-        (
-            "example/__init__.py",
-            40,
-            "fddc9443ba55e68a099c770263cacc5549c4c1171dec8f4b5e274ff6efae8b14",
-        ),
-    ]
-    .into_iter()
-    .map(|(path, size, sha256)| {
-        (
-            path.to_owned(),
-            ExpectedFile {
-                size,
-                sha256: decode_hex(sha256).try_into().unwrap(),
-            },
-        )
-    })
-    .collect::<BTreeMap<_, _>>();
-    let wheel = decode_hex(WHEEL);
-    let identity = [7; 32];
-    let input_digest = "07".repeat(32);
-    let control = serde_json::to_vec(&serde_json::json!({
-        "python": "3.12.16",
-        "input": input_digest,
-        "roots": ["example==1.0"],
-        "wheels": [{"name":"example", "version":"1.0", "sha256":crate::source::hash(&wheel)}],
-    }))
-    .unwrap();
-    let record = registry.reserve().unwrap();
-    let prepared = (|| {
-        registry.reserve_dependency_staging(record.id, &input_digest)?;
-        let snapshot = registry.snapshots().create_owned_payload(
-            record.snapshot,
-            record.owner,
-            ProjectScope {
-                id: ResourceId::new(),
-                kind: ScopeKind::Fixture,
-            },
-            &[
-                ("provision.py", PROVISIONER_SCRIPT.as_bytes()),
-                ("plan.json", &control),
-                ("example-1.0-py3-none-any.whl", &wheel),
-            ],
-        )?;
-        registry.prepared(record.id)?;
-        let plan = crate::dependency_provisioning::Plan::new(
-            record.id,
-            snapshot.identity.clone(),
-            input_digest.clone(),
-        )?;
-        let approvals = crate::dependency_provisioning::Authorizations::default();
-        approvals.record_native_approval(&plan)?;
-        let permit = approvals.consume(&plan)?;
-        Ok::<_, IsolationError>(ProvisioningWork {
-            resource: record.id,
-            snapshot: snapshot.identity,
-            input_digest: identity,
-            inventory: expected,
-            permit,
-        })
-    })();
+    let (project, folder) = inputs(&decode_hex(WHEEL));
     let (_cancel, requests) = watch::channel(false);
-    let result = match prepared {
-        Ok(work) => {
-            let unrelated_plan = crate::dependency_provisioning::Plan::new(
-                work.resource,
-                work.snapshot.clone(),
-                "08".repeat(32),
-            )
+    let prepared = offline_python::prepare(
+        &docker,
+        &registry,
+        &ProjectRoot::open(project.path()).unwrap(),
+        &ProjectRoot::open(folder.path()).unwrap(),
+        &requests,
+    )
+    .await
+    .unwrap();
+    let input_digest = prepared.review().input_digest.clone();
+    let record = registry.get(prepared.review().resource).unwrap();
+    let authorized = prepared.authorize().unwrap();
+    let result = {
+        let work = authorized.work().unwrap();
+        let unrelated_plan = crate::dependency_provisioning::Plan::new(
+            work.resource,
+            work.snapshot.clone(),
+            "08".repeat(32),
+        )
+        .unwrap();
+        let unrelated_approval = crate::dependency_provisioning::Authorizations::default();
+        unrelated_approval
+            .record_native_approval(&unrelated_plan)
             .unwrap();
-            let unrelated_approval = crate::dependency_provisioning::Authorizations::default();
-            unrelated_approval
-                .record_native_approval(&unrelated_plan)
-                .unwrap();
-            let rejected = docker
-                .provision_dependencies(
-                    &registry,
-                    ProvisioningWork {
-                        resource: work.resource,
-                        snapshot: work.snapshot.clone(),
-                        input_digest: work.input_digest,
-                        inventory: BTreeMap::new(),
-                        permit: unrelated_approval.consume(&unrelated_plan).unwrap(),
-                    },
-                    requests.clone(),
-                )
-                .await;
-            assert_eq!(rejected.outcome, Outcome::Rejected);
-            let pending = registry.get(record.id).unwrap();
-            assert_eq!(pending.stage, crate::registry::Stage::Prepared);
-            assert!(!pending.runtime_intent);
-            docker
-                .provision_dependencies(&registry, work, requests)
-                .await
-        }
-        Err(error) => docker.finish(&registry, record.id, Err(error)).await,
+        let rejected = docker
+            .provision_dependencies(
+                &registry,
+                ProvisioningWork {
+                    resource: work.resource,
+                    snapshot: work.snapshot.clone(),
+                    input_digest: work.input_digest,
+                    inventory: BTreeMap::new(),
+                    permit: unrelated_approval.consume(&unrelated_plan).unwrap(),
+                },
+                requests.clone(),
+            )
+            .await;
+        assert_eq!(rejected.outcome, Outcome::Rejected);
+        let pending = registry.get(record.id).unwrap();
+        assert_eq!(pending.stage, crate::registry::Stage::Prepared);
+        assert!(!pending.runtime_intent);
+        docker
+            .provision_dependencies(&registry, work, requests)
+            .await
     };
     if !result.cleanup_verified {
         let path = temporary.keep();
@@ -271,4 +207,51 @@ print(Path('/workspace/variant').read_text())
         Err(RegistryError::Corrupt)
     );
     assert!(registry.pending().unwrap().is_empty());
+}
+
+fn inputs(wheel: &[u8]) -> (tempfile::TempDir, tempfile::TempDir) {
+    let project = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let manifest = b"example==1.0";
+    let filename = "example-1.0-py3-none-any.whl";
+    let lock = serde_json::json!({"schema":1,"manifest_sha256":crate::source::hash(manifest),
+        "wheels":[{"name":"example","version":"1.0","filename":filename,"sha256":crate::source::hash(wheel)}]});
+    std::fs::write(project.path().join("requirements.txt"), manifest).unwrap();
+    std::fs::write(
+        folder.path().join("havoc-wheels.lock.json"),
+        lock.to_string(),
+    )
+    .unwrap();
+    std::fs::write(folder.path().join(filename), wheel).unwrap();
+    (project, folder)
+}
+
+#[test]
+fn offline_archive_integrity() {
+    let wheel = decode_hex(WHEEL);
+    let capture = |bytes: &[u8]| {
+        let (project, folder) = inputs(bytes);
+        CapturedInputs::capture(
+            &ProjectRoot::open(project.path()).unwrap(),
+            &ProjectRoot::open(folder.path()).unwrap(),
+        )
+        .unwrap()
+    };
+    let captured = capture(&wheel);
+    let files = captured.inventory(|| false).unwrap();
+    assert_eq!(files.len(), 4);
+    assert_eq!(
+        files["example/__init__.py"].sha256.to_vec(),
+        decode_hex("fddc9443ba55e68a099c770263cacc5549c4c1171dec8f4b5e274ff6efae8b14")
+    );
+    assert!(captured.inventory(|| true).is_err());
+    let central = wheel.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+    for offset in [0, 30, 50, central + 41, wheel.len() - 1] {
+        let mut bad = wheel.clone();
+        bad[offset] ^= 0x40;
+        assert!(
+            capture(&bad).inventory(|| false).is_err(),
+            "offset {offset}"
+        );
+    }
 }

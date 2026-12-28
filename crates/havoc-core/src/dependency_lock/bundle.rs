@@ -190,7 +190,9 @@ fn read_exact<const N: usize>(input: &mut impl Read) -> Result<[u8; N], BundleEr
     Ok(bytes)
 }
 
-fn validate_inventory(expected: &BTreeMap<String, ExpectedFile>) -> Result<(), BundleError> {
+pub(super) fn validate_inventory(
+    expected: &BTreeMap<String, ExpectedFile>,
+) -> Result<(), BundleError> {
     if !(1..=MAX_FILES).contains(&expected.len()) {
         return Err(BundleError::Limit);
     }

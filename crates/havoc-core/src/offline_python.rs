@@ -1,0 +1,214 @@
+//! Fixed Python installer input preparation and single-use native authorization.
+use super::*;
+use crate::{
+    dependency_lock::{CapturedInputs, LockError, bundle::ExpectedFile},
+    dependency_provisioning::{Authorizations, Plan},
+    project::ProjectRoot,
+    safety::{ProjectScope, ScopeKind},
+    source::hash,
+};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+
+#[derive(Serialize)]
+pub struct Review {
+    pub resource: ResourceId,
+    pub project: String,
+    pub manifest_sha256: String,
+    pub lock_sha256: String,
+    pub python: String,
+    pub image: &'static str,
+    pub image_id: &'static str,
+    pub platform: &'static str,
+    pub roots: Vec<String>,
+    pub artifacts: BTreeMap<String, String>,
+    pub expanded_bytes: u64,
+    pub input_digest: String,
+}
+
+pub struct Prepared {
+    review: Review,
+    plan: Plan,
+    snapshot: crate::safety::SnapshotIdentity,
+    input: [u8; 32],
+    inventory: BTreeMap<String, ExpectedFile>,
+    approvals: Authorizations,
+}
+pub struct Authorized(Prepared);
+
+impl Prepared {
+    pub fn review(&self) -> &Review {
+        &self.review
+    }
+    pub fn authorize(self) -> Result<Authorized, IsolationError> {
+        self.approvals.record_native_approval(&self.plan)?;
+        Ok(Authorized(self))
+    }
+}
+impl Authorized {
+    pub fn review(&self) -> &Review {
+        self.0.review()
+    }
+    pub(super) fn work(self) -> Result<ProvisioningWork, IsolationError> {
+        let p = self.0;
+        Ok(ProvisioningWork {
+            resource: p.review.resource,
+            snapshot: p.snapshot,
+            input_digest: p.input,
+            inventory: p.inventory,
+            permit: p.approvals.consume(&p.plan)?,
+        })
+    }
+    pub async fn start(
+        self,
+        docker: &Docker,
+        registry: &Registry,
+        cancel: watch::Receiver<bool>,
+    ) -> FixtureResult {
+        let id = self.review().resource;
+        match self.work() {
+            Ok(work) => docker.provision_dependencies(registry, work, cancel).await,
+            Err(error) => docker.finish(registry, id, Err(error)).await,
+        }
+    }
+}
+
+pub async fn prepare(
+    docker: &Docker,
+    registry: &Registry,
+    project: &ProjectRoot,
+    folder: &ProjectRoot,
+    cancel: &watch::Receiver<bool>,
+) -> Result<Prepared, IsolationError> {
+    if !registry.pending()?.is_empty() {
+        return Err(IsolationError::Cleanup);
+    }
+    if *cancel.borrow() {
+        return Err(LockError::Cancelled.into());
+    }
+    let project = (
+        project.project_id().ok_or(IsolationError::Ownership)?,
+        project,
+    );
+    let captured = CapturedInputs::capture(project.1, folder)?;
+    let inventory = captured.inventory(|| *cancel.borrow())?;
+    docker.engine().await?;
+    let image = docker
+        .image(&ImageIdentity {
+            reference: FIXTURE_IMAGE.into(),
+            id: FIXTURE_IMAGE_ID.into(),
+        })
+        .await?;
+    let versions = image["Config"]["Env"]
+        .as_array()
+        .ok_or(IsolationError::ImageMismatch)?
+        .iter()
+        .filter_map(|value| value.as_str()?.strip_prefix("PYTHON_VERSION="))
+        .collect::<Vec<_>>();
+    let [python] = versions.as_slice() else {
+        return Err(IsolationError::ImageMismatch);
+    };
+    let roots = captured
+        .roots
+        .iter()
+        .map(|(name, version)| format!("{name}=={version}"))
+        .collect::<Vec<_>>();
+    let mut artifacts = BTreeMap::new();
+    let wheels = captured
+        .lock
+        .wheels
+        .iter()
+        .map(|(name, w)| {
+            artifacts.insert(w.filename.clone(), w.sha256.clone());
+            serde_json::json!({"name":name,"version":w.version,"sha256":w.sha256})
+        })
+        .collect::<Vec<_>>();
+    let members = inventory
+        .iter()
+        .map(|(path, file)| (path, file.size, file.sha256))
+        .collect::<Vec<_>>();
+    let platform = "linux/amd64";
+    let manifest_sha256 = captured.lock.manifest_sha256().to_owned();
+    let lock_sha256 = captured.lock.lock_sha256().to_owned();
+    let canonical = serde_json::to_vec(&(
+        "havoc/python/wheels/v1",
+        FIXTURE_IMAGE,
+        FIXTURE_IMAGE_ID,
+        platform,
+        python,
+        &project.0,
+        "requirements.txt",
+        &manifest_sha256,
+        &lock_sha256,
+        &artifacts,
+        hash(PROVISIONER_SCRIPT.as_bytes()),
+        members,
+    ))
+    .map_err(|_| IsolationError::Configuration)?;
+    let input = Sha256::digest(canonical);
+    let input_digest = format!("{input:x}");
+    let control = serde_json::to_vec(
+        &serde_json::json!({"python":python,"input":input_digest,"roots":roots,"wheels":wheels}),
+    )
+    .map_err(|_| IsolationError::Configuration)?;
+    let mut files = vec![
+        ("provision.py", PROVISIONER_SCRIPT.as_bytes()),
+        ("plan.json", control.as_slice()),
+    ];
+    files.extend(
+        captured
+            .artifacts
+            .iter()
+            .map(|(name, data)| (name.as_str(), data.as_slice())),
+    );
+    if *cancel.borrow() {
+        return Err(LockError::Cancelled.into());
+    }
+    let record = registry.reserve()?;
+    let result = (|| {
+        registry.reserve_dependency_staging(record.id, &input_digest)?;
+        let snapshot = registry
+            .snapshots()
+            .create_owned_payload(
+                record.snapshot,
+                record.owner,
+                ProjectScope {
+                    id: ResourceId::new(),
+                    kind: ScopeKind::Fixture,
+                },
+                &files,
+            )?
+            .identity;
+        if *cancel.borrow() {
+            return Err(LockError::Cancelled.into());
+        }
+        registry.prepared(record.id)?;
+        let plan = Plan::new(record.id, snapshot.clone(), input_digest.clone())?;
+        let review = Review {
+            resource: record.id,
+            project: project.0,
+            manifest_sha256,
+            lock_sha256,
+            python: python.to_string(),
+            image: FIXTURE_IMAGE,
+            image_id: FIXTURE_IMAGE_ID,
+            platform,
+            roots,
+            artifacts,
+            expanded_bytes: inventory.values().map(|file| file.size).sum(),
+            input_digest,
+        };
+        Ok(Prepared {
+            review,
+            plan,
+            snapshot,
+            input: input.into(),
+            inventory,
+            approvals: Authorizations::default(),
+        })
+    })();
+    if result.is_err() {
+        docker.recover(registry, record.id).await?
+    }
+    result
+}

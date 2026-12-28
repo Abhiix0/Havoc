@@ -5,6 +5,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+flate2 = "1"
+crc32fast = "1"
 serde.workspace = true
 rusqlite = { version = "0.41", features = ["bundled"] }
 sha2 = "0.10"

@@ -9,6 +9,8 @@ use thiserror::Error;
 use crate::{project::ProjectRoot, safety::valid_digest, snapshot::open_file, source::hash};
 
 // The verifier is connected by the provisioning lifecycle, after input approval.
+#[cfg(windows)]
+mod archive;
 #[allow(dead_code)]
 pub(crate) mod bundle;
 
@@ -19,6 +21,12 @@ const MAX_BUNDLE: usize = 32 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq, Error)]
 pub enum LockError {
+    #[error(
+        "Unsupported or corrupt wheel. Use regular stored or deflated files with matching ZIP headers and complete metadata."
+    )]
+    Archive,
+    #[error("Dependency preparation cancelled.")]
+    Cancelled,
     #[error("Provide one root requirements.txt with unique exact numeric pins matching the lock.")]
     InvalidManifest,
     #[error("Provide a directory containing only havoc-wheels.lock.json and its named wheels.")]
@@ -53,9 +61,9 @@ struct LockDocument {
 #[serde(deny_unknown_fields)]
 pub struct WheelIdentity {
     name: String,
-    version: String,
-    filename: String,
-    sha256: String,
+    pub(crate) version: String,
+    pub(crate) filename: String,
+    pub(crate) sha256: String,
 }
 
 /// Validated lock metadata. Wheel archive contents and dependency closure are
@@ -64,7 +72,7 @@ pub struct WheelIdentity {
 pub struct OfflineWheelLock {
     manifest_sha256: String,
     lock_sha256: String,
-    wheels: BTreeMap<String, WheelIdentity>,
+    pub(crate) wheels: BTreeMap<String, WheelIdentity>,
 }
 
 const LOCK_NAME: &str = "havoc-wheels.lock.json";
@@ -72,9 +80,9 @@ const LOCK_NAME: &str = "havoc-wheels.lock.json";
 /// Identity preflight only. Archive inspection and approval are separate.
 #[derive(Debug)]
 pub struct CapturedInputs {
-    pub lock: OfflineWheelLock,
-    pub roots: BTreeMap<String, String>,
-    pub artifacts: BTreeMap<String, Vec<u8>>,
+    pub(crate) lock: OfflineWheelLock,
+    pub(crate) roots: BTreeMap<String, String>,
+    pub(crate) artifacts: BTreeMap<String, Vec<u8>>,
 }
 
 fn read_small(root: &ProjectRoot, name: &str) -> Result<Vec<u8>, crate::snapshot::SnapshotError> {

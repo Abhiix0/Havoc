@@ -226,7 +226,9 @@ impl SnapshotStore {
         scope: ProjectScope,
         files: &[(&str, &[u8])],
     ) -> Result<Snapshot, SnapshotError> {
-        let inventory = fixture_inventory(files)?;
+        let installer = matches!(files, [("provision.py", _), ("plan.json", _), wheels @ ..]
+            if (1..=64).contains(&wheels.len()) && wheels.iter().all(|(name,_)|name.ends_with(".whl")));
+        let inventory = payload_inventory(files, if installer { 66 } else { 4 })?;
         self.create(id, owner, scope, |payload| {
             for &(name, bytes) in files {
                 let mut file =
@@ -463,11 +465,13 @@ pub(crate) fn expected_payload(
     scope: ProjectScope,
     files: &[(&str, &[u8])],
 ) -> Result<SnapshotIdentity, SnapshotError> {
-    identity(id, scope, &fixture_inventory(files)?)
+    identity(id, scope, &payload_inventory(files, 4)?)
 }
 
-fn fixture_inventory(files: &[(&str, &[u8])]) -> Result<Inventory, SnapshotError> {
-    if !(1..=4).contains(&files.len()) {
+fn payload_inventory(files: &[(&str, &[u8])], limit: usize) -> Result<Inventory, SnapshotError> {
+    if !(1..=limit).contains(&files.len())
+        || files.iter().map(|(_, data)| data.len() as u64).sum::<u64>() > MAX_TOTAL
+    {
         return Err(SnapshotError::Limit);
     }
     let mut inventory = Inventory::default();

@@ -1310,6 +1310,8 @@ version = "0.1.0"
 dependencies = [
  "cap-fs-ext",
  "cap-std",
+ "crc32fast",
+ "flate2",
  "proptest",
  "rusqlite",
  "serde",
