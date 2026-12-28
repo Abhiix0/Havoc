@@ -62,6 +62,7 @@ fn main() -> ExitCode {
             isolation::mutations::authorize_mutation,
             isolation::mutations::start_mutation,
             isolation::mutations::cancel_mutation,
+            isolation::runtime_lab::runtime_compatibility,
             isolation::runtime_lab::list_runtime_fixtures,
             isolation::runtime_lab::runtime_status,
             isolation::runtime_lab::prepare_runtime,

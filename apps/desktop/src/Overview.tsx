@@ -95,6 +95,7 @@ export function Welcome({
   );
 }
 
+import { RuntimeSummary } from "./RuntimeApplication";
 export function Capabilities({ project }: { project: ProjectReport }) {
   const { intelligence: i } = project;
   const tests = i.candidates.filter((c) => c.kind === "test");
@@ -105,7 +106,7 @@ export function Capabilities({ project }: { project: ProjectReport }) {
         "Test candidates": tests.map((x) => x.name + " · " + x.confidence).join(", ") || "None detected",
         "Source inspection": "Read only · Python, JavaScript, TypeScript and TSX",
         "Imported execution": project.complete ? "Discover mutations for unittest or node:test in Analysis. Verify Python wheels in Test Candidates." : "Resolve inspection warnings first.",
-        "Runtime chaos": "HAVOC fixtures only",
+        "Runtime chaos": project.projectId?<RuntimeSummary projectId={project.projectId}/>:"Select a local project or use diagnostic fixtures",
       }}
     />
   );

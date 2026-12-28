@@ -144,6 +144,37 @@ impl Application {
     }
 }
 
+pub fn check_application(
+    registry: &Registry,
+    project: &ProjectRoot,
+    config: &Configuration,
+    runner: Option<crate::compatibility::Runner<'_>>,
+) -> Result<(), RuntimeError> {
+    if !config.valid() || project.project_id().as_ref() != Some(&config.project_id) {
+        return Err(RuntimeError::Configuration);
+    }
+    let deps = runner.and_then(|r| r.wheels);
+    crate::compatibility::application(project, &project.inspect(), &config.entry, deps.is_some())
+        .map_err(|reason| {
+        if reason.starts_with("Verify offline") {
+            RuntimeError::Dependencies
+        } else {
+            RuntimeError::Ineligible(reason)
+        }
+    })?;
+    if let Some((binding, folder)) = deps {
+        if binding.mapping.is_some() != (config.profile != Profile::Python) {
+            return Err(RuntimeError::Dependencies);
+        }
+        binding
+            .verify_inputs(registry, project, project, folder)
+            .map_err(|_| RuntimeError::Dependencies)?;
+        registry
+            .verify_dependency_image(&binding.identity, &config.profile.image())
+            .map_err(|_| RuntimeError::Dependencies)?;
+    }
+    Ok(())
+}
 pub(crate) fn prepare(
     registry: &Registry,
     id: ResourceId,

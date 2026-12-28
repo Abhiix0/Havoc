@@ -18,6 +18,7 @@ function cleanup(e: ExperimentEntry) {
 }
 function label(e: ExperimentEntry) {
   const s = e.plan.selection;
+  if(s.family==="runtimeFault" && s.application)return s.application.config.entry+" / "+words(s.fault);
   if (s.family === "sourceMutation" && s.node) return "node:test / " + s.node.files.join(", ");
   return (s.family === "runtimeFault" ? "Runtime fault" : "Source mutation") + " · " + s.fixture;
 }

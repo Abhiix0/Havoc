@@ -646,7 +646,8 @@ export function App() {
                   />
                 </div>
                 <div hidden={mode !== "Runtime Chaos"}>
-                  <RuntimeLab dock={{ ...dock, publish: publishRuntime }} />
+                  <RuntimeLab projectId={report?.projectId??undefined} projectName={report?.name}
+                    dependencies={()=>{choose("Test Candidates");go("Analysis");}} dock={{ ...dock, publish: publishRuntime }} />
                 </div>
               </div>
             </div>

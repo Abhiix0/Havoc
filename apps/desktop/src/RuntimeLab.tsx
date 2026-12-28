@@ -4,7 +4,7 @@ import {
   cancelRuntime,
   discardRuntime,
   listRuntimeFixtures,
-  prepareRuntime,
+  prepareRuntime, prepareApplication,
   runtimeStatus,
   startRuntime,
 } from "./ipc";
@@ -35,7 +35,16 @@ const recoveryNames = {
 };
 
 import { useRun, Review, type Dock } from "./Run";
-export function RuntimeLab({ dock = {} }: { dock?: Dock }) {
+import { ApplicationFields, ApplicationReview, useCompatibility } from "./RuntimeApplication";
+import type { ApplicationConfig } from "./runtimeContract";
+
+export function RuntimeLab({ dock = {},projectId,projectName,dependencies }: { dock?: Dock;projectId?:string;projectName?:string;dependencies?:()=>void }) {
+  const [selection,select]=useState<string>();
+  const [configuration,set]=useState<ApplicationConfig>();
+  const imported=!!projectId && projectId===selection;
+  const config=imported && configuration?.projectId===projectId?configuration:undefined;
+  const check=useCompatibility(imported?projectId:undefined,config);
+  useEffect(()=>{set(undefined);select(undefined);},[projectId]);
   const { view, result, busy, canPrepare, action, message, fail, again } = useRun(
     runtimeStatus,
     discardRuntime,
@@ -69,10 +78,12 @@ export function RuntimeLab({ dock = {} }: { dock?: Dock }) {
       {!plan && !result && (
         <>
           <h2>Configure · Runtime Chaos</h2>
-          <p>
-            HAVOC-owned application and dependency only. Imported runtime targets are unavailable. Linux
-            container · loopback only.
-          </p>
+          <label>Target mode <select disabled={locked} value={imported?"application":"fixture"}
+            onChange={e=>{select(e.target.value==="application"?projectId:undefined);set(undefined);}}>
+            <option value="fixture">Diagnostic fixture</option>
+            <option value="application" disabled={!projectId}>Imported application {projectName}</option>
+          </select></label>
+          {imported?<fieldset disabled={locked}><ApplicationFields projectId={projectId} config={config} set={set} check={check} dependencies={dependencies}/></fieldset>:<>
           <p>
             <label htmlFor="runtime-fixture">Application </label>
             <select
@@ -91,6 +102,7 @@ export function RuntimeLab({ dock = {} }: { dock?: Dock }) {
               ))}
             </select>
           </p>
+          </>}
           <p>
             <label htmlFor="runtime-fault">Fault </label>
             <select
@@ -117,8 +129,8 @@ export function RuntimeLab({ dock = {} }: { dock?: Dock }) {
           )}
           <button
             className="primary"
-            disabled={!canPrepare || !options}
-            onClick={() => void action("Preparing", () => prepareRuntime(fixture, fault))}
+            disabled={!canPrepare || !options || (imported && (!config || check.status?.state!=="ready" || !!check.error))}
+            onClick={() => void action("Preparing", () => imported && config ? prepareApplication(config,fault):prepareRuntime(fixture, fault))}
           >
             Prepare runtime plan
           </button>
@@ -127,6 +139,7 @@ export function RuntimeLab({ dock = {} }: { dock?: Dock }) {
       {plan && (
         <>
           <Review plan={plan} authorization={view.authorization} />
+          {plan.application && <ApplicationReview app={plan.application} name={projectName}/>}
           <dl className="facts">
             <div>
               <dt>Approved fault</dt>
@@ -217,6 +230,17 @@ export function Stage({
     <div>
       <h3>{heading}</h3>
       <p>{stage.verdict.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)}</p>
+      {stage.http && <>
+        <p>Readiness {stage.http.readyMs===null?"unconfirmed":stage.http.readyMs+" ms"} / {stage.http.reason}</p>
+        {stage.http.reason!=="complete" && <p className="attention">Incomplete observations. No fault attribution.</p>}
+        <ol>{stage.http.rows.map(r=><li key={r.index}>
+          {r.activationMs!==null?"Fault":stage.http?.rows.some(previous=>previous.index<r.index && previous.removedMs!==null)?"After removal":"Healthy"} /
+          {r.status===null?" No response":" HTTP "+r.status} / {r.kind} / {r.durationMs} ms /
+          {r.alive?" running":" exited"} / {r.dependency?"dependency observed":"dependency absent"}
+          {r.activationMs!==null && <> / activated +{r.activationMs} ms / {r.removedMs===null?"removal unknown":"removed +"+r.removedMs+" ms"}</>}
+        </li>)}</ol>
+      </>}
+      {!stage.timeline && !stage.http && <p>Request observations unavailable.</p>}
       {stage.timeline && (
         <p>
           {new Set(stage.timeline.requests.map((r) => r.index)).size} logical requests recorded ·{" "}
@@ -226,7 +250,7 @@ export function Stage({
       {stage.metrics && (
         <p>
           {stage.metrics.successful} successful / {stage.metrics.attempted} attempts, {stage.metrics.failures}{" "}
-          unsuccessful, {stage.metrics.retries} observed retries, {stage.metrics.totalRequestMs} ms summed
+          unsuccessful, {!stage.http && <>{stage.metrics.retries} observed retries, </>}{stage.metrics.totalRequestMs} ms summed
           request time.
         </p>
       )}

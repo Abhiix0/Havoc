@@ -79,3 +79,45 @@ test("does not start without approval and shows cancelled results without fabric
   expect(screen.getByText("Cleanup: Verified")).toBeTruthy();
   expect(screen.queryByText(/successful \/.*attempts/)).toBeNull();
 });
+
+test("requires a current application check and explicit approval", async()=>{
+  const user=userEvent.setup();
+  let ready=false;
+  bridge.mockImplementation(async(command,args)=>{
+    if(command==="list_runtime_fixtures")return {fixtures:["defensive","fragile"],faults:["latency"]};
+    if(command==="runtime_compatibility")return {projectId:digest,entries:[["server.py","python"]],
+      state:ready?"ready":"dependenciesRequired",reason:ready?"Ready for review":"Verify offline wheels"};
+    if(command==="prepare_runtime"){
+      const config=(args as {request:{application:unknown}}).request.application;
+      return {...prepared,plan:{...prepared.plan,fixture:"imported",application:{config,protocol:1,driverDigest:digest,dependencies:null}}};
+    }
+    return empty;
+  });
+  render(<RuntimeLab projectId={digest}/>);
+  await user.selectOptions(screen.getByLabelText("Target mode"),"application");
+  await screen.findByText("server.py / python");
+  await user.selectOptions(screen.getByLabelText("Entry point and runtime"),"server.py");
+  await screen.findByText("Verify offline wheels");
+  const prepare=screen.getByText("Prepare runtime plan");
+  expect(prepare).toHaveProperty("disabled",true);
+  ready=true;
+  await user.click(screen.getByText("Recheck prerequisites"));
+  await screen.findByText("Ready for review");
+  await user.click(prepare);
+  expect(await screen.findByText("Start runtime experiment")).toHaveProperty("disabled",true);
+  await user.click(screen.getByText("Request runtime approval"));
+  expect(await screen.findByText(/Approval declined/)).toBeTruthy();
+  expect(bridge.mock.calls.some(([command])=>command==="start_runtime")).toBe(false);
+});
+
+test("rejects readiness from a different project", async()=>{
+  const user=userEvent.setup();
+  bridge.mockImplementation(async command=>command==="list_runtime_fixtures"?
+    {fixtures:["defensive","fragile"],faults:["latency"]}:command==="runtime_compatibility"?
+    {projectId:"c".repeat(64),entries:[["wrong.py","python"]],state:"ready",reason:"stale"}:empty);
+  render(<RuntimeLab projectId={digest}/>);
+  await user.selectOptions(screen.getByLabelText("Target mode"),"application");
+  expect(await screen.findByText(/could not be verified/)).toBeTruthy();
+  expect(screen.queryByText(/wrong.py/)).toBeNull();
+  expect(screen.getByText("Prepare runtime plan")).toHaveProperty("disabled",true);
+});

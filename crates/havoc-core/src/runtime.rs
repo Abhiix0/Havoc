@@ -2,7 +2,7 @@
 
 #[path = "runtime_application.rs"]
 mod application;
-pub use application::{Application, Assertion, Configuration, Method, Profile};
+pub use application::{Application, Assertion, Configuration, Method, Profile, check_application};
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};

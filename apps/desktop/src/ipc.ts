@@ -1,7 +1,7 @@
 import { isDependencyView } from "./dependencyContract";
 import { isFixtureOptions, isLabSnapshot, type FixtureOption, type LabSnapshot, type Scenario } from "./executionContract";
 import { invoke } from "@tauri-apps/api/core";
-import { isRuntimeOptions, isRuntimeView, type Fault, type Fixture as RuntimeFixture, type RuntimeOptions, type RuntimeView } from "./runtimeContract";
+import { runtimeReadiness, type ApplicationConfig, isRuntimeOptions, isRuntimeView, type Fault, type Fixture as RuntimeFixture, type RuntimeOptions, type RuntimeView } from "./runtimeContract";
 import { isFixtureOptions as isMutationFixtureOptions, isMutationDiscovery, isMutationView, type Discovery, type DiscoveryScope, type Fixture, type FixtureOption as MutationFixtureOption, type MutationView } from "./mutationContract";
 import { isProjectReport, type ProjectReport } from "./projectContract";
 import { isExperimentDetail, isExperimentHistory, isRecoveryView } from "./experimentContract";
@@ -271,12 +271,18 @@ export async function listRuntimeFixtures(): Promise<RuntimeOptions> {
   return response;
 }
 
-async function readRuntime(command: string, request?: { id: string } | { fixture: RuntimeFixture; fault: Fault }): Promise<RuntimeView> {
+async function readRuntime(command: string, request?: { id: string } | { fixture: RuntimeFixture; fault: Fault } | {application:ApplicationConfig;fault:Fault}): Promise<RuntimeView> {
   const response = await invoke<unknown>(command, request ? { request } : undefined);
   if (!isRuntimeView(response)) throw new Error("Unexpected runtime response.");
   return response;
 }
 
+export async function runtimeCompatibility(projectId:string,application?:ApplicationConfig){
+  const value=await invoke<unknown>("runtime_compatibility",{projectId,application:application??null});
+  if(!runtimeReadiness(value)||value.projectId!==projectId)throw new Error("Unexpected runtime compatibility.");
+  return value;
+}
+export const prepareApplication=(application:ApplicationConfig,fault:Fault)=>readRuntime("prepare_runtime",{application,fault});
 export const runtimeStatus = () => readRuntime("runtime_status");
 export const prepareRuntime = (fixture: RuntimeFixture, fault: Fault) => readRuntime("prepare_runtime", { fixture, fault });
 export const authorizeRuntime = (id: string) => readRuntime("authorize_runtime", { id });

@@ -128,7 +128,7 @@ export function Settings({
               Sources: "Read-only inspection · 64 files · up to 128 KiB per file and 1 MiB total",
               Mutation:
                 "Up to six single-edit mutants. Imported execution requires trusted Python unittest with optional verified wheels or node:test with optional verified npm tarballs.",
-              Runtime: "Only HAVOC-owned fixtures and fixed schedules",
+              Runtime: "Owned fixtures or trusted HTTP entry points with one synthetic dependency and fixed schedules",
               Isolation:
                 "Pinned Linux images · read-only snapshots · external network disabled. Review CPU, memory, process, output and time limits on the plan.",
               Recovery: "Unverified cleanup blocks execution. Reconcile owned resources in Recovery.",
@@ -140,7 +140,7 @@ export function Settings({
         <Panel title="Local environment">
           {environment}
           <p>
-            Mutation fixtures · Python, JavaScript and TypeScript. Imported runs · Python unittest. Runtime
+            Mutation fixtures · Python, JavaScript and TypeScript. Imported runs use unittest or node:test. Runtime
             fixtures · Defensive and Fragile.
           </p>
           <button disabled={disabled} onClick={check}>

@@ -39,6 +39,7 @@ fn main() {
             "authorize_mutation",
             "start_mutation",
             "cancel_mutation",
+            "runtime_compatibility",
             "list_runtime_fixtures",
             "runtime_status",
             "prepare_runtime",

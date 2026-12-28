@@ -1,5 +1,5 @@
 import { array, boolean, nullable, oneOf, record, text, type Check } from "./ipcValidation";
-import { faults, fixtures, schedule, stage } from "./runtimeContract";
+import { faults, target, validApplication, type Application, schedule, stage } from "./runtimeContract";
 import { diff, hasValidBinding, nodeBinding, type NodeTests, type WheelBinding } from "./mutationContract";
 
 const uint: Check<number> = (value): value is number =>
@@ -18,9 +18,12 @@ const sourceBase = record({ family: oneOf("sourceMutation"), fixture: oneOf("pyt
 type SourceSelection = (typeof sourceBase extends Check<infer T> ? T : never) & { wheels?:WheelBinding;node?:NodeTests };
 const sourceSelection: Check<SourceSelection> = (value): value is SourceSelection =>
   sourceBase(value) && hasValidBinding(value) && nodeBinding(value) && (!value.node || value.fixture==="javaScript") && (!value.wheels || (value.wheels.adapter==="node-test-v1" ? !!value.node : value.fixture==="python"));
+const runtimeBase=record({family:oneOf("runtimeFault"),fixture:target,fault:oneOf(...faults)});
+type RuntimeSelection=(typeof runtimeBase extends Check<infer V>?V:never)&{application?:Application};
+const runtimeSelection:Check<RuntimeSelection>=(v):v is RuntimeSelection=>runtimeBase(v)&&validApplication(v);
 export const selection = either(
   sourceSelection,
-  record({ family: oneOf("runtimeFault"), fixture: oneOf(...fixtures), fault: oneOf(...faults) }),
+  runtimeSelection,
 );
 const mutationVerdict = oneOf("passed", "testFailed", "killed", "survived", "invalid",
   "timedOut", "cancelled", "inconclusive", "notRun");

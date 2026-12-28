@@ -110,7 +110,7 @@ function EvidenceItem({ item }: { item: RecordItem }) {
             </p>
           )}
           <Stage heading={item.stage === 0 ? "Baseline" : "Fault observation"} stage={e.observation} />
-          {!e.observation.timeline && (
+          {!e.observation.timeline && !e.observation.http && (
             <p>No request sequence recorded. Only recorded aggregate metrics are shown where available.</p>
           )}
           <Facts
@@ -313,6 +313,7 @@ export function InvestigationReport({
         <>
           <code>{report.experimentId}</code>
           <p>
+            {report.selection.family==="runtimeFault" && report.selection.application && <code>{report.selection.application.config.entry} </code>}
             {words(report.selection.family)} · {report.selection.fixture}{" "}
             {report.selection.family === "runtimeFault" && faultNames[report.selection.fault]} · Rule set v
             {report.ruleSetVersion}
