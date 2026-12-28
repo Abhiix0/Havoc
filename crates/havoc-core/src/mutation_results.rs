@@ -119,7 +119,10 @@ pub(crate) fn classify_workload(
     let Step::Executed { result, .. } = step else {
         return observation;
     };
-    if matches!(observation.verdict, Verdict::TimedOut | Verdict::Cancelled) {
+    if !result.cleanup_verified
+        || result.error.is_some()
+        || matches!(observation.verdict, Verdict::TimedOut | Verdict::Cancelled)
+    {
         return observation;
     }
     observation.evidence = None;
@@ -341,6 +344,17 @@ mod tests {
         let mut result = run(Outcome::Passed, 0, "HAVOC:passed");
         result.cleanup_verified = false;
         assert_eq!(interpret(&result, false).0, Verdict::Inconclusive);
+        let imported = classify_workload(
+            &Step::Executed {
+                result,
+                duration_ms: 2,
+            },
+            None,
+            Some(crate::unittest::Adapter::Unittest),
+            None,
+        );
+        assert_eq!(imported.verdict, Verdict::Inconclusive);
+        assert_eq!(imported.reason, "Isolation cleanup could not be verified.");
         assert_eq!(classify(&Step::NotRun, false).verdict, Verdict::NotRun);
         assert_eq!(
             interpret(&run(Outcome::TimedOut, 99, ""), false).0,

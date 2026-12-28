@@ -47,7 +47,13 @@ async fn real_runtime_faults_activate_and_clean_up() {
         if !report.cleanup_verified {
             panic!("{fault:?}: cleanup could not be verified; durable recovery records retained");
         }
-        let payload = serde_json::to_value(report.fault.timeline.as_ref().unwrap()).unwrap();
+        let timeline = report.fault.timeline.as_ref().unwrap_or_else(|| {
+            panic!(
+                "{fault:?} produced no fault timeline. Baseline {:?}, fault {:?}",
+                report.baseline, report.fault
+            )
+        });
+        let payload = serde_json::to_value(timeline).unwrap();
         let applied: Vec<_> = payload["faults"]
             .as_array()
             .unwrap()

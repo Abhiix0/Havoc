@@ -77,7 +77,10 @@ function EvidenceItem({ item }: { item: RecordItem }) {
             }}
           />
           {e.unittest ? (
-            <Panel title={"Unittest · " + e.unittest.status}>
+            <Panel title={(e.unittest.adapter === "nodeTestV1" ? "node:test" : "Unittest") + " \u00b7 " + e.unittest.status}>
+              {e.unittest.wheels && <p style={{overflowWrap:"anywhere"}}>
+                Runtime {e.unittest.wheels.version} / payload {e.unittest.wheels.identity.payloadDigest}
+              </p>}
               <p>
                 {e.unittest.discovered.length} discovered · {e.unittest.executed.length} executed
               </p>
@@ -92,7 +95,7 @@ function EvidenceItem({ item }: { item: RecordItem }) {
               </details>
             </Panel>
           ) : (
-            <small>No unittest identities recorded for this fixture or legacy observation.</small>
+            <small>No test identities recorded for this fixture or legacy observation.</small>
           )}
           {e.verdict === "survived" && (
             <p>A surviving mutation concerns test detection. It does not establish an application defect.</p>

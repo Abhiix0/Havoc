@@ -23,12 +23,13 @@ from wheel_inspector import (
 INFO = "example-1.0.dist-info"
 
 
-def fixture(extra=(), tag="py3-none-any", corrupt_record=False, requires_child=True):
+def fixture(extra=(), tag="py3-none-any", corrupt_record=False, requires_child=True,
+            module=b"raise RuntimeError('must never execute')"):
     metadata = b"Metadata-Version: 2.1\nName: example\nVersion: 1.0\nRequires-Python: >=3.10\n"
     if requires_child:
         metadata += b"Requires-Dist: child (==1.0)\n"
     entries = [
-        ("example/__init__.py", b"raise RuntimeError('must never execute')"),
+        ("example/__init__.py", module),
         (f"{INFO}/METADATA", metadata),
         (f"{INFO}/WHEEL", f"Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: {tag}\n".encode()),
         *extra,

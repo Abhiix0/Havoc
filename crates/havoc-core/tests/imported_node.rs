@@ -27,6 +27,7 @@ async fn imported_node_js_and_ts() {
         let test = source.path().join(format!("subject.test.{ext}"));
         std::fs::write(&path, &subject).unwrap();
         std::fs::write(&test, &tests).unwrap();
+        let before = inventory::inventory(source.path());
         let project = ProjectRoot::open(source.path()).unwrap();
         let ids = mutation::discover(&project)
             .candidates
@@ -51,6 +52,7 @@ async fn imported_node_js_and_ts() {
             .await
             .unwrap();
         assert!(report.cleanup_verified && registry.pending().unwrap().is_empty());
+        assert_eq!(inventory::inventory(source.path()), before);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), subject);
         assert_eq!(std::fs::read_to_string(&test).unwrap(), tests);
         drop(registry);
@@ -83,3 +85,6 @@ async fn imported_node_js_and_ts() {
         );
     }
 }
+
+#[path = "support/inventory.rs"]
+mod inventory;

@@ -74,48 +74,45 @@ The annotated local migration tag `legacy-v1` identifies the original browser ex
 
 [MIT](LICENSE).
 
-### Offline Python provisioning
+## Imported project acceptance
 
-From the checkout root, run this PowerShell example with a fresh output directory.
-It creates sibling project and artifact directories using the inspector test fixture.
-The synthetic package raises on import to catch accidental execution. Use it only
-for artifact validation. Start Docker Desktop with the pinned Linux Python
-image already present. No command in this example downloads packages.
+Start Docker Desktop with the pinned Linux images already present. From the
+checkout root, generate disposable projects in a fresh temporary directory.
+Review the source and artifacts before granting any approval. No third-party
+packages are needed for these examples.
 
 ```powershell
-@"
-import hashlib, io, json, pathlib, runpy, zipfile
-base = pathlib.Path("havoc-wheel-example")
-base.mkdir()
-project, folder = base / "project", base / "artifacts"
-project.mkdir()
-folder.mkdir()
-manifest = b"example==1.0\n"
-(project / "requirements.txt").write_bytes(manifest)
-fixture = runpy.run_path("crates/havoc-core/tests/wheel_inspector_test.py")["fixture"]
-buffer = io.BytesIO()
-with zipfile.ZipFile(io.BytesIO(fixture(requires_child=False))) as source:
-    with zipfile.ZipFile(buffer, "w") as output:
-        for name in sorted(source.namelist()):
-            member = zipfile.ZipInfo(name)
-            member.create_system = 3
-            output.writestr(member, source.read(name))
-wheel = buffer.getvalue()
-filename = "example-1.0-py3-none-any.whl"
-(folder / filename).write_bytes(wheel)
-lock = {"schema": 1, "manifest_sha256": hashlib.sha256(manifest).hexdigest(),
-        "wheels": [{"name": "example", "version": "1.0", "filename": filename,
-                    "sha256": hashlib.sha256(wheel).hexdigest()}]}
-(folder / "havoc-wheels.lock.json").write_text(json.dumps(lock), encoding="utf-8")
-"@ | python.exe -I -B -
+$examples = python.exe -I -B fixtures/compatibility/create.py
+Write-Output $examples
+npm.cmd run tauri --prefix apps/desktop -- dev
 ```
+
+| Project folder | Runner | Offline artifact folder | Supported source |
+| --- | --- | --- | --- |
+| `fixtures/unittest-project` in this checkout | unittest | None | Python |
+| `python` under the printed path | unittest | `wheels` | Python |
+| `js` or `ts` | node:test | None | js, mjs, cjs, erasable ts, mts, cts |
+| `npm` | node:test | `tarballs` | Same Node subset |
+
+Open one project folder. For a dependency-backed case, complete the matching
+setup below first. In Analysis select Mutations, scope to the subject file
+and discover edits. Check the selected runner. Choose the comparison and
+addition edits. Configure Source Mutation, use root discovery for Python,
+review the test files and dependency identity, decline once and prepare
+again. Authorize the fresh plan and explicitly Start. For the generated
+projects expect a passing boundary test, a killed comparison, a surviving
+addition and 1/2 detected. Check stage evidence, cleanup and Findings.
+Restart, reopen the same folder and check History. Reselect the same
+artifact directory to verify the cached payload before repeating.
+
+### Offline Python provisioning
 
 Use one exact numeric pin per line in root `requirements.txt`. Blank lines
 and full-line comments are allowed. Keep only the lock and named wheels
 in the artifact directory. Hashes identify bytes and cannot establish trust.
 
-Open `havoc-wheel-example/project` in the desktop. In **Analysis > Test Candidates**,
-choose the sibling `artifacts` folder. Check the Python version, wheel hashes,
+Open the generated `python` folder in the desktop. In **Analysis > Test Candidates**,
+choose the sibling `wheels` folder. Check the Python version, wheel hashes,
 input digest and quota. Reject the native dialog once and prepare again.
 Authorize the new plan, then select **Provision** within the displayed lifetime.
 Authorization alone starts no workload. After publication, select the folder
@@ -136,7 +133,7 @@ review the matching input and payload hashes, authorize the experiment
 separately and select Start. The isolated runner adds /workspace first and
 appends /dependencies after the standard library. Project code shares the
 interpreter and can affect instrumentation. Treat findings as development
-observations. The synthetic example above deliberately fails on import.
+observations.
 
 ### Offline npm provisioning
 

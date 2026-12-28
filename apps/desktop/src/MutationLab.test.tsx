@@ -5,6 +5,7 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { Analysis } from "./Analysis";
+import { isMutationDiscovery } from "./mutationContract";
 import { MutationLab } from "./MutationLab";
 import type { Mutation, MutationView, Observation } from "./mutationContract";
 
@@ -244,4 +245,14 @@ test("a cancellation during bounded fixture preparation discards the returning p
   await act(async () => finish(prepared));
   expect(bridge).toHaveBeenCalledWith("discard_mutation", { request: { id } });
   expect(screen.queryByText("Request mutation approval")).toBeNull();
+});
+
+test("runner readiness is bounded and rejects unknown actions", () => {
+  const profile = {runner:"node:test", state:"needsArtifacts", action:"dependencies",
+    reason:"Verify local packages.", extensions:"js ts", evidence:["package-lock.json"]};
+  const accepts = (patch: object) => isMutationDiscovery({...discovery,runner:"nodeTest",profiles:[{...profile,...patch}]});
+  expect(accepts({})).toBe(true);
+  expect(accepts({state:"running"})).toBe(false);
+  expect(accepts({action:"start"})).toBe(false);
+  expect(accepts({evidence:Array(7).fill("package.json")})).toBe(false);
 });

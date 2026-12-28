@@ -70,9 +70,9 @@ const mutationStageBase = record({ family: oneOf("sourceMutation"), diff: nullab
   assertion: nullable(text), durationMs: nullable(uint), exitCode: nullable(integer),
   cleanupVerified: nullable(boolean), completeness });
 type MutationStage = (typeof mutationStageBase extends Check<infer T> ? T : never) &
-  { unittest?: typeof unittestEvidence extends Check<infer T> ? T : never };
+  { unittest?: (typeof unittestEvidence extends Check<infer T> ? T : never) & {adapter?:"nodeTestV1"; wheels?:WheelBinding} };
 const mutationStage: Check<MutationStage> = (value): value is MutationStage =>
-  mutationStageBase(value) && (!("unittest" in value) || ((nodeEvidence(value.unittest) && hasValidBinding(value.unittest)) || (unittestEvidence(value.unittest) && !("adapter" in value.unittest) && hasValidBinding(value.unittest))));
+  mutationStageBase(value) && (!("unittest" in value) || ((nodeEvidence(value.unittest) && hasValidBinding(value.unittest) && (!value.unittest.wheels || value.unittest.wheels.adapter==="node-test-v1")) || (unittestEvidence(value.unittest) && !("adapter" in value.unittest) && hasValidBinding(value.unittest) && value.unittest.wheels?.adapter!=="node-test-v1")));
 const stageEvidence = either(
   mutationStage,
   record({ family: oneOf("runtimeFault"), approvedFault: nullable(schedule),

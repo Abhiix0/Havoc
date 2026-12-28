@@ -37,3 +37,30 @@ Failure Intelligence reads durable experiment observations through a transport-i
 Trusted local Python projects use the same mutation adapter and coordinator as built-in fixtures. The approved workload selects one fixed unittest discovery directory. Mutants are derived from one verified baseline snapshot during preparation. Comparable test identities and outcomes support the mutation verdict and are recorded with the existing stage evidence.
 
 The fixture coordinator in `havoc-core` shares an active-run reservation across mutation and runtime experiments. Tauri owns native confirmation and delegates exact-plan approval consumption to the core. A durable lifecycle intent precedes fixture preparation. The adapters commit baseline and experiment transitions before starting the associated workloads, and record typed observations before admitting the next stage. The registry remains authoritative for cleanup. Restart marks unfinished experiments interrupted, and verified reconciliation appends a cleanup transition without changing the previous observations.
+
+## Imported source experiments
+
+Rust derives readiness profiles during scoped discovery. Preview coverage
+is independent of selectable mutation IDs. The desktop can request a
+runner preference. Preparation repeats compatibility checks on the
+immutable baseline. Node uses a fixed isolated test harness with an explicit
+file list and Python uses fixed unittest discovery. Each stage runs in a
+fresh container. Comparable outcomes require matching test identities,
+adapter and dependency context. Legacy evidence without an adapter retains
+its unittest meaning.
+
+The native artifact picker grants a separate directory capability.
+`dependency_lock` verifies the local closure and derives a bounded inventory.
+`isolation::offline_python` handles both wheel and npm profiles. Approval
+covers the project, manifest, lock, artifacts, installer, inventory and
+pinned runtime. The coordinator reserves ownership before provisioning.
+Only a cleaned, published and rehashed payload with a production binding
+can be selected. Legacy opaque cache records remain ineligible. Restart
+requires reselecting the matching folder. Removing a verified idle payload
+uses registry ownership and recovery. Experiment authorization is separate.
+
+Python mounts the payload at `/dependencies`. Node receives a nested
+read-only mount at `/workspace/node_modules` on a mount point created in
+the owned snapshot. The approved project directory is never the mount
+point. The runner and project tests share an interpreter in the container,
+so evidence assumes trusted code. No imported runtime target is enabled.

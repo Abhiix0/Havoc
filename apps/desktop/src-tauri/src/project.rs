@@ -252,7 +252,9 @@ pub async fn discover_project_mutations(
             .candidates
             .iter()
             .filter(|candidate| {
-                restriction.is_none()
+                engine
+                    && !recovery
+                    && restriction.is_none()
                     && if node {
                         havoc_core::node_test::NodeTests::supports(
                             &candidate.path,

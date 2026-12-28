@@ -87,7 +87,7 @@ async fn active_imported_cancellation_and_restart_keep_owned_resources_recoverab
             if !interrupt {
                 cancel.send_replace(true);
                 let report = pending.await.unwrap();
-                assert_eq!(report.baseline.verdict, Verdict::Cancelled);
+                assert_eq!(report.baseline.verdict, Verdict::Cancelled, "{report:?}");
                 assert!(report.cleanup_verified);
             }
         }
@@ -421,6 +421,7 @@ class TestBoundary(unittest.TestCase):
     std::fs::write(source.path().join("requirements.txt"), manifest).unwrap();
     std::fs::write(source.path().join("subject.py"), SUBJECT).unwrap();
     std::fs::write(source.path().join("test_subject.py"), tests).unwrap();
+    let before = inventory::inventory(source.path());
     let project = ProjectRoot::open(source.path()).unwrap();
     let folder = ProjectRoot::open(artifacts.path()).unwrap();
     let store = support::TestStore::new();
@@ -445,82 +446,99 @@ class TestBoundary(unittest.TestCase):
         "{result:?}"
     );
     assert!(result.cleanup_verified);
-    let Preparation::Ready(ready) =
-        offline_python::prepare(&docker, &registry, &project, &folder, &requests)
-            .await
-            .unwrap()
-    else {
-        panic!("expected verified payload")
-    };
-    let selected = mutation::discover(&project)
-        .candidates
-        .into_iter()
-        .map(|m| m.id)
-        .collect::<Vec<_>>();
-    let plan = Coordinator::prepare_imported_mutation(
-        &registry,
-        &project,
-        ready.runner(Discovery::ProjectRoot, &folder),
-        &selected,
-    )
-    .unwrap();
-    let auth = MutationAuthorizations::default();
-    let coordinator = Coordinator::default();
-    assert!(coordinator.admit_mutation(&auth, &plan).is_err());
-    auth.record_native_approval(&plan).unwrap();
-    let approved = coordinator.admit_mutation(&auth, &plan).unwrap();
-    let (progress, _) = watch::channel(Progress::default());
-    let report = approved
-        .execute(&docker, &registry, requests, progress)
-        .await
-        .unwrap();
-    assert_eq!(report.baseline.verdict, Verdict::Passed, "{report:?}");
-    assert_eq!(
-        report.mutants[0].observation.verdict,
-        Verdict::Killed,
-        "{report:?}"
-    );
-    assert_eq!(
-        report.mutants[1].observation.verdict,
-        Verdict::Survived,
-        "{report:?}"
-    );
-    assert_eq!(report.score.percent, Some(50.0));
-    assert!(report.cleanup_verified && registry.pending().unwrap().is_empty());
-    assert_eq!(
-        std::fs::read_to_string(source.path().join("subject.py")).unwrap(),
-        SUBJECT
-    );
-    assert_eq!(
-        std::fs::read_to_string(source.path().join("test_subject.py")).unwrap(),
-        tests
-    );
     drop(registry);
-    let registry = Registry::open(store.path()).unwrap();
-    let detail = registry.experiment_evidence(report.id).unwrap().unwrap();
-    let rows = serde_json::to_value(&detail).unwrap();
-    println!(
-        "experiment {} input {} payload {}",
-        report.id,
-        ready.review().input_digest,
-        ready.payload_digest()
-    );
-    for index in 0..3 {
-        let row = &rows["observations"][index];
-        println!("stage {index} {}", row["evidenceId"]);
+    let mut previous = None;
+    for attempt in 1..=2 {
+        let registry = Registry::open(store.path()).unwrap();
+        let Preparation::Ready(ready) =
+            offline_python::prepare(&docker, &registry, &project, &folder, &requests)
+                .await
+                .unwrap()
+        else {
+            panic!("expected verified payload")
+        };
+        let identity = (
+            ready.review().input_digest.clone(),
+            ready.payload_digest().to_owned(),
+        );
+        if let Some(last) = previous.replace(identity.clone()) {
+            assert_eq!(last, identity);
+        }
+        println!("restart pass {attempt}");
+        let selected = mutation::discover(&project)
+            .candidates
+            .into_iter()
+            .map(|m| m.id)
+            .collect::<Vec<_>>();
+        let plan = Coordinator::prepare_imported_mutation(
+            &registry,
+            &project,
+            ready.runner(Discovery::ProjectRoot, &folder),
+            &selected,
+        )
+        .unwrap();
+        let auth = MutationAuthorizations::default();
+        let coordinator = Coordinator::default();
+        assert!(coordinator.admit_mutation(&auth, &plan).is_err());
+        auth.record_native_approval(&plan).unwrap();
+        let approved = coordinator.admit_mutation(&auth, &plan).unwrap();
+        let (progress, _) = watch::channel(Progress::default());
+        let report = approved
+            .execute(&docker, &registry, requests.clone(), progress)
+            .await
+            .unwrap();
+        assert_eq!(report.baseline.verdict, Verdict::Passed, "{report:?}");
         assert_eq!(
-            row["evidence"]["unittest"]["wheels"]["identity"]["payloadDigest"],
+            report.mutants[0].observation.verdict,
+            Verdict::Killed,
+            "{report:?}"
+        );
+        assert_eq!(
+            report.mutants[1].observation.verdict,
+            Verdict::Survived,
+            "{report:?}"
+        );
+        assert_eq!(report.score.percent, Some(50.0));
+        assert!(report.cleanup_verified && registry.pending().unwrap().is_empty());
+        assert_eq!(
+            std::fs::read_to_string(source.path().join("subject.py")).unwrap(),
+            SUBJECT
+        );
+        assert_eq!(
+            std::fs::read_to_string(source.path().join("test_subject.py")).unwrap(),
+            tests
+        );
+        drop(registry);
+        let registry = Registry::open(store.path()).unwrap();
+        let detail = registry.experiment_evidence(report.id).unwrap().unwrap();
+        let rows = serde_json::to_value(&detail).unwrap();
+        println!(
+            "experiment {} input {} payload {}",
+            report.id,
+            ready.review().input_digest,
             ready.payload_digest()
         );
+        for index in 0..3 {
+            let row = &rows["observations"][index];
+            println!("stage {index} {}", row["evidenceId"]);
+            assert_eq!(
+                row["evidence"]["unittest"]["wheels"]["identity"]["payloadDigest"],
+                ready.payload_digest()
+            );
+        }
+        let findings = registry
+            .investigation_report(report.id)
+            .unwrap()
+            .unwrap()
+            .findings;
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.rule == havoc_core::intelligence::Rule::DetectedMutation)
+        );
+        assert_eq!(inventory::inventory(source.path()), before);
     }
-    let findings = registry
-        .investigation_report(report.id)
-        .unwrap()
-        .unwrap()
-        .findings;
-    assert!(
-        findings
-            .iter()
-            .any(|f| f.rule == havoc_core::intelligence::Rule::DetectedMutation)
-    );
 }
+
+#[path = "support/inventory.rs"]
+mod inventory;

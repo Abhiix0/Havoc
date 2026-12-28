@@ -32,8 +32,10 @@ test("native authorization does not invoke start until Provision is selected",as
     if(command==="authorize_dependencies") stage="authorized";
     return undefined;
   });
-  render(<Dependencies projectId={projectId} locked={false}/>);
+  const invalidate=vi.fn();
+  render(<Dependencies projectId={projectId} locked={false} invalidate={invalidate}/>);
   fireEvent.click(await screen.findByText("Authorize dependencies"));
+  expect(invalidate).toHaveBeenCalledOnce();
   const button=await screen.findByText("Provision");
   expect(bridge).not.toHaveBeenCalledWith("start_dependencies",expect.anything());
   fireEvent.click(button);
