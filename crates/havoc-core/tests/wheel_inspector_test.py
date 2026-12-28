@@ -87,6 +87,26 @@ class WheelInspectorTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "bundle exceeds"):
             inventory.reserve("package/extra", 1)
 
+    def test_static_markers_are_evaluated_for_the_verified_target(self):
+        def verify(edge):
+            return verify_dependency_closure(["parent==1"], {
+                "parent": ("1", {"requires_dist": [edge], "requires_python": None})
+            }, "3.12.16")
+        for inactive in ["extra == 'testing'", "sys_platform == 'win32'",
+                         'python_version < "3.11"', "python_full_version >= '3.12.17'"]:
+            verify("child>=1; " + inactive)
+        for active in ["os_name == 'posix'", "extra != 'doc'", "python_version == '3.12'",
+                       "python_full_version > '3.12.15'", "platform_machine == 'x86_64'",
+                       "implementation_name == 'cpython' and platform_system == 'Linux'"]:
+            with self.subTest(active=active), self.assertRaisesRegex(ValueError, "missing for dependency child"):
+                verify("child; " + active)
+        for invalid in ["unknown == 'test'", "__import__('os')", "extra == 'doc' and bad == 'x'",
+                        "python_version < '3.12rc1'", "os_name <= 'posix'", "", "extra == 'x' or True"]:
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                verify("child; " + invalid)
+        with self.assertRaises(ValueError):
+            verify("child @ https://invalid; extra == 'doc'")
+
     def test_bundle_requires_transitive_dependencies(self):
         with self.assertRaisesRegex(ValueError, "missing for dependency child"):
             inspect_bundle([("example", "1.0", fixture())], ["example==1.0"], "3.14.0")

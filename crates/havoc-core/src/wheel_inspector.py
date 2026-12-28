@@ -291,19 +291,60 @@ def _satisfies(version, comparisons):
     return all(operators[operator](version, target) for operator, target in comparisons)
 
 
-def _requirement(text):
-    if len(text) > 256 or any(char in text for char in "[];@/\\"):
-        raise ValueError("Extras, environment markers and direct wheel requirements are unsupported")
-    match = PACKAGE_NAME.match(text.strip())
+# The installer independently checks CPython, Linux, architecture and exact
+# interpreter version before this graph is evaluated. No host environment data.
+_MARKER = re.compile(
+    r"""([a-z_]+)\s*(==|!=|>=|<=|>|<)\s*(['"])([A-Za-z0-9_.-]{0,64})\3"""
+)
+
+
+def _active_marker(expression, runtime):
+    values = {
+        "extra": "", "sys_platform": "linux", "os_name": "posix",
+        "platform_system": "Linux", "platform_machine": "x86_64",
+        "implementation_name": "cpython", "platform_python_implementation": "CPython",
+    }
+    terms = re.split(r"\s+and\s+", expression.strip())
+    if len(terms) > 8:
+        raise ValueError("Too many marker conditions")
+    active = True
+    for term in terms:
+        match = _MARKER.fullmatch(term)
+        if not match:
+            raise ValueError("Unsupported environment marker expression")
+        key, op, _, target = match.groups()
+        if key in ("python_version", "python_full_version"):
+            version = runtime if key == "python_full_version" else runtime[:2] + (0,) * 6
+            matched = _satisfies(version, [(op, _version(target))])
+        elif key in values and op in ("==", "!="):
+            matched = (values[key] == target) == (op == "==")
+        else:
+            raise ValueError("Unsupported environment marker comparison")
+        # Validate every term, including those following a false condition.
+        active = active and matched
+    return active
+
+
+def _requirement(text, runtime=None):
+    if len(text) > 256 or any(char in text for char in "[]@/\\"):
+        raise ValueError("Extras and direct wheel requirements are unsupported")
+    requirement, separator, marker = text.partition(";")
+    match = PACKAGE_NAME.match(requirement.strip())
     if not match:
         raise ValueError("Invalid wheel requirement name")
     name = re.sub(r"[-_.]+", "-", match[0]).lower()
     tail = match.string[match.end():].strip()
-    return name, _constraints(tail) if tail else []
+    constraints = _constraints(tail) if tail else []
+    if separator:
+        if runtime is None:
+            raise ValueError("Root pins cannot contain markers")
+        if not _active_marker(marker, runtime):
+            return None
+    return name, constraints
 
 
 def verify_dependency_closure(roots, wheel_metadata, python_version):
-    """Validate a pinned graph in the supported numeric-version, marker-free subset.
+    """Validate a pinned graph in the supported numeric-version, static marker subset.
 
     roots are exact requirements supplied by the manifest parser. The wheel
     metadata mapping contains name -> (locked version, inspect_wheel result).
@@ -340,6 +381,9 @@ def verify_dependency_closure(roots, wheel_metadata, python_version):
         requirements = metadata["requires_dist"]
         if len(requirements) > 64:
             raise ValueError("Wheel declares too many dependencies")
-        todo.extend(_requirement(requirement) for requirement in requirements)
+        for requirement in requirements:
+            edge = _requirement(requirement, runtime)
+            if edge is not None:
+                todo.append(edge)
     if reached != wheel_metadata.keys():
         raise ValueError("The offline lock includes unused artifacts")

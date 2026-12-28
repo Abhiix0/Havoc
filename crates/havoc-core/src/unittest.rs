@@ -68,9 +68,31 @@ pub enum TestOutcome {
     UnexpectedSuccess,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Adapter {
+    #[default]
+    Unittest,
+    PytestV1,
+}
+
+impl Adapter {
+    fn legacy(&self) -> bool {
+        *self == Self::Unittest
+    }
+    fn valid(self, id: &str) -> bool {
+        match self {
+            Self::Unittest => valid_id(id),
+            Self::PytestV1 => crate::pytest::valid_id(id),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Evidence {
+    #[serde(default, skip_serializing_if = "Adapter::legacy")]
+    pub adapter: Adapter,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wheels: Option<Box<crate::compatibility::WheelBinding>>,
     pub status: Status,
@@ -101,14 +123,22 @@ pub fn parse(result: &FixtureResult) -> Option<Evidence> {
 }
 
 fn parse_frame(output: &str) -> Option<Evidence> {
+    parse_adapter(output, Adapter::Unittest, PREFIX)
+}
+
+pub(crate) fn parse_adapter(output: &str, adapter: Adapter, prefix: &str) -> Option<Evidence> {
     if output.len() > MAX_EVIDENCE {
         return None;
     }
-    let frame = output.strip_suffix('\n')?.strip_prefix(PREFIX)?;
+    let frame = output.strip_suffix('\n')?.strip_prefix(prefix)?;
     if frame.contains(['\r', '\n']) {
         return None;
     }
-    let evidence: Evidence = serde_json::from_str(frame).ok()?;
+    let mut evidence: Evidence = serde_json::from_str(frame).ok()?;
+    if evidence.adapter != Adapter::Unittest {
+        return None;
+    }
+    evidence.adapter = adapter;
     if evidence.wheels.is_some()
         || !evidence.consistent()
         || (evidence.status == Status::Complete && !evidence.complete())
@@ -134,7 +164,7 @@ impl Evidence {
     fn consistent(&self) -> bool {
         self.discovered.len() <= MAX_TESTS
             && self.executed.len() <= self.discovered.len()
-            && self.discovered.iter().all(|id| valid_id(id))
+            && self.discovered.iter().all(|id| self.adapter.valid(id))
             && self.discovered.windows(2).all(|pair| pair[0] < pair[1])
             && self.executed.windows(2).all(|pair| pair[0].0 < pair[1].0)
             && self
@@ -165,7 +195,8 @@ impl Evidence {
     }
 
     pub fn compare(&self, mutant: &Self) -> Verdict {
-        if self.wheels != mutant.wheels
+        if self.adapter != mutant.adapter
+            || self.wheels != mutant.wheels
             || !self.baseline_passed()
             || !mutant.complete()
             || self.discovered != mutant.discovered

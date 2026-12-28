@@ -7,6 +7,7 @@ pub mod execution;
 pub mod experiment;
 pub mod intelligence;
 pub mod project;
+mod pytest;
 
 use serde::Serialize;
 
