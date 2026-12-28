@@ -38,6 +38,10 @@ impl ImportedConfiguration {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Error)]
 #[serde(rename_all = "camelCase")]
 pub enum ImportRestriction {
+    #[error(
+        "The selected project, requirements, lock or verified wheel payload changed. Prepare dependencies again."
+    )]
+    StaleDependencies,
     #[error("Project inspection is incomplete. HAVOC cannot validate all execution prerequisites.")]
     IncompleteInspection,
     #[error(
@@ -55,6 +59,10 @@ pub enum ImportRestriction {
 pub fn imported_eligibility(
     report: &crate::project::ProjectReport,
 ) -> Result<(), ImportRestriction> {
+    eligible(report, false)
+}
+
+fn eligible(report: &ProjectReport, wheels: bool) -> Result<(), ImportRestriction> {
     use crate::project::EntryKind;
     if !report.complete {
         return Err(ImportRestriction::IncompleteInspection);
@@ -72,12 +80,13 @@ pub fn imported_eligibility(
     {
         return Err(ImportRestriction::UnsupportedRunner);
     }
-    if report
-        .intelligence
-        .manifests
-        .iter()
-        .any(|manifest| !manifest.dependencies.is_empty())
-    {
+    if report.intelligence.manifests.iter().any(|manifest| {
+        if wheels {
+            manifest.path != "requirements.txt"
+        } else {
+            !manifest.dependencies.is_empty()
+        }
+    }) {
         return Err(ImportRestriction::DeclaredDependencies);
     }
     if !report.entries.iter().any(|entry| {
@@ -91,4 +100,55 @@ pub fn imported_eligibility(
         return Err(ImportRestriction::UnsupportedRunner);
     }
     Ok(())
+}
+
+/// An artifact capability is required again to compare the immutable baseline
+/// with the lock and all selected wheel bytes during experiment preparation.
+pub struct Runner<'a> {
+    pub(crate) discovery: unittest::Discovery,
+    pub(crate) wheels: Option<(WheelBinding, &'a crate::project::ProjectRoot)>,
+}
+impl From<unittest::Discovery> for Runner<'_> {
+    fn from(discovery: unittest::Discovery) -> Self {
+        Self {
+            discovery,
+            wheels: None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct WheelBinding {
+    pub(crate) project: String,
+    pub(crate) manifest: String,
+    pub(crate) lock: String,
+    pub(crate) python: String,
+    pub(crate) adapter: &'static str,
+    pub(crate) identity: crate::registry::DependencyIdentity,
+}
+
+impl WheelBinding {
+    pub(crate) fn verify(
+        &self,
+        registry: &crate::registry::Registry,
+        project: &crate::project::ProjectRoot,
+        baseline: &crate::project::ProjectRoot,
+        report: &ProjectReport,
+        folder: &crate::project::ProjectRoot,
+    ) -> Result<(), ImportRestriction> {
+        eligible(report, true)?;
+        let captured = crate::dependency_lock::CapturedInputs::capture(baseline, folder)
+            .map_err(|_| ImportRestriction::StaleDependencies)?;
+        if project.project_id().as_ref() != Some(&self.project)
+            || captured.lock.manifest_sha256() != self.manifest
+            || captured.lock.lock_sha256() != self.lock
+            || registry
+                .verified_dependency_payload(&self.identity)
+                .is_err()
+        {
+            return Err(ImportRestriction::StaleDependencies);
+        }
+        Ok(())
+    }
 }

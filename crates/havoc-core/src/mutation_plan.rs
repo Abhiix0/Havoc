@@ -187,6 +187,8 @@ pub struct Plan {
     pub(crate) fixture: Fixture,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) unittest: Option<unittest::Discovery>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) wheels: Option<crate::compatibility::WheelBinding>,
     pub(crate) scope: ProjectScope,
     pub(crate) baseline: SnapshotIdentity,
     pub(crate) tests: TestSpec,
@@ -275,6 +277,19 @@ impl Plan {
             self.max_mutants,
             self.max_total_ms,
         );
+        if let Some(binding) = &self.wheels {
+            let _ = writeln!(
+                text,
+                "{} / Python {} / project {}\nrequirements.txt {} / lock {}\nInput {} / read-only payload {}",
+                binding.adapter,
+                binding.python,
+                binding.project,
+                binding.manifest,
+                binding.lock,
+                binding.identity.input_digest,
+                binding.identity.payload_digest
+            );
+        }
         for mutant in &self.mutants {
             let _ = writeln!(
                 text,
@@ -289,10 +304,10 @@ impl Plan {
         text
     }
 
-    pub(crate) fn prepare_imported(
+    pub(crate) fn prepare_imported<'a>(
         registry: &Registry,
         project: &ProjectRoot,
-        discovery: unittest::Discovery,
+        runner: impl Into<crate::compatibility::Runner<'a>>,
         selected: &[String],
         source_scope: crate::source::Scope,
         id: ResourceId,
@@ -320,8 +335,16 @@ impl Plan {
             let root = ProjectRoot::open(&payload).map_err(|_| PlanError::UnsupportedProject)?;
             let report = root.inspect();
             check_preparation(control)?;
-            let compatibility =
-                crate::compatibility::ImportedConfiguration::validate(&report, discovery)?;
+            let runner = runner.into();
+            let discovery = runner.discovery;
+            let (wheels, tests) = if let Some((binding, folder)) = runner.wheels {
+                binding.verify(registry, project, &root, &report, folder)?;
+                (Some(binding), discovery.specification())
+            } else {
+                let config =
+                    crate::compatibility::ImportedConfiguration::validate(&report, discovery)?;
+                (None, config.specification())
+            };
             if discovery == unittest::Discovery::TestsDirectory
                 && !snapshot
                     .inventory
@@ -349,8 +372,7 @@ impl Plan {
                 .candidates
                 .into_iter()
                 .filter(|mutation| {
-                    compatibility.supports_language(mutation.language)
-                        && selected.contains(&mutation.id)
+                    mutation.language == Language::Python && selected.contains(&mutation.id)
                 })
                 .collect::<Vec<_>>();
             if changes.len() != selected.len() {
@@ -362,9 +384,10 @@ impl Plan {
                 id,
                 fixture: Fixture::Python,
                 unittest: Some(discovery),
+                wheels,
                 scope: snapshot.scope,
                 baseline: snapshot.identity,
-                tests: compatibility.specification(),
+                tests,
                 mutants,
                 max_mutants: MAX_MUTANTS,
                 max_total_ms: MAX_EXPERIMENT_MS,
@@ -437,6 +460,7 @@ impl Plan {
             id,
             fixture,
             unittest: None,
+            wheels: None,
             scope,
             baseline: snapshot.identity,
             tests: fixture.tests(),

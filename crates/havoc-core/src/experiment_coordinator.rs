@@ -104,10 +104,10 @@ pub struct RecoveryBlocker {
 }
 
 impl Coordinator {
-    pub fn prepare_imported_mutation(
+    pub fn prepare_imported_mutation<'a>(
         registry: &Registry,
         project: &crate::project::ProjectRoot,
-        discovery: crate::unittest::Discovery,
+        discovery: impl Into<crate::compatibility::Runner<'a>>,
         selected: &[String],
     ) -> Result<mutation_plan::Plan, mutation_plan::PlanError> {
         Self::prepare_imported_mutation_tracked(
@@ -121,10 +121,10 @@ impl Coordinator {
         )
     }
 
-    pub fn prepare_imported_mutation_tracked(
+    pub fn prepare_imported_mutation_tracked<'a>(
         registry: &Registry,
         project: &crate::project::ProjectRoot,
-        discovery: crate::unittest::Discovery,
+        discovery: impl Into<crate::compatibility::Runner<'a>>,
         selected: &[String],
         source_scope: crate::source::Scope,
         id: ResourceId,

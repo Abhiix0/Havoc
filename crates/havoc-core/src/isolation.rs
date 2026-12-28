@@ -575,7 +575,7 @@ impl Docker {
                     id,
                     spec: (&plan.tests).into(),
                     deadline: Some(authorization.deadline()),
-                    dependencies: None,
+                    dependencies: plan.wheels.as_ref().map(|binding| &binding.identity),
                     #[cfg(windows)]
                     dependency_output: None,
                 },

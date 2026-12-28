@@ -127,6 +127,38 @@ async fn offline_dependency_installation_streams_and_verifies_the_payload() {
         "verified input {} payload {}",
         dependency.input_digest, dependency.payload_digest
     );
+    {
+        use crate::experiment::coordinator::Coordinator;
+        use crate::unittest::Discovery;
+        let root = ProjectRoot::open(project.path()).unwrap();
+        let artifacts = ProjectRoot::open(folder.path()).unwrap();
+        std::fs::write(
+            project.path().join("source.py"),
+            b"def add(value):\n    return value + 1\n",
+        )
+        .unwrap();
+        std::fs::write(project.path().join("test_source.py"), b"import unittest\n").unwrap();
+        let selected = [crate::mutation::discover(&root).candidates.remove(0).id];
+        let prepare = || {
+            Coordinator::prepare_imported_mutation(
+                &registry,
+                &root,
+                ready.unittest(Discovery::ProjectRoot, &artifacts),
+                &selected,
+            )
+        };
+        let plan = prepare().unwrap();
+        assert!(plan.confirmation_text().contains(ready.payload_digest()));
+        assert!(
+            crate::mutation_run::MutationAuthorizations::default()
+                .record_native_approval(&plan)
+                .is_err()
+        );
+        Coordinator::discard_prepared(&registry, plan.id(), || plan.discard(&registry)).unwrap();
+        std::fs::write(project.path().join("requirements.txt"), b"example==1.1").unwrap();
+        assert!(prepare().is_err());
+        assert!(registry.pending().unwrap().is_empty());
+    }
     let read_script = b"
 from pathlib import Path
 import hashlib

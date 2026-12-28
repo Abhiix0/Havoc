@@ -78,6 +78,10 @@ fn validate(plan: &Plan, now: Instant) -> Result<(), Rejection> {
     if now.saturating_duration_since(plan.prepared) >= MAX_PLAN_AGE {
         return Err(Rejection::StalePlan);
     }
+    // Keep wheel-backed execution closed until the runner records dependency identity.
+    if plan.wheels.is_some() {
+        return Err(Rejection::ImportedExecution);
+    }
     let expected = match (plan.scope.kind, plan.unittest) {
         (ScopeKind::Fixture, None) => plan.fixture.tests(),
         (ScopeKind::Imported, Some(discovery))

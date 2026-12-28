@@ -83,6 +83,26 @@ pub struct Ready {
     identity: DependencyIdentity,
 }
 impl Ready {
+    pub fn unittest<'a>(
+        &self,
+        discovery: crate::unittest::Discovery,
+        folder: &'a ProjectRoot,
+    ) -> crate::compatibility::Runner<'a> {
+        crate::compatibility::Runner {
+            discovery,
+            wheels: Some((
+                crate::compatibility::WheelBinding {
+                    project: self.review.project.clone(),
+                    manifest: self.review.manifest_sha256.clone(),
+                    lock: self.review.lock_sha256.clone(),
+                    python: self.review.python.clone(),
+                    adapter: "python-unittest-v1",
+                    identity: self.identity.clone(),
+                },
+                folder,
+            )),
+        }
+    }
     pub fn review(&self) -> &Review {
         &self.review
     }
