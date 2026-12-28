@@ -73,3 +73,35 @@ The annotated local migration tag `legacy-v1` identifies the original browser ex
 ## License
 
 [MIT](LICENSE).
+
+### Offline wheel input example (core preflight only)
+
+From the checkout root, run this PowerShell example with a fresh output directory.
+It creates sibling project and artifact directories using the inspector test fixture.
+The synthetic package raises on import to catch accidental execution. Use it only
+for artifact validation. The desktop cannot provision these inputs yet.
+
+```powershell
+@"
+import hashlib, json, pathlib, runpy
+base = pathlib.Path("havoc-wheel-example")
+base.mkdir()
+project, folder = base / "project", base / "artifacts"
+project.mkdir()
+folder.mkdir()
+manifest = b"example==1.0\n"
+(project / "requirements.txt").write_bytes(manifest)
+fixture = runpy.run_path("crates/havoc-core/tests/wheel_inspector_test.py")["fixture"]
+wheel = fixture(requires_child=False)
+filename = "example-1.0-py3-none-any.whl"
+(folder / filename).write_bytes(wheel)
+lock = {"schema": 1, "manifest_sha256": hashlib.sha256(manifest).hexdigest(),
+        "wheels": [{"name": "example", "version": "1.0", "filename": filename,
+                    "sha256": hashlib.sha256(wheel).hexdigest()}]}
+(folder / "havoc-wheels.lock.json").write_text(json.dumps(lock), encoding="utf-8")
+"@ | python.exe -I -B -
+```
+
+Use one exact numeric pin per line in root `requirements.txt`. Blank lines
+and full-line comments are allowed. Keep only the lock and named wheels
+in the artifact directory. Hashes identify bytes and cannot establish trust.

@@ -19,6 +19,10 @@ const MAX_BUNDLE: usize = 32 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq, Error)]
 pub enum LockError {
+    #[error("Provide one root requirements.txt with unique exact numeric pins matching the lock.")]
+    InvalidManifest,
+    #[error("Provide a directory containing only havoc-wheels.lock.json and its named wheels.")]
+    InvalidDirectory,
     #[error("The offline wheel lock is malformed, oversized, or uses an unsupported format.")]
     InvalidLock,
     #[error("The dependency manifest differs from the locked manifest.")]
@@ -63,7 +67,123 @@ pub struct OfflineWheelLock {
     wheels: BTreeMap<String, WheelIdentity>,
 }
 
+const LOCK_NAME: &str = "havoc-wheels.lock.json";
+
+/// Identity preflight only. Archive inspection and approval are separate.
+#[derive(Debug)]
+pub struct CapturedInputs {
+    pub lock: OfflineWheelLock,
+    pub roots: BTreeMap<String, String>,
+    pub artifacts: BTreeMap<String, Vec<u8>>,
+}
+
+fn read_small(root: &ProjectRoot, name: &str) -> Result<Vec<u8>, crate::snapshot::SnapshotError> {
+    let mut bytes = Vec::new();
+    open_file(root.directory(), name)?
+        .take(MAX_LOCK as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+impl CapturedInputs {
+    pub fn capture(project: &ProjectRoot, folder: &ProjectRoot) -> Result<Self, LockError> {
+        use LockError::{InvalidDirectory, InvalidManifest};
+        let mut found = false;
+        for entry in project.directory().entries().map_err(|_| InvalidManifest)? {
+            let name = entry
+                .map_err(|_| InvalidManifest)?
+                .file_name()
+                .into_string()
+                .map_err(|_| InvalidManifest)?;
+            if name == "requirements.txt" {
+                found = true;
+                continue;
+            }
+            let lower = name.to_ascii_lowercase();
+            if lower.contains("requirements")
+                || lower.contains("constraints")
+                || matches!(
+                    lower.as_str(),
+                    "setup.py"
+                        | "setup.cfg"
+                        | "pyproject.toml"
+                        | "pipfile"
+                        | "pipfile.lock"
+                        | "poetry.lock"
+                        | "uv.lock"
+                        | "pdm.lock"
+                        | "pylock.toml"
+                        | "environment.yml"
+                        | "environment.yaml"
+                        | "tox.ini"
+                )
+            {
+                return Err(InvalidManifest);
+            }
+        }
+        if !found {
+            return Err(InvalidManifest);
+        }
+        let manifest = read_small(project, "requirements.txt").map_err(|_| InvalidManifest)?;
+        let bytes = read_small(folder, LOCK_NAME).map_err(|_| InvalidDirectory)?;
+        let lock = OfflineWheelLock::parse(&bytes, &manifest)?;
+        let roots = lock.roots(&manifest)?;
+        let mut expected = lock
+            .wheels
+            .values()
+            .map(|w| w.filename.as_str())
+            .chain([LOCK_NAME])
+            .collect::<std::collections::BTreeSet<_>>();
+        for entry in folder.directory().entries().map_err(|_| InvalidDirectory)? {
+            let name = entry
+                .map_err(|_| InvalidDirectory)?
+                .file_name()
+                .into_string()
+                .map_err(|_| InvalidDirectory)?;
+            if !expected.remove(name.as_str()) {
+                return Err(InvalidDirectory);
+            }
+        }
+        if !expected.is_empty() {
+            return Err(InvalidDirectory);
+        }
+        let artifacts = lock.capture(folder)?;
+        Ok(Self {
+            lock,
+            roots,
+            artifacts,
+        })
+    }
+}
+
 impl OfflineWheelLock {
+    fn roots(&self, manifest: &[u8]) -> Result<BTreeMap<String, String>, LockError> {
+        use LockError::InvalidManifest;
+        let mut roots = BTreeMap::new();
+        for line in std::str::from_utf8(manifest)
+            .map_err(|_| InvalidManifest)?
+            .lines()
+        {
+            let line = line.trim_ascii();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let (name, version) = line.split_once("==").ok_or(InvalidManifest)?;
+            let name = name.to_ascii_lowercase().replace(['_', '.'], "-");
+            if self
+                .wheels
+                .get(&name)
+                .is_none_or(|wheel| wheel.version != version)
+                || roots.insert(name, version.to_owned()).is_some()
+            {
+                return Err(InvalidManifest);
+            }
+        }
+        if roots.is_empty() {
+            return Err(InvalidManifest);
+        }
+        Ok(roots)
+    }
     /// The caller supplies the exact bytes of the selected manifest snapshot.
     pub fn parse(bytes: &[u8], manifest: &[u8]) -> Result<Self, LockError> {
         if bytes.len() > MAX_LOCK || manifest.len() > MAX_LOCK {
@@ -162,6 +282,57 @@ mod tests {
     const MANIFEST: &[u8] = b"example==1.0";
     const FIXTURE: &[u8] = b"artifact identity test bytes";
     const WHEEL: &str = "example-1.0-py3-none-any.whl";
+
+    #[test]
+    fn requires_unique_locked_pins() {
+        let lock =
+            OfflineWheelLock::parse(&serde_json::to_vec(&lock(WHEEL)).unwrap(), MANIFEST).unwrap();
+        assert_eq!(
+            lock.roots(b"# comment\r\n\nExample==1.0").unwrap()["example"],
+            "1.0"
+        );
+        for bad in [
+            "",
+            "example==1.1",
+            "example>=1",
+            "example==1.0\nExample==1.0",
+            "-r other.txt",
+            "example[extra]==1.0",
+            "example @ https://invalid",
+        ] {
+            assert_eq!(lock.roots(bad.as_bytes()), Err(LockError::InvalidManifest));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn selected_directories_must_be_unambiguous() {
+        let project = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let p = ProjectRoot::open(project.path()).unwrap();
+        let f = ProjectRoot::open(folder.path()).unwrap();
+        std::fs::write(project.path().join("requirements.txt"), MANIFEST).unwrap();
+        std::fs::write(
+            folder.path().join(LOCK_NAME),
+            serde_json::to_vec(&lock(WHEEL)).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(folder.path().join(WHEEL), FIXTURE).unwrap();
+        assert_eq!(
+            CapturedInputs::capture(&p, &f).unwrap().artifacts[WHEEL],
+            FIXTURE
+        );
+        std::fs::write(folder.path().join("extra.whl"), FIXTURE).unwrap();
+        assert_eq!(
+            CapturedInputs::capture(&p, &f).unwrap_err(),
+            LockError::InvalidDirectory
+        );
+        std::fs::write(project.path().join("setup.py"), "").unwrap();
+        assert_eq!(
+            CapturedInputs::capture(&p, &f).unwrap_err(),
+            LockError::InvalidManifest
+        );
+    }
 
     fn lock(filename: &str) -> Value {
         json!({
