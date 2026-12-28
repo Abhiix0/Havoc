@@ -88,6 +88,10 @@ impl Record {
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum RegistryError {
+    #[error(
+        "Provisioning requires 128 MiB of free quota. Select an idle verified wheel folder and remove its payload to free storage."
+    )]
+    DependencyQuota,
     #[error("Another HAVOC instance owns the isolation store.")]
     Locked,
     #[error("A fixture or unresolved recovery record already exists.")]

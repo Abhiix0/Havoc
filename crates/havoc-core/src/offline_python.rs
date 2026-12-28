@@ -94,6 +94,11 @@ pub struct Ready {
     identity: DependencyIdentity,
 }
 impl Ready {
+    pub async fn remove(&self, docker: &Docker, registry: &Registry) -> Result<(), IsolationError> {
+        registry.retire_python(self.review.resource, &self.identity)?;
+        docker.recover(registry, self.review.resource).await
+    }
+
     pub fn unittest<'a>(
         &self,
         discovery: crate::unittest::Discovery,

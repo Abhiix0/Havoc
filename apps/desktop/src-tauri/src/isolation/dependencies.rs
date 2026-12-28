@@ -8,6 +8,7 @@ pub(super) struct StateData {
     prepared: Option<Box<Prepared>>,
     authorized: Option<Authorized>,
     last: Option<View>,
+    ready: Option<Box<offline_python::Ready>>,
 }
 
 #[derive(Deserialize)]
@@ -142,6 +143,7 @@ pub async fn prepare_dependencies(
         cancel,
         done,
     });
+    let previous_ready = lab.dependencies.ready.take();
     let previous = lab.dependencies.last.replace(View {
         project_id: request.project_id.clone(),
         id,
@@ -196,6 +198,7 @@ pub async fn prepare_dependencies(
                     "Verified payload {}. Supported test adapter not yet enabled.",
                     ready.payload_digest()
                 ));
+                lab.dependencies.ready = Some(ready);
             }
             Ok(Some(Preparation::ApprovalRequired(plan))) => {
                 view.stage = "review";
@@ -217,6 +220,9 @@ pub async fn prepare_dependencies(
             restore = false;
             view.stage = "recovery";
             view.message = Some("Retry isolation recovery before continuing.".into())
+        }
+        if restore {
+            lab.dependencies.ready = previous_ready;
         }
         lab.dependencies.last = if restore { previous } else { Some(view) };
         lab.active = None;
@@ -368,4 +374,39 @@ pub async fn cancel_dependencies(
         .ok_or(STALE)?;
     active.cancel.send_replace(true);
     Ok(())
+}
+
+#[tauri::command]
+pub async fn remove_dependency_payload(
+    window: WebviewWindow,
+    request: Request,
+    project: State<'_, ProjectState>,
+    state: State<'_, IsolationState>,
+    host: State<'_, LabState>,
+) -> Result<(), String> {
+    let mut lab = state.inner.lock().await;
+    selected(&window, &project, &request.project_id)?;
+    if state.exiting.load(Ordering::Acquire)
+        || lab.active.is_some()
+        || lab.dependencies.pending()
+        || lab.prepared.is_some()
+        || lab.mutations.prepared.is_some()
+        || lab.runtime.prepared.is_some()
+        || lab.recovery_pending
+        || host.has_active().map_err(|_| BUSY)?
+    {
+        return Err(BUSY.into());
+    }
+    let ready = lab
+        .dependencies
+        .ready
+        .as_ref()
+        .filter(|r| r.review().resource == request.id && r.review().project == request.project_id)
+        .ok_or(STALE)?;
+    let registry = storage(&lab)?;
+    let docker = Docker::open(&registry).map_err(|e| e.to_string())?;
+    let result = ready.remove(&docker, &registry).await;
+    lab.dependencies = StateData::default();
+    lab.recovery_pending = !registry.pending().is_ok_and(|records| records.is_empty());
+    result.map_err(|e| e.to_string())
 }

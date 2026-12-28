@@ -25,6 +25,7 @@ fn main() {
             "authorize_dependencies",
             "start_dependencies",
             "discard_dependencies",
+            "remove_dependency_payload",
             "cancel_dependencies",
             "prepare_isolation",
             "authorize_isolation",

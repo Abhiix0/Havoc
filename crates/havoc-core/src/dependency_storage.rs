@@ -71,6 +71,45 @@ impl Registry {
         )))
     }
 
+    /// Withdraw the ready identity before removal. An interrupted removal uses
+    /// the existing recovery gate and retains both the marker and the quota.
+    #[cfg(windows)]
+    pub(crate) fn retire_python(
+        &self,
+        id: ResourceId,
+        identity: &DependencyIdentity,
+    ) -> Result<(), RegistryError> {
+        self.verified_dependency_payload(identity)?;
+        let record = self.get(id)?;
+        let directory = self
+            .dependency_directory(&record)?
+            .ok_or(RegistryError::Corrupt)?;
+        for entry in directory.entries().map_err(|_| RegistryError::Corrupt)? {
+            let name = entry.map_err(|_| RegistryError::Corrupt)?.file_name();
+            if name != OWNER && name != PAYLOAD {
+                return Err(RegistryError::Corrupt);
+            }
+        }
+        let mut db = self.db()?;
+        let tx = db.transaction()?;
+        require_one(tx.execute(
+            "UPDATE records SET stage='cleaning' WHERE id=?1 AND stage='cleaned'
+             AND NOT EXISTS (SELECT 1 FROM records WHERE stage<>'cleaned')",
+            [id.to_string()],
+        )?)?;
+        require_one(tx.execute(
+            "UPDATE dependency_payloads SET payload_digest=NULL WHERE resource_id=?1
+             AND input_digest=?2 AND payload_digest=?3 AND python_binding IS NOT NULL",
+            params![
+                id.to_string(),
+                identity.input_digest,
+                identity.payload_digest
+            ],
+        )?)?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub(crate) fn verify_dependency_reservation(
         &self,
         id: ResourceId,
@@ -162,7 +201,10 @@ impl Registry {
                 [id.to_string()],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )?;
-            if other_intents || !(0..=TOTAL_BYTES - WORK_BYTES).contains(&reserved) {
+            if !(0..=TOTAL_BYTES - WORK_BYTES).contains(&reserved) {
+                return Err(RegistryError::DependencyQuota);
+            }
+            if other_intents {
                 return Err(RegistryError::Pending);
             }
             require_one(tx.execute(

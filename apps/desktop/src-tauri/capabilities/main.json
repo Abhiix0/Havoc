@@ -26,6 +26,7 @@
     "allow-authorize-dependencies",
     "allow-start-dependencies",
     "allow-discard-dependencies",
+    "allow-remove-dependency-payload",
     "allow-cancel-dependencies",
     "allow-prepare-isolation",
     "allow-authorize-isolation",

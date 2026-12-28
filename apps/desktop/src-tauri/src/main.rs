@@ -48,6 +48,7 @@ fn main() -> ExitCode {
             isolation::dependencies::authorize_dependencies,
             isolation::dependencies::start_dependencies,
             isolation::dependencies::discard_dependencies,
+            isolation::dependencies::remove_dependency_payload,
             isolation::dependencies::cancel_dependencies,
             isolation::prepare_isolation,
             isolation::authorize_isolation,

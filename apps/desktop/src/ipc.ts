@@ -287,7 +287,7 @@ export async function dependencyStatus(projectId: string) {
   if (result === null || isDependencyView(result,projectId)) return result;
   throw new Error("Invalid dependency status.");
 }
-export type DependencyAction = "prepare_dependencies" | "authorize_dependencies" | "start_dependencies" | "cancel_dependencies" | "discard_dependencies";
+export type DependencyAction = "prepare_dependencies" | "authorize_dependencies" | "start_dependencies" | "cancel_dependencies" | "discard_dependencies" | "remove_dependency_payload";
 export function dependencyAction(action: DependencyAction, projectId: string, id?: string) {
   return invoke<void>(action,{request: action === "prepare_dependencies" ? {projectId} : {projectId,id}});
 }

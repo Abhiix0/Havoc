@@ -49,6 +49,7 @@ export function Dependencies({projectId, locked}: {projectId:string; locked:bool
       <small>128 MiB staging reservation / 32 MiB payload / 256 MiB total storage</small>
     </details>}
     {error && <p role="alert">{error}</p>}
+    {stage === "verified" && <button disabled={busy || locked} onClick={() => run("remove_dependency_payload")}>Remove cached payload</button>}
     {stage === "review" && <button disabled={busy} onClick={() => run("authorize_dependencies")}>Authorize dependencies</button>}
     {stage === "authorized" && <button disabled={busy} onClick={() => run("start_dependencies")}>Provision</button>}
     {["review","authorized","expired"].includes(stage) ?
