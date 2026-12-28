@@ -90,7 +90,7 @@ pub fn for_rule(rule: Rule, selection: Selection) -> Guidance {
                 }
             },
             why: "The confirmed activation and request outcomes locate the behaviour within the recorded schedule.",
-            verify: "Rerun the same fixture, fault schedule, and workload with fresh approval. Compare the equivalent baseline and fault timelines.",
+            verify: "Rerun the same target, fault schedule, and workload with fresh approval. Compare the equivalent baseline and fault timelines.",
             resolved: "A complete equivalent run meets the recorded expectations, with activation and any restoration supported by the timeline.",
         },
         Rule::CleanupPending => Guidance {

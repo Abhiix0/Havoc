@@ -153,6 +153,7 @@ impl<'a> From<&'a TestSpec> for ContainerSpec<'a> {
 }
 
 struct Target<'a> {
+    progress: Option<&'a watch::Sender<crate::runtime::RuntimeProgress>>,
     id: ResourceId,
     spec: ContainerSpec<'a>,
     deadline: Option<Instant>,
@@ -491,6 +492,7 @@ impl Docker {
                             },
                         },
                         deadline: Some(deadline),
+                        progress: None,
                         dependencies: None,
                         dependency_output: Some(&mut output),
                     },
@@ -558,6 +560,7 @@ impl Docker {
                 id,
                 spec: plan.into(),
                 deadline: None,
+                progress: None,
                 dependencies: None,
                 #[cfg(windows)]
                 dependency_output: None,
@@ -595,6 +598,7 @@ impl Docker {
                     id,
                     spec: (&plan.tests).into(),
                     deadline: Some(authorization.deadline()),
+                    progress: None,
                     dependencies: plan.wheels.as_ref().map(|binding| &binding.identity),
                     #[cfg(windows)]
                     dependency_output: None,
@@ -627,6 +631,7 @@ impl Docker {
                     id,
                     spec: (&tests).into(),
                     deadline: Some(deadline),
+                    progress: prepared.progress.as_ref(),
                     dependencies: prepared
                         .plan()
                         .application()
@@ -773,11 +778,26 @@ impl Docker {
         };
         #[cfg(not(windows))]
         let run = self.launch(attach, timeout, output_limit)?;
-        let frame = tokio::select! {
-            frame = run.wait() => frame,
-            _ = async { let _ = cancel.wait_for(|ready| *ready).await; } => { run.cancel(); run.wait().await }
+        let frame = loop {
+            tokio::select! {
+                frame=run.wait()=>break frame,
+                _=async{let _=cancel.wait_for(|ready|*ready).await;}=>{run.cancel();break run.wait().await}
+                _=tokio::time::sleep(Duration::from_millis(75)), if target.progress.is_some()=>{
+                    if let Some(progress)=target.progress && let Some(stage)=run.snapshot().output[1].text.lines().last().and_then(runtime_progress){
+                        progress.send_if_modified(|last|{let changed=*last!=stage; *last=stage; changed});
+                    }
+                }
+            }
         };
-        let result = self.classify(&record, &container_id, frame).await?;
+        let mut result = self.classify(&record, &container_id, frame).await?;
+        if target.progress.is_some()
+            && result
+                .stderr
+                .lines()
+                .all(|line| runtime_progress(line).is_some())
+        {
+            result.stderr.clear();
+        }
         #[cfg(windows)]
         if let Some(output) = dependency_output
             && result.outcome == Outcome::Passed
@@ -940,6 +960,19 @@ impl Docker {
     }
 }
 
+fn runtime_progress(line: &str) -> Option<crate::runtime::RuntimeProgress> {
+    use crate::runtime::RuntimeProgress::*;
+    Some(match line {
+        "HX:dependency" => StartingDependency,
+        "HX:application" => StartingApplication,
+        "HX:readiness" => WaitingForReadiness,
+        "HX:baseline" => Baseline,
+        "HX:applying" => ApplyingFault,
+        "HX:fault" => Fault,
+        "HX:recovery" => ObservingRecovery,
+        _ => return None,
+    })
+}
 fn stopped(cancel: &watch::Receiver<bool>, deadline: Option<Instant>) -> Option<Outcome> {
     if *cancel.borrow() || cancel.has_changed().is_err() {
         Some(Outcome::Cancelled)
@@ -1118,6 +1151,10 @@ fn verify_config(
         || host["AutoRemove"] != false
         || host["ReadonlyRootfs"] != true
         || host["NetworkMode"] != "none"
+        || config["NetworkSettings"]["Networks"]
+            .as_object()
+            .is_some_and(|nets| nets.keys().any(|key| key != "none"))
+        || !empty(&config["NetworkSettings"]["Ports"])
         || host["IpcMode"] != "private"
         || host["CgroupnsMode"] != "private"
         || host["PidMode"] != ""

@@ -367,7 +367,15 @@ impl RuntimeRun {
         let identity = PlanRef::RuntimeFault(plan.plan())
             .identity()
             .map_err(|_| RegistryError::Corrupt)?;
-        registry.begin_experiment(&identity, &plan.resource_ids())?;
+        if let Some(app) = plan.plan().application() {
+            registry.begin_scoped_experiment(
+                &identity,
+                &plan.resource_ids(),
+                Some(&app.config.project_id),
+            )?;
+        } else {
+            registry.begin_experiment(&identity, &plan.resource_ids())?;
+        }
         let lifecycle = ExecutionLifecycle {
             registry,
             id: identity.id(),

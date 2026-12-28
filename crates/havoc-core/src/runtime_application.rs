@@ -203,6 +203,7 @@ pub(crate) fn prepare(
         });
         plan.validate(Instant::now())?;
         Ok(PreparedRuntime {
+            progress: None,
             plan,
             scope: a.scope,
             records: keys,
@@ -316,6 +317,38 @@ mod tests {
             .valid()
         );
         let p = make(c.clone()).unwrap();
+        use crate::runtime_results::{
+            RequestKind,
+            http::{Http, Observation, Reason},
+        };
+        let app = p.plan.application().unwrap();
+        let schedule = Some(Fault::Latency.schedule());
+        let mut http = Http {
+            reason: Reason::Complete,
+            ready_ms: Some(10),
+            rows: (1..=5)
+                .map(|index| Observation {
+                    index,
+                    started_ms: u32::from(index) * 400,
+                    duration_ms: 5,
+                    kind: RequestKind::Ok,
+                    status: Some(200),
+                    alive: true,
+                    dependency: true,
+                    activation_ms: None,
+                    removed_ms: None,
+                })
+                .collect(),
+        };
+        assert!(http.evaluate(app, schedule).is_none());
+        http.rows[1].activation_ms = Some(801);
+        http.rows[1].removed_ms = Some(1002);
+        assert!(http.evaluate(app, schedule).is_some());
+        http.rows[1].status = Some(502);
+        assert!(http.evaluate(app, schedule).is_none());
+        http.rows[1].status = Some(200);
+        http.rows.pop();
+        assert!(http.evaluate(app, schedule).is_none());
         let auth = RuntimeAuthorizations::default();
         auth.record_native_approval(p.plan()).unwrap();
         let mut changed = p.plan.clone();

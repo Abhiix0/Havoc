@@ -48,10 +48,15 @@ class PrivateService(object):
         self.process = None
 
 
+def expire(*_):
+    raise TimeoutError()
+
+
 def probe(ready, timeout):
     port = config["port"]
     conn = http.client.HTTPConnection(LOOPBACK, port, timeout=timeout)
     try:
+        signal.setitimer(signal.ITIMER_REAL, max(timeout, 0.001))
         method = "GET" if ready else config["method"]
         conn.request(method, config["readinessPath" if ready else "path"],
                      b'{"value":42}' if method == "POST" else None,
@@ -73,6 +78,7 @@ def probe(ready, timeout):
     except (OSError, http.client.HTTPException):
         return "interrupted", None
     finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
         conn.close()
 
 
@@ -93,6 +99,8 @@ def listeners():
 def campaign():
     if set(os.listdir("/sys/class/net")) != {"lo"} or os.getuid() != 65534:
         return "isolation"
+    print('HX:dependency',file=sys.stderr,flush=True)
+    signal.signal(signal.SIGALRM, expire)
     service = PrivateService()
     service.start()
     server = LocalServer((LOOPBACK, PROXY_PORT), Proxy)
@@ -106,8 +114,10 @@ def campaign():
               "sys.path.insert(0,os.path.dirname(sys.argv[1]));"
               + ("sys.path.append('/dependencies');" if packages else "")
               + "runpy.run_path(sys.argv[1],run_name='__main__')")
+    print('HX:application',file=sys.stderr,flush=True)
     app = subprocess.Popen([sys.executable, "-I", "-B", "-c", launch, "/workspace/"+config["entry"]],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env)
+    print('HX:readiness',file=sys.stderr,flush=True)
     deadline = elapsed()+config["readinessMs"]
     while elapsed() < deadline:
         if app.poll() is not None:
@@ -122,6 +132,9 @@ def campaign():
     result["readyMs"] = elapsed()
     for index in range(1, config["count"]+1):
         service.fetch()
+        positions = schedule['requests']
+        phase = 'baseline' if not positions else 'applying' if index in positions else 'recovery' if index > positions[-1] else 'fault'
+        print('HX:'+phase,file=sys.stderr,flush=True)
         state.update(count=index-1, budget=index, schedule=schedule["requests"], events=[])
         start = elapsed()
         kind, status = probe(False, config["requestMs"]/1000)
@@ -135,10 +148,12 @@ def campaign():
             service.start()
         service.fetch()
         alive = app.poll() is None
-        result["rows"].append(dict(index=index, kind=kind, status=status,
+        result["rows"].append(dict(index=index, kind=kind, status=status, startedMs=start,
             durationMs=duration, alive=alive, dependency=event is not None,
             activationMs=event["at"] if event and event["state"]=="activated" else None,
             removedMs=elapsed() if event and event["state"]=="activated" else None))
+        if alive and not listeners():
+            return "isolation"
         if not alive:
             return "applicationExit"
         if not event or event["state"] in ("scheduled","failed"):

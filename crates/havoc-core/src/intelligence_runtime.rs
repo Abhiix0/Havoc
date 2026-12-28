@@ -10,7 +10,140 @@ use crate::{
     },
 };
 
+fn application_signals(
+    detail: &Detail,
+    app: &crate::runtime::Application,
+    fault: Fault,
+) -> Vec<Signal> {
+    let mut refs = Vec::new();
+    if detail.entry.project_id.as_ref() != Some(&app.config.project_id) {
+        return unverified(refs);
+    }
+    let schedule = fault.schedule();
+    let mut stages = Vec::new();
+    for index in [0, 1] {
+        let Some(row) = detail.observations.iter().find(|r| r.stage == index) else {
+            return unverified(refs);
+        };
+        refs.push(Evidence::Stage(index));
+        let StageEvidence::RuntimeFault {
+            observation,
+            approved_fault,
+            restoration,
+            completeness,
+        } = &row.evidence
+        else {
+            return unverified(refs);
+        };
+        let Some(http) = &observation.http else {
+            return unverified(refs);
+        };
+        if index == 0
+            && observation.verdict == Verdict::Failed
+            && http.reason == crate::runtime_results::http::Reason::BaselineFailure
+        {
+            return vec![Signal::new(
+                Rule::FailedBaseline,
+                Category::BaselineFailure,
+                Completeness::Partial,
+                refs,
+                "Application baseline failed",
+                "A healthy workload was not established.",
+                "Check the expected status and synthetic response before interpreting faults.",
+            )];
+        }
+        if *completeness != Completeness::Complete
+            || observation.cleanup_verified != Some(true)
+            || observation.timeline.is_some()
+            || (index == 0
+                && (approved_fault.is_some()
+                    || observation.verdict != Verdict::Resilient
+                    || *restoration != Recovery::Unverified))
+            || (index == 1
+                && (observation.recovery() != *restoration
+                    || !approved_fault.as_ref().is_some_and(|a| {
+                        a.fault == fault
+                            && a.requests == schedule.requests
+                            && a.delay_ms == schedule.delay_ms
+                            && a.restore_service == schedule.restore_service
+                    })))
+        {
+            return unverified(refs);
+        }
+        let Some((v, m)) = http.evaluate(app, (index == 1).then_some(schedule)) else {
+            return unverified(refs);
+        };
+        if observation.verdict != v || observation.metrics != Some(m) {
+            return unverified(refs);
+        }
+        stages.push((v, m, http));
+    }
+    let (verdict, m, http) = stages[1];
+    let (rule, category, title) = match verdict {
+        Verdict::Resilient => (
+            Rule::RuntimeResilient,
+            Category::ObservedResilience,
+            "Application met the approved HTTP expectations",
+        ),
+        Verdict::Degraded => (
+            Rule::RuntimeDegraded,
+            Category::ResilienceWeakness,
+            "Application requests failed before an observed return to expected behaviour",
+        ),
+        _ => (
+            Rule::RuntimeFailed,
+            Category::ObservedApplicationFailure,
+            "Expected application response absent at the end of the recovery window",
+        ),
+    };
+    let delay = http
+        .rows
+        .iter()
+        .filter(|r| r.activation_ms.is_some())
+        .map(|r| r.duration_ms)
+        .max()
+        .unwrap_or_default();
+    let mut signals = vec![Signal::new(
+        rule,
+        category,
+        Completeness::Complete,
+        refs.clone(),
+        title,
+        format!(
+            "{} activated at {:?}. Baseline {}/{} successful. Campaign {}/{} successful. Longest affected request {} ms.",
+            fault_name(fault),
+            schedule.requests,
+            stages[0].1.successful,
+            stages[0].1.attempted,
+            m.successful,
+            m.attempted,
+            delay
+        ),
+        "Compare the recorded status, timing and assertion outcomes. They do not identify a particular retry or fallback implementation.",
+    )];
+    if verdict == Verdict::Degraded {
+        signals.push(Signal::new(
+            Rule::ObservedRecovery,
+            Category::RecoveryBehaviour,
+            Completeness::Complete,
+            refs,
+            "Application response recovered within the workload",
+            "A subsequent request met the expectation after fault removal.",
+            "The observation is limited to the approved workload.",
+        ));
+    }
+    signals
+}
+
 pub fn signals(detail: &Detail) -> Vec<Signal> {
+    if let Selection::RuntimeFault {
+        fixture: Fixture::Imported,
+        fault,
+        application: Some(app),
+    } = detail.entry.plan.selection()
+    {
+        return application_signals(detail, &app, fault);
+    }
     let Selection::RuntimeFault {
         fixture,
         fault,
@@ -261,6 +394,7 @@ mod tests {
                 restorations: Vec::new(),
             };
             Stage {
+                http: None,
                 metrics: Some(timeline_metrics(&timeline)),
                 timeline: Some(timeline),
                 verdict: Verdict::Resilient,
@@ -303,6 +437,7 @@ mod tests {
             restorations: Vec::new(),
         };
         let mut stage = Stage {
+            http: None,
             metrics: Some(timeline_metrics(&timeline)),
             timeline: Some(timeline),
             verdict: Verdict::Resilient,

@@ -48,6 +48,7 @@ pub enum RuntimeError {
 }
 
 pub struct PreparedRuntime {
+    pub(crate) progress: Option<watch::Sender<RuntimeProgress>>,
     pub(super) plan: RuntimePlan,
     pub(super) scope: ProjectScope,
     pub(super) records: [ResourceId; 2],
@@ -97,6 +98,7 @@ impl PreparedRuntime {
             let baseline = create(&records[0])?;
             let changed = create(&records[1])?;
             Ok(Self {
+                progress: None,
                 plan: RuntimePlan {
                     id,
                     ..RuntimePlan::new(fixture, fault, baseline, changed)
@@ -276,12 +278,19 @@ pub(super) fn discard(registry: &Registry, records: [ResourceId; 2]) -> Result<(
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RuntimeProgress {
+    PreparingResources,
+    StartingDependency,
+    StartingApplication,
+    WaitingForReadiness,
+    ApplyingFault,
+    ObservingRecovery,
     Baseline,
     Fault,
     Cleanup,
 }
 
 pub struct RuntimeEvidence {
+    pub application: Option<Application>,
     pub id: ResourceId,
     pub fixture: Fixture,
     pub schedule: Schedule,
@@ -319,7 +328,7 @@ pub(crate) async fn execute_tracked(
     progress: watch::Sender<RuntimeProgress>,
     lifecycle: Option<ExecutionLifecycle<'_>>,
 ) -> Result<RuntimeEvidence, IsolationError> {
-    if prepared.plan.application.is_some() || &prepared.plan != permit.plan() {
+    if &prepared.plan != permit.plan() {
         return Err(Rejection::PlanChanged.into());
     }
     let deadline = (Instant::now() + Duration::from_millis(u64::from(prepared.plan.total_ms)))
@@ -342,6 +351,7 @@ pub(crate) async fn execute_tracked(
             terminal?;
             registry.record_experiment_cleanup(run.id, cleaned)?;
             return Ok(RuntimeEvidence {
+                application: prepared.plan.application.clone(),
                 id: prepared.plan.id,
                 fixture: prepared.plan.fixture,
                 schedule: prepared.plan.schedule,
@@ -351,7 +361,13 @@ pub(crate) async fn execute_tracked(
             });
         }
     }
-    progress.send_replace(RuntimeProgress::Baseline);
+    let mut prepared = prepared;
+    if prepared.plan.application.is_some() {
+        prepared.progress = Some(progress.clone());
+        progress.send_replace(RuntimeProgress::PreparingResources);
+    } else {
+        progress.send_replace(RuntimeProgress::Baseline);
+    }
     let baseline = docker
         .execute_runtime_stage(
             registry,
@@ -362,16 +378,19 @@ pub(crate) async fn execute_tracked(
             &mut cancellation,
         )
         .await;
-    let passed = crate::runtime_results::baseline_passed(&baseline, prepared.plan.fixture);
+    let first = crate::runtime_results::observed(
+        Some(&baseline),
+        prepared.plan.fixture,
+        None,
+        prepared.plan.application(),
+    );
+    let passed = first.verdict == crate::runtime_results::Verdict::Resilient;
     let mut evidence_stored = Ok(());
     if let Some(run) = &lifecycle {
         evidence_stored = run.registry.record_stage(
             run.id,
             0,
-            &crate::experiment::observations::StageEvidence::runtime(
-                None,
-                crate::runtime_results::stage(Some(&baseline), prepared.plan.fixture, None),
-            ),
+            &crate::experiment::observations::StageEvidence::runtime(None, first),
         );
     }
     let fault = if passed
@@ -407,7 +426,12 @@ pub(crate) async fn execute_tracked(
             1,
             &crate::experiment::observations::StageEvidence::runtime(
                 schedule,
-                crate::runtime_results::stage(Some(result), prepared.plan.fixture, schedule),
+                crate::runtime_results::observed(
+                    Some(result),
+                    prepared.plan.fixture,
+                    schedule,
+                    prepared.plan.application(),
+                ),
             ),
         );
     }
@@ -438,6 +462,7 @@ pub(crate) async fn execute_tracked(
     }
     evidence_stored?;
     Ok(RuntimeEvidence {
+        application: prepared.plan.application.clone(),
         id: prepared.plan.id,
         fixture: prepared.plan.fixture,
         schedule: prepared.plan.schedule,

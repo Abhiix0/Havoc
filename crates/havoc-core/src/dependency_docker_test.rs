@@ -218,6 +218,7 @@ print(Path('/workspace/variant').read_text())
                 .run_container(
                     &registry,
                     Target {
+                        progress: None,
                         id: consumer.id,
                         spec: ContainerSpec {
                             image: &image,

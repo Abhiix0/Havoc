@@ -14,7 +14,7 @@ const body = '{"value":42}';
 
 function start() {
   service = new Worker(
-    "const {parentPort:p}=require('node:worker_threads');p.on('message',()=>p.postMessage('{\"value\":42}'))",
+    "const {parentPort:p}=require('node:worker_threads');p.on('message',m=>m===0?p.close():p.postMessage('{\"value\":42}'))",
     {eval:true, env:{}, resourceLimits:{maxOldGenerationSizeMb:8}});
   service.on('error',()=>{broken=true});
 }
@@ -44,7 +44,11 @@ async function proxy(req,res) {
   if(schedule.fault==='interruptedConnection') req.socket.destroy();
   else if(schedule.restoreService){
     if(service.threadId<0) throw Error();
-    await service.terminate();
+    if(schedule.fault==='terminateService') await service.terminate();
+    else await new Promise((resolve,reject)=>{
+      service.once('exit',code=>code===0?resolve():reject());
+      service.postMessage(0);
+    });
     if(service.threadId!==-1) throw Error();
     service=null;
     reply(503,'{"unavailable":true}');
@@ -105,6 +109,7 @@ function listeners(){
 
 async function campaign(){
   if(process.getuid()!==65534 || fs.readdirSync('/sys/class/net').join()!=='lo') return 'isolation';
+  console.error('HX:dependency');
   start(); await fetchValue();
   let pending;
   const server=http.createServer({maxHeaderSize:1024},(q,r)=>{
@@ -113,12 +118,14 @@ async function campaign(){
   });
   server.maxConnections=2;
   await new Promise(resolve=>server.listen(18081,host,resolve));
+  console.error('HX:application');
   const app=spawn(process.execPath,['--no-warnings','--v8-pool-size=1','/workspace/'+config.entry],
     {stdio:'ignore',env:{HOST:host,PORT:String(config.port),UV_THREADPOOL_SIZE:'1',
       [config.variable]:'http://127.0.0.1:18081/value'}});
   let alive=true;
   app.on('exit',()=>{alive=false});
   app.on('error',()=>{alive=false});
+  console.error('HX:readiness');
   const deadline=elapsed()+config.readinessMs;
   while(elapsed()<deadline){
     if(!alive)return 'startupExit';
@@ -130,9 +137,11 @@ async function campaign(){
   result.readyMs=elapsed();
   for(let index=1;index<=config.count;index++){
     await fetchValue();
+    const positions=schedule.requests;
+    console.error('HX:' + (!positions.length?'baseline':positions.includes(index)?'applying':index>positions.at(-1)?'recovery':'fault'));
     pending=null;
     const row=current={index,dependency:false,activationMs:null,removedMs:null};
-    const before=elapsed();
+    const before=row.startedMs=elapsed();
     Object.assign(row,await probe(false,config.requestMs));
     row.durationMs=elapsed()-before;
     current=null;
@@ -143,6 +152,7 @@ async function campaign(){
     row.alive=alive;
     result.rows.push(row);
     if(!alive)return 'applicationExit';
+    if(!listeners())return 'isolation';
     if(!row.dependency)return 'missingDependency';
     if((!schedule.requests.length || index===1) && row.kind!=='ok')return 'baselineFailure';
   }

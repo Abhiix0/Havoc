@@ -311,3 +311,7 @@ pub use execution::{PreparedRuntime, RuntimeError, RuntimeEvidence, RuntimeProgr
 #[cfg(all(test, windows))]
 #[path = "runtime_docker.rs"]
 mod docker_tests;
+
+#[cfg(all(test, windows))]
+#[path = "runtime_campaign_tests.rs"]
+mod campaign_tests;

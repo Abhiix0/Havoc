@@ -100,7 +100,7 @@ impl StageEvidence {
         } else {
             runtime_results::Recovery::Unverified
         };
-        let completeness = if observation.timeline.is_some()
+        let completeness = if (observation.timeline.is_some() || observation.http.is_some())
             && observation.verdict != runtime_results::Verdict::Inconclusive
         {
             Completeness::Complete

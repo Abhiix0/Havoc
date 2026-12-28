@@ -7,7 +7,7 @@ use crate::{
 };
 use tokio::sync::watch;
 
-fn configuration(root: &ProjectRoot, entry: &str) -> Configuration {
+pub(super) fn configuration(root: &ProjectRoot, entry: &str) -> Configuration {
     Configuration {
         project_id: root.project_id().unwrap(),
         entry: entry.into(),
@@ -184,7 +184,7 @@ HTTPServer((os.environ['HOST'],int(os.environ['PORT'])),H).serve_forever()
     }
 }
 
-mod support {
+pub(super) mod support {
     use crate as havoc_core;
     include!("../tests/support/mod.rs");
 }

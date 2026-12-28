@@ -1,3 +1,6 @@
+#[path = "runtime_http.rs"]
+pub mod http;
+pub(crate) use http::observed;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -108,6 +111,8 @@ pub struct Metrics {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Stage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http: Option<http::Http>,
     pub verdict: Verdict,
     pub timeline: Option<Timeline>,
     pub metrics: Option<Metrics>,
@@ -116,6 +121,13 @@ pub struct Stage {
 
 impl Stage {
     pub(crate) fn recovery(&self) -> Recovery {
+        if self.http.is_some() {
+            return match self.verdict {
+                Verdict::Resilient => Recovery::NoLossObserved,
+                Verdict::Degraded => Recovery::ObservedAfterFault,
+                _ => Recovery::Unverified,
+            };
+        }
         if matches!(
             self.verdict,
             Verdict::Resilient | Verdict::Degraded | Verdict::Failed
@@ -143,13 +155,21 @@ pub struct Report {
 
 impl Report {
     pub fn classify(evidence: RuntimeEvidence) -> Self {
-        let baseline = stage(evidence.baseline.as_ref(), evidence.fixture, None);
-        let mut fault = stage(
+        let baseline = observed(
+            evidence.baseline.as_ref(),
+            evidence.fixture,
+            None,
+            evidence.application.as_ref(),
+        );
+        let mut fault = observed(
             evidence.fault.as_ref(),
             evidence.fixture,
             Some(evidence.schedule),
+            evidence.application.as_ref(),
         );
-        if baseline.verdict != Verdict::Resilient && fault.timeline.is_some() {
+        if baseline.verdict != Verdict::Resilient
+            && (fault.timeline.is_some() || fault.http.is_some())
+        {
             fault.verdict = Verdict::Inconclusive;
         }
         let recovery = fault.recovery();
@@ -165,6 +185,7 @@ impl Report {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn baseline_passed(result: &FixtureResult, fixture: Fixture) -> bool {
     stage(Some(result), fixture, None).verdict == Verdict::Resilient
 }
@@ -176,6 +197,7 @@ pub(crate) fn stage(
 ) -> Stage {
     let Some(result) = result else {
         return Stage {
+            http: None,
             verdict: Verdict::NotRun,
             timeline: None,
             metrics: None,
@@ -184,6 +206,7 @@ pub(crate) fn stage(
     };
     let cleanup_verified = Some(result.cleanup_verified);
     let unavailable = |verdict| Stage {
+        http: None,
         verdict,
         timeline: None,
         metrics: None,
@@ -231,6 +254,7 @@ pub(crate) fn stage(
     };
     let metrics = timeline_metrics(&timeline);
     Stage {
+        http: None,
         verdict,
         timeline: Some(timeline),
         metrics: Some(metrics),
