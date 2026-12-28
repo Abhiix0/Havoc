@@ -185,6 +185,7 @@ pub async fn refresh_project(
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MutationDiscovery {
+    profiles: Vec<havoc_core::compatibility::Profile>,
     #[serde(skip_serializing_if = "Option::is_none")]
     runner: Option<&'static str>,
     #[serde(flatten)]
@@ -193,8 +194,16 @@ pub struct MutationDiscovery {
     selectable_ids: Vec<String>,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Preference {
+    Unittest,
+    NodeTest,
+}
+
 #[tauri::command]
 pub async fn discover_project_mutations(
+    preference: Option<Preference>,
     isolation: State<'_, crate::isolation::IsolationState>,
     project_id: String,
     scope: havoc_core::source::Scope,
@@ -202,6 +211,7 @@ pub async fn discover_project_mutations(
 ) -> Result<Option<MutationDiscovery>, ProjectError> {
     let operation = state.begin()?;
     let root = operation.selected()?;
+    let (recovery, engine) = isolation.prerequisites().await;
     let wheels = isolation.wheels(&root).await;
     async_runtime::spawn_blocking(move || {
         if root.project_id().as_deref() != Some(project_id.as_str()) {
@@ -210,18 +220,34 @@ pub async fn discover_project_mutations(
         let discovery =
             havoc_core::mutation::discover_scoped(&root, scope).map_err(ProjectError::from)?;
         let report = root.inspect();
-        let node = match wheels.as_ref() {
-            Some((s, _)) => s.ready.review().ecosystem == "npm",
-            None => havoc_core::node_test::NodeTests::discover(&root, &report).is_ok(),
-        };
-        let restriction = match wheels {
-            None if node => None,
-            Some((selection, registry)) => selection
+        let mut python = havoc_core::compatibility::imported_eligibility(&report).err();
+        let mut js = havoc_core::node_test::NodeTests::discover(&root, &report).err();
+        let node = if let Some((selection, registry)) = wheels {
+            let npm = selection.ready.review().ecosystem == "npm";
+            let result = selection
                 .ready
                 .eligibility(&registry, &root, &selection.folder, &report)
-                .err(),
-            None => havoc_core::compatibility::imported_eligibility(&report).err(),
+                .err();
+            if npm {
+                js = result;
+            } else {
+                python = result;
+            }
+            npm
+        } else {
+            preference.map_or_else(
+                || {
+                    js.is_none()
+                        || (python.is_some()
+                            && js == Some(
+                                havoc_core::compatibility::ImportRestriction::DeclaredDependencies,
+                            ))
+                },
+                |p| matches!(p, Preference::NodeTest),
+            )
         };
+        let restriction = if node { js } else { python };
+        let profiles = havoc_core::compatibility::profiles(&report, python, js, recovery, engine);
         let selectable_ids = discovery
             .candidates
             .iter()
@@ -239,6 +265,7 @@ pub async fn discover_project_mutations(
             .map(|candidate| candidate.id.clone())
             .collect();
         Ok(operation.is_current()?.then_some(MutationDiscovery {
+            profiles,
             runner: node.then_some("nodeTest"),
             discovery,
             restriction,

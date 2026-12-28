@@ -256,13 +256,13 @@ export function Analysis({
     fail("");
     return () => { request.current += 1; };
   }, [project, scope]);
-  async function discover() {
+  async function discover(preference?: "unittest"|"nodeTest") {
     const generation = ++request.current;
     discovered();
     wait(true);
     fail("");
     try {
-      const value = await discoverProjectMutations(project.projectId ?? "", scope);
+      const value = await discoverProjectMutations(project.projectId ?? "", scope, preference);
       if (generation !== request.current) return;
       if (value) discovered(value);
       else fail("The project changed during discovery. Select a scope and retry.");
@@ -314,7 +314,7 @@ export function Analysis({
             Detection is unverified. Python unittest with no dependencies or verified offline wheels and test_*.py at the root or in
             tests/ can be prepared for Linux containers with external networking disabled. node:test supports JS and erasable TypeScript without JSX.
           </p>
-          {project.projectId && <Dependencies key={project.projectId} projectId={project.projectId} locked={locked} />}
+          {project.projectId && <Dependencies invalidate={() => { request.current++; wait(false); discovered(); }} key={project.projectId} projectId={project.projectId} locked={locked} />}
           {!tests.length && <Empty>No candidate detected.</Empty>}
           {tests.map((c, i) => (
             <Panel key={i} title={c.name + " · " + c.confidence}>
@@ -369,6 +369,15 @@ export function Analysis({
                 {" · "}{scan.source.skippedFiles} skipped · {scan.source.bytesInspected} bytes inspected
                 {" · "}{scan.candidates.length} valid candidates retained
               </p>
+              {scan.profiles?.map(p => {
+                const active = p.runner === (scan.runner ? "node:test" : "unittest");
+                return <div key={p.runner}>
+                  <strong>{p.runner}{active && " (selected)"}</strong> {words(p.state)} {p.extensions} {p.reason}
+                  {p.evidence.map(path => <code key={path}> {path} </code>)}
+                  {p.action === "dependencies" && <button onClick={() => choose("Test Candidates")}>Set up dependencies</button>}
+                  {!active && p.action === "select" && <button disabled={locked || busy} onClick={() => discover(p.runner === "node:test" ? "nodeTest" : "unittest")}>Use {p.runner}</button>}
+                </div>;
+              })}
               {scan.truncated && <p className="attention">Candidate list truncated. Additional valid candidates were confirmed.</p>}
               {scan.source.exhausted.length > 0 && (
                 <p className="attention">Coverage unknown. Limits reached for {scan.source.exhausted.map(words).join(", ")}.</p>

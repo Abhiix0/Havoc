@@ -258,6 +258,13 @@ async fn prepare_imported_job(
         .registry
         .clone()
         .ok_or("Check Docker and recover resources in the Safety Lab first.")?;
+    let wheels = lab.dependencies.selected(&scope);
+    if wheels
+        .as_ref()
+        .is_some_and(|w| (w.ready.review().ecosystem == "npm") != discovery.is_none())
+    {
+        return Err("Runner changed. Rediscover the active project.".into());
+    }
     let id = ResourceId::new();
     let (cancel, requests) = watch::channel(false);
     let (complete, done) = watch::channel(false);
@@ -267,13 +274,6 @@ async fn prepare_imported_job(
         cancel,
         done,
     });
-    let wheels = lab.dependencies.selected(&scope);
-    if wheels
-        .as_ref()
-        .is_some_and(|w| (w.ready.review().ecosystem == "npm") != discovery.is_none())
-    {
-        return Err("Runner changed. Rediscover the active project.".into());
-    }
     lab.mutations.preparing = Some(id);
     lab.mutations.results = None;
     let inner = Arc::clone(&state.inner);

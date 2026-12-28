@@ -568,7 +568,7 @@ export function App() {
             {!current &&
               screen === "Overview" &&
               (report ? (
-                <Overview
+                <Overview scan={scan}
                   key={report.projectId ?? report.root}
                   project={report}
                   go={go}

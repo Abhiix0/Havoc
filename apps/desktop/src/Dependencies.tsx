@@ -3,7 +3,7 @@ import { Panel } from "./Ghost";
 import { dependencyStatus, dependencyAction, type DependencyAction } from "./ipc";
 import type { DependencyView } from "./dependencyContract";
 
-export function Dependencies({projectId, locked}: {projectId:string; locked:boolean}) {
+export function Dependencies({projectId, locked, invalidate}: {projectId:string; locked:boolean; invalidate?:()=>void}) {
   const [view, show] = useState<DependencyView|null>(null);
   const [error, report] = useState("");
   const [busy, setBusy] = useState(false);
@@ -27,6 +27,7 @@ export function Dependencies({projectId, locked}: {projectId:string; locked:bool
     return () => { current = false; clearTimeout(timer); };
   }, [projectId, busy, revision]);
   async function run(action: DependencyAction,profile:"python"|"npm"="python") {
+    invalidate?.();
     setBusy(true);
     report("");
     try { await dependencyAction(action, projectId, view?.id,profile); }

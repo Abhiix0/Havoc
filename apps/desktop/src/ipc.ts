@@ -181,8 +181,8 @@ export const authorizeIsolation = (id: string) => readIsolation("authorize_isola
 export const startIsolation = (id: string) => readIsolation("start_isolation", { id });
 export const cancelIsolation = (id: string) => readIsolation("cancel_isolation", { id });
 
-export async function discoverProjectMutations(projectId: string, scope: DiscoveryScope): Promise<Discovery | null> {
-  const response = await invoke<unknown>("discover_project_mutations", { projectId, scope });
+export async function discoverProjectMutations(projectId: string, scope: DiscoveryScope, preference?: "nodeTest"|"unittest"): Promise<Discovery | null> {
+  const response = await invoke<unknown>("discover_project_mutations", { projectId, scope, ...(preference && {preference}) });
   if (response === null) return null;
   if (!isMutationDiscovery(response) || response.scope.kind !== scope.kind ||
       (scope.kind !== "project" && (!("path" in response.scope) || response.scope.path !== scope.path)) ||

@@ -88,7 +88,15 @@ export const importRestrictionText: Record<ImportRestriction, string> = {
   missingTestDirectory: "Choose project-root discovery or provide a tests/ directory.",
 };
 
+const bounded: Check<string> = (v): v is string => text(v) && v.length <= 240;
+const profile = record({
+  runner: oneOf("unittest","node:test","pytest","jest","vitest"),
+  state: oneOf("inspectOnly","missingPrerequisite","needsArtifacts","readyToPrepare","unsupported","recoveryBlocked"),
+  action: oneOf("dependencies","refresh","recovery","engine","select","inspect"),
+  reason: bounded, extensions: bounded, evidence: array(bounded,6),
+});
 export interface Discovery {
+  profiles?: (typeof profile extends Check<infer T> ? T : never)[];
   runner?: "nodeTest";
   scope: DiscoveryScope;
   restriction: ImportRestriction | null;
@@ -168,7 +176,7 @@ const parseIssue: Check<ParseIssue> = (value): value is ParseIssue => simplePars
 const parse = record<{ kind: "parse"; detail: ParseIssue }>({ kind: oneOf("parse"), detail: parseIssue });
 const simpleIssue = record<{ kind: "unreadable" | "unsafeEntry" | "limit" }>({ kind: oneOf("unreadable", "unsafeEntry", "limit") });
 const issue: Check<Issue> = (value): value is Issue => simpleIssue(value) || parse(value);
-const discovery = record<Omit<Discovery,"runner">>({
+const discovery = record<Omit<Discovery,"runner"|"profiles">>({
   scope: isDiscoveryScope,
   restriction: nullable(importRestriction),
   selectableIds: array(hash, 64),
@@ -181,5 +189,5 @@ const discovery = record<Omit<Discovery,"runner">>({
   candidates: array(mutation, 64), truncated: boolean,
 });
 export const isMutationDiscovery: Check<Discovery> = (value): value is Discovery =>
-  discovery(value) && (!("runner" in value) || value.runner === "nodeTest");
+  discovery(value) && (!("profiles" in value) || array(profile,5)(value.profiles)) && (!("runner" in value) || value.runner === "nodeTest");
 export const isFixtureOptions = array(record<FixtureOption>({ fixture, candidates: array(mutation, 12) }), 3);

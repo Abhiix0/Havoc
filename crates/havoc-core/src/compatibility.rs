@@ -44,13 +44,9 @@ pub enum ImportRestriction {
     StaleDependencies,
     #[error("Project inspection is incomplete. HAVOC cannot validate all execution prerequisites.")]
     IncompleteInspection,
-    #[error(
-        "This project declares dependencies. Imported execution requires a dependency-free project."
-    )]
+    #[error("Verify a supported offline dependency set for this project.")]
     DeclaredDependencies,
-    #[error(
-        "Only Python unittest is supported for imported execution. Pytest and JavaScript runners cannot run."
-    )]
+    #[error("This configuration does not match the supported unittest or node:test profile.")]
     UnsupportedRunner,
     #[error("The tests/ discovery directory is missing from the execution snapshot.")]
     MissingTestDirectory,
@@ -196,5 +192,216 @@ impl WheelBinding {
             return Err(ImportRestriction::StaleDependencies);
         }
         Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Readiness {
+    InspectOnly,
+    MissingPrerequisite,
+    NeedsArtifacts,
+    ReadyToPrepare,
+    Unsupported,
+    RecoveryBlocked,
+}
+
+#[derive(Serialize)]
+pub struct Profile {
+    pub runner: &'static str,
+    pub state: Readiness,
+    pub reason: &'static str,
+    pub action: &'static str,
+    pub extensions: &'static str,
+    pub evidence: Vec<String>,
+}
+
+pub fn profiles(
+    report: &ProjectReport,
+    python: Option<ImportRestriction>,
+    node: Option<ImportRestriction>,
+    recovery: bool,
+    engine: bool,
+) -> Vec<Profile> {
+    use ImportRestriction::*;
+    use Readiness::*;
+    let paths = || {
+        report
+            .entries
+            .iter()
+            .filter(|e| e.kind == crate::project::EntryKind::File)
+            .map(|e| e.path.as_str())
+    };
+    let has = |path| paths().any(|p| p == path);
+    let mut rows = Vec::new();
+    for (runner, restriction, extensions) in [
+        ("unittest", python, "py"),
+        ("node:test", node, "js mjs cjs ts mts cts"),
+    ] {
+        let js = runner == "node:test";
+        let (state, reason, action) = match restriction {
+            Some(IncompleteInspection) => (
+                MissingPrerequisite,
+                "Inspection incomplete. Resolve warnings and refresh.",
+                "refresh",
+            ),
+            Some(StaleDependencies) => (
+                NeedsArtifacts,
+                "Inputs or payload changed. Verify the local folder again.",
+                "dependencies",
+            ),
+            Some(DeclaredDependencies) if js && !has("package-lock.json") => (
+                MissingPrerequisite,
+                "Provide a matching root package-lock.json v3.",
+                "refresh",
+            ),
+            Some(DeclaredDependencies) if !js && !has("requirements.txt") => (
+                Unsupported,
+                "Offline Python requires a single root requirements.txt with exact pins.",
+                "refresh",
+            ),
+            Some(DeclaredDependencies) => (
+                NeedsArtifacts,
+                if js {
+                    "Verify locked npm tarballs in Test Candidates."
+                } else {
+                    "Verify pinned wheels in Test Candidates."
+                },
+                "dependencies",
+            ),
+            Some(_) if js && paths().any(|p| p.ends_with("/package.json")) => {
+                (Unsupported, "Nested packages are inspect-only.", "refresh")
+            }
+            Some(_) if js && paths().any(|p| p.ends_with(".tsx") || p.ends_with(".jsx")) => (
+                Unsupported,
+                "JSX and TSX tests cannot run in the Node profile.",
+                "refresh",
+            ),
+            Some(_) if js => (
+                Unsupported,
+                "Use root or tests/ .test or .spec files importing node:test, without workspace, transform or runner configuration.",
+                "refresh",
+            ),
+            Some(_) => (
+                Unsupported,
+                "Use test_*.py with unittest and no pytest configuration.",
+                "refresh",
+            ),
+            None if recovery => (
+                RecoveryBlocked,
+                "Resolve pending resource recovery and rediscover.",
+                "recovery",
+            ),
+            None if !engine => (
+                MissingPrerequisite,
+                "Check Docker and pinned images in Safety Lab, then rediscover.",
+                "engine",
+            ),
+            None => (
+                ReadyToPrepare,
+                "Select compatible mutations. Preparation checks the pinned image and snapshot.",
+                "select",
+            ),
+        };
+        let evidence = paths()
+            .filter(|p| {
+                p.len() <= 240
+                    && if js {
+                        p.contains(".test.")
+                            || p.contains(".spec.")
+                            || p.ends_with("package.json")
+                            || p.contains(".config.")
+                            || p.ends_with("package-lock.json")
+                    } else {
+                        p.ends_with("requirements.txt") || p.ends_with(".py") && p.contains("test_")
+                    }
+            })
+            .take(6)
+            .map(str::to_owned)
+            .collect();
+        rows.push(Profile {
+            runner,
+            state,
+            reason,
+            action,
+            extensions,
+            evidence,
+        });
+    }
+    for runner in ["pytest", "jest", "vitest"] {
+        if report
+            .intelligence
+            .frameworks
+            .iter()
+            .any(|f| f.name.eq_ignore_ascii_case(runner))
+            || report
+                .intelligence
+                .candidates
+                .iter()
+                .any(|c| c.name.eq_ignore_ascii_case(runner))
+            || paths().any(|p| p.starts_with(runner))
+        {
+            rows.push(Profile {
+                runner,
+                state: InspectOnly,
+                reason: "Adapter disabled pending approved offline pack verification.",
+                action: "inspect",
+                extensions: "",
+                evidence: paths()
+                    .filter(|p| {
+                        p.len() <= 240
+                            && (p.contains(runner)
+                                || matches!(
+                                    *p,
+                                    "requirements.txt" | "package.json" | "pyproject.toml"
+                                ))
+                    })
+                    .take(6)
+                    .map(str::to_owned)
+                    .collect(),
+            });
+        }
+    }
+    rows
+}
+
+#[test]
+fn readiness_preserves_blockers_and_evidence() {
+    use ImportRestriction::*;
+    use Readiness::*;
+    let d = tempfile::tempdir().unwrap();
+    let root = crate::project::ProjectRoot::open(d.path()).unwrap();
+    for file in [
+        "test_subject.py",
+        "subject.test.ts",
+        "jest.config.js",
+        "vitest.config.ts",
+        "pytest.ini",
+    ] {
+        std::fs::write(d.path().join(file), "").unwrap();
+    }
+    let report = root.inspect();
+    let rows = profiles(&report, None, Some(DeclaredDependencies), false, true);
+    assert_eq!(rows.len(), 5);
+    assert_eq!(rows[0].state, ReadyToPrepare);
+    assert_eq!(rows[0].evidence, ["test_subject.py"]);
+    assert_eq!(rows[1].state, MissingPrerequisite);
+    assert!(rows[2..].iter().all(|p| p.state == InspectOnly));
+    for file in ["package-lock.json", "requirements.txt"] {
+        std::fs::write(d.path().join(file), "").unwrap();
+    }
+    let report = root.inspect();
+    for (restriction, recovery, engine, state) in [
+        (Some(DeclaredDependencies), false, true, NeedsArtifacts),
+        (Some(StaleDependencies), false, true, NeedsArtifacts),
+        (None, true, true, RecoveryBlocked),
+        (None, false, false, MissingPrerequisite),
+        (Some(UnsupportedRunner), false, true, Unsupported),
+    ] {
+        assert!(
+            profiles(&report, restriction, restriction, recovery, engine)[..2]
+                .iter()
+                .all(|p| p.state == state)
+        );
     }
 }

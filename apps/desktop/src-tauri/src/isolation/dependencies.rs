@@ -25,6 +25,10 @@ impl StateData {
     }
 }
 impl IsolationState {
+    pub(crate) async fn prerequisites(&self) -> (bool, bool) {
+        let lab = self.inner.lock().await;
+        (lab.recovery_pending, lab.engine.is_some())
+    }
     pub(crate) async fn wheels(
         &self,
         root: &Arc<ProjectRoot>,

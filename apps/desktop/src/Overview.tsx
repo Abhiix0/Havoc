@@ -145,6 +145,7 @@ export function Outcomes({ report: r }: { report: InvestigationReport }) {
   );
 }
 export function Overview({
+  scan,
   project,
   go,
   latest,
@@ -153,6 +154,7 @@ export function Overview({
 }: {
   project: ProjectReport;
   go: (screen: Screen) => void;
+  scan?: import("./mutationContract").Discovery;
   latest?: string;
   findings: (id: string) => void;
   blocked?: string;
@@ -199,6 +201,8 @@ export function Overview({
         actions={<button onClick={() => go("Analysis")}>Open Analysis</button>}
       >
         <Capabilities project={project} />
+        <p>{scan?.profiles?.find(p => p.runner === (scan.runner ? "node:test" : "unittest"))?.reason ??
+          "Choose a scope in Analysis and discover mutations to check runner prerequisites."}</p>
         <p className="muted">
           {project.entries.length} entries · {project.warnings.length} discovery warnings. Detection does not
           verify executable tests.
