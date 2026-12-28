@@ -15,6 +15,9 @@ pub(crate) struct Plan {
 }
 
 impl Plan {
+    pub(crate) fn remaining(&self) -> std::time::Duration {
+        MAX_PLAN_AGE.saturating_sub(self.prepared.elapsed())
+    }
     pub(crate) fn new(
         resource: ResourceId,
         snapshot: SnapshotIdentity,

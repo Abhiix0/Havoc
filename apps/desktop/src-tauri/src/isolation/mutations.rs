@@ -172,6 +172,7 @@ pub async fn prepare_mutation(
     }
     let mut lab = state.inner.lock().await;
     if state.exiting.load(Ordering::Acquire)
+        || lab.dependencies.pending()
         || lab.active.is_some()
         || lab.prepared.is_some()
         || lab.runtime.prepared.is_some()
@@ -235,6 +236,7 @@ async fn prepare_imported_job(
         return Err("Recover isolation resources before preparing a new plan.".into());
     }
     if state.exiting.load(Ordering::Acquire)
+        || lab.dependencies.pending()
         || lab.active.is_some()
         || lab.prepared.is_some()
         || lab.runtime.prepared.is_some()
@@ -326,7 +328,7 @@ pub async fn discard_mutation(
     state: State<'_, IsolationState>,
 ) -> Result<MutationView, String> {
     let mut lab = state.inner.lock().await;
-    if lab.active.is_some() || state.exiting.load(Ordering::Acquire) {
+    if lab.dependencies.pending() || lab.active.is_some() || state.exiting.load(Ordering::Acquire) {
         return Err(BUSY.into());
     }
     let plan = lab.mutations.current(request.id)?.clone();
@@ -355,7 +357,11 @@ pub async fn authorize_mutation(
     project: State<'_, crate::project::ProjectState>,
 ) -> Result<MutationView, String> {
     let mut lab = state.inner.try_lock().map_err(|_| BUSY)?;
-    if lab.active.is_some() || lab.recovery_pending || state.exiting.load(Ordering::Acquire) {
+    if lab.dependencies.pending()
+        || lab.active.is_some()
+        || lab.recovery_pending
+        || state.exiting.load(Ordering::Acquire)
+    {
         return Err(BUSY.into());
     }
     let plan = lab.mutations.current(request.id)?;
@@ -407,7 +413,11 @@ pub async fn start_mutation(
     project: State<'_, crate::project::ProjectState>,
 ) -> Result<MutationView, String> {
     let mut lab = state.inner.lock().await;
-    if lab.active.is_some() || lab.recovery_pending || state.exiting.load(Ordering::Acquire) {
+    if lab.dependencies.pending()
+        || lab.active.is_some()
+        || lab.recovery_pending
+        || state.exiting.load(Ordering::Acquire)
+    {
         return Err(BUSY.into());
     }
     if host.has_active().map_err(|_| BUSY)? {

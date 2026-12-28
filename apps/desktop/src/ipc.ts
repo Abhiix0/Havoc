@@ -1,3 +1,4 @@
+import { isDependencyView } from "./dependencyContract";
 import { isFixtureOptions, isLabSnapshot, type FixtureOption, type LabSnapshot, type Scenario } from "./executionContract";
 import { invoke } from "@tauri-apps/api/core";
 import { isRuntimeOptions, isRuntimeView, type Fault, type Fixture as RuntimeFixture, type RuntimeOptions, type RuntimeView } from "./runtimeContract";
@@ -280,3 +281,13 @@ export const authorizeRuntime = (id: string) => readRuntime("authorize_runtime",
 export const startRuntime = (id: string) => readRuntime("start_runtime", { id });
 export const cancelRuntime = (id: string) => readRuntime("cancel_runtime", { id });
 export const discardRuntime = (id: string) => readRuntime("discard_runtime", { id });
+
+export async function dependencyStatus(projectId: string) {
+  const result = await invoke<unknown>("dependency_status", { request: { projectId } });
+  if (result === null || isDependencyView(result,projectId)) return result;
+  throw new Error("Invalid dependency status.");
+}
+export type DependencyAction = "prepare_dependencies" | "authorize_dependencies" | "start_dependencies" | "cancel_dependencies" | "discard_dependencies";
+export function dependencyAction(action: DependencyAction, projectId: string, id?: string) {
+  return invoke<void>(action,{request: action === "prepare_dependencies" ? {projectId} : {projectId,id}});
+}

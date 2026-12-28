@@ -7,6 +7,7 @@ import { isDiscoverableSource, type OpenTab } from "./workspace";
 import { discoverProjectMutations, readSource } from "./ipc";
 import { importRestrictionText, operators, type Discovery, type DiscoveryScope, type Mutation } from "./mutationContract";
 import "./analysis.css";
+import { Dependencies } from "./Dependencies";
 
 export function Diff({ edit, projectId }: { edit: Mutation; projectId?: string | null }) {
   const [verified, store] = useState<{id: string; project: string; before: string; after: string}>();
@@ -313,6 +314,7 @@ export function Analysis({
             Detection is unverified. Only dependency-free Python unittest with test_*.py at the root or in
             tests/ can be prepared for Linux containers with external networking disabled.
           </p>
+          {project.projectId && <Dependencies key={project.projectId} projectId={project.projectId} locked={locked} />}
           {!tests.length && <Empty>No candidate detected.</Empty>}
           {tests.map((c, i) => (
             <Panel key={i} title={c.name + " · " + c.confidence}>

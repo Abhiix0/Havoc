@@ -100,7 +100,8 @@ pub async fn prepare_runtime(
     state: State<'_, IsolationState>,
 ) -> Result<View, String> {
     let mut lab = state.inner.lock().await;
-    if lab.active.is_some()
+    if lab.dependencies.pending()
+        || lab.active.is_some()
         || lab.prepared.is_some()
         || lab.mutations.prepared.is_some()
         || state.exiting.load(Ordering::Acquire)
@@ -155,7 +156,7 @@ pub async fn discard_runtime(
     state: State<'_, IsolationState>,
 ) -> Result<View, String> {
     let mut lab = state.inner.lock().await;
-    if lab.active.is_some() || state.exiting.load(Ordering::Acquire) {
+    if lab.dependencies.pending() || lab.active.is_some() || state.exiting.load(Ordering::Acquire) {
         return Err(BUSY.into());
     }
     lab.runtime.current(request.id)?;
@@ -184,7 +185,11 @@ pub async fn authorize_runtime(
     state: State<'_, IsolationState>,
 ) -> Result<View, String> {
     let mut lab = state.inner.try_lock().map_err(|_| BUSY)?;
-    if lab.active.is_some() || lab.recovery_pending || state.exiting.load(Ordering::Acquire) {
+    if lab.dependencies.pending()
+        || lab.active.is_some()
+        || lab.recovery_pending
+        || state.exiting.load(Ordering::Acquire)
+    {
         return Err(BUSY.into());
     }
     let plan = lab.runtime.current(request.id)?.plan();
@@ -228,7 +233,8 @@ pub async fn start_runtime(
     host: State<'_, LabState>,
 ) -> Result<View, String> {
     let mut lab = state.inner.lock().await;
-    if lab.active.is_some()
+    if lab.dependencies.pending()
+        || lab.active.is_some()
         || lab.recovery_pending
         || state.exiting.load(Ordering::Acquire)
         || host.has_active().map_err(|_| BUSY)?

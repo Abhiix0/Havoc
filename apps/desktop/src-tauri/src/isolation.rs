@@ -1,3 +1,4 @@
+pub mod dependencies;
 pub mod mutations;
 pub mod runtime_lab;
 
@@ -29,7 +30,8 @@ impl IsolationState {
         apply: impl FnOnce() -> Result<T, crate::project::ProjectError>,
     ) -> Result<T, crate::project::ProjectError> {
         let lab = self.inner.lock().await;
-        if lab.active.is_some()
+        if lab.dependencies.pending()
+            || lab.active.is_some()
             || lab.prepared.is_some()
             || lab.runtime.prepared.is_some()
             || lab.mutations.prepared.is_some()
@@ -46,7 +48,11 @@ impl IsolationState {
         start: impl FnOnce() -> Result<T, crate::lab::LabError>,
     ) -> Result<T, crate::lab::LabError> {
         let isolation = self.inner.blocking_lock();
-        if isolation.active.is_some() || self.exiting.load(Ordering::Acquire) {
+        if isolation.dependencies.pending()
+            || isolation.recovery_pending
+            || isolation.active.is_some()
+            || self.exiting.load(Ordering::Acquire)
+        {
             return Err(crate::lab::LabError::Busy);
         }
         start()
@@ -65,6 +71,7 @@ pub struct IsolationState {
 
 #[derive(Default)]
 struct Lab {
+    dependencies: dependencies::StateData,
     registry: Option<Arc<Registry>>,
     engine: Option<EngineStatus>,
     issue: Option<String>,
@@ -86,6 +93,7 @@ struct Prepared {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ActiveKind {
+    Dependencies,
     Isolation,
     Mutation,
     MutationPreparation,
@@ -274,7 +282,8 @@ impl Lab {
     }
 
     async fn reconcile(&mut self, app: &AppHandle) -> Result<(), String> {
-        if self.active.is_some()
+        if self.dependencies.pending()
+            || self.active.is_some()
             || self.mutations.prepared.is_some()
             || self.runtime.prepared.is_some()
         {
@@ -346,7 +355,11 @@ pub async fn recover_isolation(
         return Err(BUSY.into());
     }
     let mut lab = state.inner.lock().await;
-    if lab.active.is_some() || lab.mutations.prepared.is_some() || lab.runtime.prepared.is_some() {
+    if lab.dependencies.pending()
+        || lab.active.is_some()
+        || lab.mutations.prepared.is_some()
+        || lab.runtime.prepared.is_some()
+    {
         return Err(BUSY.into());
     }
     lab.issue = lab.reconcile(&app).await.err();
@@ -359,7 +372,7 @@ pub async fn prepare_isolation(
     state: State<'_, IsolationState>,
 ) -> Result<View, String> {
     let mut lab = state.inner.lock().await;
-    if state.exiting.load(Ordering::Acquire) || lab.active.is_some() {
+    if state.exiting.load(Ordering::Acquire) || lab.dependencies.pending() || lab.active.is_some() {
         return Err(BUSY.into());
     }
     if lab.mutations.prepared.is_some() || lab.runtime.prepared.is_some() {
@@ -413,7 +426,7 @@ pub async fn authorize_isolation(
     state: State<'_, IsolationState>,
 ) -> Result<View, String> {
     let lab = state.inner.lock().await;
-    if state.exiting.load(Ordering::Acquire) || lab.active.is_some() {
+    if state.exiting.load(Ordering::Acquire) || lab.dependencies.pending() || lab.active.is_some() {
         return Err(BUSY.into());
     }
     let plan = lab.current(request.id)?.plan.clone();
@@ -501,6 +514,7 @@ pub async fn start_isolation(
 ) -> Result<View, String> {
     let mut lab = state.inner.lock().await;
     if state.exiting.load(Ordering::Acquire)
+        || lab.dependencies.pending()
         || lab.active.is_some()
         || host.has_active().map_err(|_| BUSY)?
     {
@@ -595,6 +609,9 @@ pub fn intercept_exit(app: &AppHandle, event: &RunEvent) -> bool {
                 let mutation = lab.mutations.prepared.take();
                 let runtime = lab.runtime.prepared.take();
                 if let Some(registry) = &lab.registry {
+                    if let Some(id) = lab.dependencies.pending_id() {
+                        let _ = registry.cleanup_prepared(id);
+                    }
                     if let Some(prepared) = prepared {
                         let _ = registry.cleanup_prepared(prepared.record);
                     }

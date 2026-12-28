@@ -10,7 +10,7 @@ use crate::{
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct Review {
     pub resource: ResourceId,
     pub project: String,
@@ -34,18 +34,29 @@ pub struct Prepared {
     inventory: BTreeMap<String, ExpectedFile>,
     approvals: Authorizations,
 }
-pub struct Authorized(Prepared);
+pub struct Authorized(Prepared, std::time::Instant);
 
 impl Prepared {
+    pub fn remaining(&self) -> Duration {
+        self.plan.remaining()
+    }
     pub fn review(&self) -> &Review {
         &self.review
     }
     pub fn authorize(self) -> Result<Authorized, IsolationError> {
         self.approvals.record_native_approval(&self.plan)?;
-        Ok(Authorized(self))
+        Ok(Authorized(
+            self,
+            std::time::Instant::now() + crate::safety::APPROVAL_TTL,
+        ))
     }
 }
 impl Authorized {
+    pub fn remaining(&self) -> Duration {
+        self.0
+            .remaining()
+            .min(self.1.saturating_duration_since(Instant::now()))
+    }
     pub fn review(&self) -> &Review {
         self.0.review()
     }
