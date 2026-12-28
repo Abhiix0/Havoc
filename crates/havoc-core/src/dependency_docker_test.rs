@@ -90,9 +90,29 @@ async fn offline_dependency_installation_streams_and_verifies_the_payload() {
         let pending = registry.get(record.id).unwrap();
         assert_eq!(pending.stage, crate::registry::Stage::Prepared);
         assert!(!pending.runtime_intent);
-        docker
-            .provision_dependencies(&registry, work, requests)
-            .await
+        // Discard the approval used for the mismatched-permit regression.
+        drop(work);
+        registry.cleanup_prepared(record.id).unwrap();
+        assert!(registry.pending().unwrap().is_empty());
+        let offline_python::Preparation::ApprovalRequired(fresh) = offline_python::prepare(
+            &docker,
+            &registry,
+            &ProjectRoot::open(project.path()).unwrap(),
+            &ProjectRoot::open(folder.path()).unwrap(),
+            &requests,
+        )
+        .await
+        .unwrap() else {
+            panic!("discarded approval produced a cache hit")
+        };
+        assert_ne!(fresh.review().resource, record.id);
+        assert_eq!(fresh.review().input_digest, input_digest);
+        let approved = fresh.authorize().unwrap();
+        let waiting = registry.get(approved.review().resource).unwrap();
+        assert!(!waiting.runtime_intent);
+        assert_eq!(waiting.stage, crate::registry::Stage::Prepared);
+        assert!(registry.reserve().is_err());
+        approved.start(&docker, &registry, requests).await
     };
     if !result.cleanup_verified {
         let path = temporary.keep();
@@ -246,11 +266,20 @@ print(Path('/workspace/variant').read_text())
     }
     assert_eq!(observed[0], observed[1]);
     let published = registry.verified_dependency_payload(&dependency).unwrap();
+    let lease = registry.reserve().unwrap();
+    assert!(ready.remove(&docker, &registry).await.is_err());
+    registry.cleanup_prepared(lease.id).unwrap();
+    let original = std::fs::read(published.join("example/__init__.py")).unwrap();
     std::fs::write(published.join("example/__init__.py"), b"tampered").unwrap();
     assert_eq!(
         registry.verified_dependency_payload(&dependency),
         Err(RegistryError::Corrupt)
     );
+    assert!(ready.remove(&docker, &registry).await.is_err());
+    std::fs::write(published.join("example/__init__.py"), original).unwrap();
+    ready.remove(&docker, &registry).await.unwrap();
+    assert!(!published.exists());
+    assert!(registry.verified_dependency_payload(&dependency).is_err());
     assert!(registry.pending().unwrap().is_empty());
 }
 

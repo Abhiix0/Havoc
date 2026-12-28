@@ -10,6 +10,12 @@
 
 Native WebView2 verification at 125% covered all seven workspaces at four window sizes, scoped execution and approval expiry, and persisted history beyond the first global page. Windows scaling at 100% and 150%, Linux core tests, and Windows file-symlink coverage remain unverified in this environment. Native Docker-unavailable and unresolved-recovery project-switching journeys still need dedicated verification. Owner review and hands-on acceptance are pending.
 
+**X02 offline provisioning.** Analysis exposes a local wheel picker, separate native authorization and explicit provisioning. Registry v8 binds the verified payload to its project, inputs, installer and pinned Python runtime. Legacy v7 payloads have no production binding. Re-select the folder after restart for verification. Dependency-backed test execution remains gated. Idle removal requires fresh verification, no pending work and ownership-checked cleanup. Native acceptance remains outstanding.
+
+**X02 Docker regression.** In `real_selected_projects_run_comparable_unittest_experiments`, run `9bbbf8bb-224f-4254-adbf-00ec31022db5` passed with one killed and one survived. The next baseline (`df60937a-15f4-4d53-a5e9-a0ce56e7cc62`) timed out after 22,109 ms. Both mutants stayed unrun, the score was absent and cleanup was verified. The cause remains unconfirmed. Keep the existing execution limits.
+
+A subsequent isolated rerun passed three imported tests. Experiment `fefcf85f-0e22-47be-834a-093de902b4a2` recorded a passing baseline, one inconclusive mutant with unverified cleanup and one unrun mutant. Windows connected standby events 506 and 507 spanned 14:57:48 to 18:06:30 on 2026-12-28. Resource `4582451d-d8b6-41f6-911a-26df79cb0961` remained in recoveryRequired. Reopening the retained registry and running the ownership-checked coordinator reconciled it with zero pending resources. This does not explain the earlier short timeouts.
+
 **X02 release blocker.** An imported-unittest cancellation and restart regression left an owned resource pending after the first reconciliation. A later ownership-checked recovery cleared it. Three focused reruns passed. The original failure remains unexplained, and the regression now reports the blocker and resource identity on recurrence.
 
 **Phase 08 status:** Verified on Windows x64. Investigation reports were checked against persisted imported mutation evidence and real Docker runtime observations. Native WebView2 opened a finding and resolved its supporting unittest evidence. Owner acceptance is pending.

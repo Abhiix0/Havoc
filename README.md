@@ -74,16 +74,17 @@ The annotated local migration tag `legacy-v1` identifies the original browser ex
 
 [MIT](LICENSE).
 
-### Offline wheel input example (core preflight only)
+### Offline Python provisioning
 
 From the checkout root, run this PowerShell example with a fresh output directory.
 It creates sibling project and artifact directories using the inspector test fixture.
 The synthetic package raises on import to catch accidental execution. Use it only
-for artifact validation. The desktop cannot provision these inputs yet.
+for artifact validation. Start Docker Desktop with the pinned Linux Python
+image already present. No command in this example downloads packages.
 
 ```powershell
 @"
-import hashlib, json, pathlib, runpy
+import hashlib, io, json, pathlib, runpy, zipfile
 base = pathlib.Path("havoc-wheel-example")
 base.mkdir()
 project, folder = base / "project", base / "artifacts"
@@ -92,7 +93,14 @@ folder.mkdir()
 manifest = b"example==1.0\n"
 (project / "requirements.txt").write_bytes(manifest)
 fixture = runpy.run_path("crates/havoc-core/tests/wheel_inspector_test.py")["fixture"]
-wheel = fixture(requires_child=False)
+buffer = io.BytesIO()
+with zipfile.ZipFile(io.BytesIO(fixture(requires_child=False))) as source:
+    with zipfile.ZipFile(buffer, "w") as output:
+        for name in sorted(source.namelist()):
+            member = zipfile.ZipInfo(name)
+            member.create_system = 3
+            output.writestr(member, source.read(name))
+wheel = buffer.getvalue()
 filename = "example-1.0-py3-none-any.whl"
 (folder / filename).write_bytes(wheel)
 lock = {"schema": 1, "manifest_sha256": hashlib.sha256(manifest).hexdigest(),
@@ -105,3 +113,21 @@ lock = {"schema": 1, "manifest_sha256": hashlib.sha256(manifest).hexdigest(),
 Use one exact numeric pin per line in root `requirements.txt`. Blank lines
 and full-line comments are allowed. Keep only the lock and named wheels
 in the artifact directory. Hashes identify bytes and cannot establish trust.
+
+Open `havoc-wheel-example/project` in the desktop. In **Analysis > Test Candidates**,
+choose the sibling `artifacts` folder. Check the Python version, wheel hashes,
+input digest and quota. Reject the native dialog once and prepare again.
+Authorize the new plan, then select **Provision** within the displayed lifetime.
+Authorization alone starts no workload. After publication, select the folder
+again to verify the cached payload. Repeat after restart. A source-only edit
+does not invalidate it. A changed manifest requires a matching lock. To reclaim space, reselect the
+original folder on the matching project, then select **Remove cached payload**.
+This action is unavailable during recovery or a pending experiment. A damaged
+payload requires investigation and is deliberately left in place.
+
+The supported input is a dedicated folder of pure Python `py3-none-any`
+wheels with contiguous stored or deflated regular file entries, without
+ZIP extras, data descriptors or explicit directory entries. Limits include
+64 wheels, 8 MiB per archive, 32 MiB including installer files and 32 MiB
+expanded. The approved publisher and code must be trusted. Provisioning
+does not enable dependency-backed test execution yet.
