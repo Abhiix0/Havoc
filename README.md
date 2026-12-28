@@ -5,7 +5,7 @@
 HAVOC is a local Windows desktop IDE for investigating how software responds to controlled failures. Rust enforces execution policy, prepares isolated snapshots, records observations in SQLite and derives findings and reports. The Ghost workspace supports read-only discovery for Python and JavaScript/TypeScript projects without Docker.
 
 - **Source Mutation** discovers syntax-aware edits. Execution supports HAVOC-owned Python, JavaScript and TypeScript fixtures and trusted local Python unittest and Node test projects. Both imported runners can use separately approved offline dependencies.
-- **Runtime Chaos** applies seven bounded faults to HAVOC-owned defensive and fragile applications. Imported applications are excluded.
+- **Runtime Chaos** applies seven bounded faults to HAVOC-owned defensive and fragile applications. For selected local HTTP applications, see [imported runtime acceptance](#imported-runtime-acceptance).
 - **Findings** and **History** link investigations to recorded evidence. Workload outcomes and cleanup status are independent.
 
 ## Development
@@ -74,6 +74,36 @@ The annotated local migration tag `legacy-v1` identifies the original browser ex
 
 [MIT](LICENSE).
 
+## Imported runtime acceptance
+
+Use trusted, disposable local projects and the pinned images above. From the repository root run
+
+```powershell
+$examples = python.exe -I -B fixtures/compatibility/create_runtime.py
+$examples
+npm.cmd run tauri --prefix apps/desktop -- dev
+```
+
+| Folder under the printed path | Entry point | Separate provisioning |
+| --- | --- | --- |
+| stdlib | server.py | None |
+| python | server.py | wheels |
+| js | server.mjs | None |
+| ts | server.ts | None, erasable types only |
+| npm | server.mjs | tarballs |
+
+1. Open **stdlib** with **Open Project**. Check Overview and recovery status. For a dependency-backed project, first verify the missing dependency message, then use the matching offline setup below and recheck prerequisites.
+2. In **Experiments** open **Runtime Chaos**. Choose **Imported application**, the listed file, port 8080 and `DEPENDENCY_URL`. Keep readiness GET `/ready` at 200 within 3000 ms, polling every 50 ms. Use five GET requests to `/fragile`, expected 200, **Exact synthetic JSON**, 600 ms each. Choose **HTTP 503**.
+3. **Prepare runtime plan**, review identities and limits, **Request runtime approval** and decline once. Prepare again. Approve only the reviewed inputs and explicitly **Start runtime experiment** before expiration. Provisioning approval grants no runtime permission.
+4. Check the healthy baseline, confirmed injection on request two, application HTTP 502, removal and subsequent HTTP 200 responses. Inspect Findings, observation references and cleanup separately. Repeat with `/resilient` to observe the fallback. Restart HAVOC, reopen the same folder and check History. Repeat for each row. On another run cancel and wait for verified cleanup. Stop if recovery is blocked.
+5. Compare the original files and Docker inventory. Never remove resources by name. Missing observations leave the assessment inconclusive. Successful native owner acceptance is pending.
+
+The application must bind to `HOST` and `PORT` and make one GET per workload request to the generated dependency URL. The only variable choices are `DEPENDENCY_URL`, `PAYMENT_SERVICE_URL` and `INVENTORY_SERVICE_URL`. Requests use local paths and GET or POST with a fixed synthetic POST body. The healthy dependency returns `{"value":42}`. No arbitrary commands, external URLs, redirects, user headers, host ports, project environment loading by HAVOC or online installs are supported.
+
+Each stage uses one owned, network-disabled container with a read-only snapshot and optional verified payload. The driver and proxy use loopback. The synthetic service communicates through a private process channel or Node worker. These processes share the container trust boundary. This profile excludes untrusted code, production services, Compose, framework build steps and native dependencies.
+
+Docker coverage includes HTTP 503 on all five rows. The fragile Python and resilient JavaScript examples also exercise fixed latency, connection interruption, malformed responses, dependency unavailability, owned service termination and deterministic intermittent failure. Other profile and fault combinations need independent verification.
+
 ## Imported project acceptance
 
 Phase X implementation is closed for the profiles below. Native owner
@@ -106,7 +136,7 @@ npm.cmd run tauri --prefix apps/desktop -- dev
 
 Real pytest, Jest, Vitest, JSX and TSX execution remains deferred. HAVOC
 does not acquire artifacts online, run npm lifecycle scripts, load native
-npm dependencies or apply runtime chaos to imported applications.
+npm dependencies or target external services.
 
 Open one project folder. For a dependency-backed case, complete the matching
 setup below first. In Analysis select Mutations, scope to the subject file

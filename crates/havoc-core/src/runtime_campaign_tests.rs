@@ -24,10 +24,25 @@ async fn run(fault: Fault, path: &str, node: bool) -> Report {
             include_str!("../../../fixtures/compatibility/server.py"),
         )
     };
-    std::fs::write(source.path().join(entry), script).unwrap();
+    let script = match path {
+        "/deadline" => script.replace(
+            "if self.path == \"/sticky\"",
+            "if not healthy: import time; time.sleep(0.45)\n        if self.path == \"/sticky\"",
+        ),
+        "/wait" => format!("import time; time.sleep(1)\n{script}"),
+        "/slow" | "/restore" => script.replace(
+            "client = http",
+            "import time; time.sleep(0.25)\n        client = http",
+        ),
+        _ => script.to_owned(),
+    };
+    std::fs::write(source.path().join(entry), &script).unwrap();
     let root = ProjectRoot::open(source.path()).unwrap();
     let mut config = super::docker_tests::configuration(&root, entry);
     config.path = path.into();
+    if path == "/deadline" {
+        config.request_ms = 300;
+    }
     if node {
         config.method = Method::POST
     }
@@ -42,10 +57,17 @@ async fn run(fault: Fault, path: &str, node: bool) -> Report {
     let report = {
         let operation = run.execute(&docker, &registry, plan, cancel, tx);
         tokio::pin!(operation);
-        if path == "/cancel" {
+        let stop = match path {
+            "/cancel" => Some(RuntimeProgress::ApplyingFault),
+            "/restore" => Some(RuntimeProgress::ObservingRecovery),
+            "/slow" => Some(RuntimeProgress::Baseline),
+            "/wait" => Some(RuntimeProgress::WaitingForReadiness),
+            _ => None,
+        };
+        if let Some(stop) = stop {
             tokio::select! {
-                result=&mut operation=>panic!("ended before injection {result:?}"),
-                phase=phases.wait_for(|s|*s==RuntimeProgress::ApplyingFault)=>{phase.unwrap();_keep.send_replace(true);}
+                result=&mut operation=>panic!("ended before cancellation {result:?}"),
+                phase=phases.wait_for(|s|*s==stop)=>{phase.unwrap();_keep.send_replace(true);}
             }
         }
         operation.await.unwrap()
@@ -137,4 +159,30 @@ async fn imported_http_cancel() {
     assert_eq!(r.baseline.verdict, Verdict::Resilient);
     assert_eq!(r.fault.verdict, Verdict::Cancelled);
     assert_eq!(r.recovery, Recovery::Unverified);
+}
+
+#[tokio::test]
+#[ignore = "real cancellation at imported campaign boundaries"]
+async fn imported_http_cancel_phases() {
+    for path in ["/wait", "/slow", "/restore"] {
+        let report = run(Fault::Latency, path, false).await;
+        if path == "/restore" {
+            assert_eq!(report.fault.verdict, Verdict::Cancelled);
+        } else {
+            assert_eq!(report.baseline.verdict, Verdict::Cancelled);
+            assert_eq!(report.fault.verdict, Verdict::NotRun);
+        }
+        assert_eq!(report.recovery, Recovery::Unverified);
+    }
+}
+
+#[tokio::test]
+#[ignore = "real workload timeout with a healthy baseline"]
+async fn imported_http_request_deadline() {
+    let report = run(Fault::UnavailableResponse, "/deadline", false).await;
+    assert_eq!(report.baseline.verdict, Verdict::Resilient);
+    let row = &report.fault.http.as_ref().unwrap().rows[1];
+    assert_eq!(row.kind, crate::runtime_results::RequestKind::Timeout);
+    assert!(row.activation_ms.is_some() && row.removed_ms.is_some());
+    assert_eq!(report.recovery, Recovery::ObservedAfterFault);
 }

@@ -109,7 +109,7 @@ impl PlanRef<'_> {
 #[serde(tag = "family", content = "report", rename_all = "camelCase")]
 pub enum Evidence {
     SourceMutation(mutation_results::Report),
-    RuntimeFault(runtime_results::Report),
+    RuntimeFault(Box<runtime_results::Report>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

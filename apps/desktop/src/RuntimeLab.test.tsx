@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { RuntimeLab } from "./RuntimeLab";
+import { RuntimeLab, Stage } from "./RuntimeLab";
 import type { RuntimeView } from "./runtimeContract";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -120,4 +120,36 @@ test("rejects readiness from a different project", async()=>{
   expect(await screen.findByText(/could not be verified/)).toBeTruthy();
   expect(screen.queryByText(/wrong.py/)).toBeNull();
   expect(screen.getByText("Prepare runtime plan")).toHaveProperty("disabled",true);
+});
+
+test.each(["unsupported", "recoveryBlocked", "isolationUnavailable"])(
+  "blocks imported preparation when readiness reports %s",
+  async state => {
+    const user = userEvent.setup();
+    bridge.mockImplementation(async command => command === "list_runtime_fixtures"
+      ? { fixtures: ["defensive", "fragile"], faults: ["latency"] }
+      : command === "runtime_compatibility"
+        ? { projectId: digest, entries: [["server.py", "python"]], state, reason: "Blocked by " + state }
+        : empty);
+    render(<RuntimeLab projectId={digest} />);
+    await user.selectOptions(screen.getByLabelText("Target mode"), "application");
+    await screen.findByText("server.py / python");
+    await user.selectOptions(screen.getByLabelText("Entry point and runtime"), "server.py");
+    await screen.findByText("Blocked by " + state);
+    expect(screen.getByText("Prepare runtime plan")).toHaveProperty("disabled", true);
+    expect(bridge.mock.calls.some(([command]) => command === "prepare_runtime")).toBe(false);
+  }
+);
+
+test("shows an evidence gap without inferring a healthy response or activation", () => {
+  render(<Stage heading="Fault workload" stage={{
+    verdict: "inconclusive", metrics: null, timeline: null, cleanupVerified: false,
+    http: { readyMs: 40, reason: "missingDependency", rows: [
+      { index: 2, startedMs: 50, durationMs: 120, kind: "timeout", status: null,
+        alive: true, dependency: false, activationMs: null, removedMs: null },
+    ] },
+  }} />);
+  expect(screen.getByText(/Incomplete observations/)).toBeTruthy();
+  expect(screen.getByRole("listitem").textContent).toContain("No confirmed fault");
+  expect(screen.queryByText(/Healthy/)).toBeNull();
 });

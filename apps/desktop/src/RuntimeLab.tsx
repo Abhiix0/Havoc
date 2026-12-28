@@ -232,9 +232,9 @@ export function Stage({
       <p>{stage.verdict.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)}</p>
       {stage.http && <>
         <p>Readiness {stage.http.readyMs===null?"unconfirmed":stage.http.readyMs+" ms"} / {stage.http.reason}</p>
-        {stage.http.reason!=="complete" && <p className="attention">Incomplete observations. No fault attribution.</p>}
-        <ol>{stage.http.rows.map(r=><li key={r.index}>
-          {r.activationMs!==null?"Fault":stage.http?.rows.some(previous=>previous.index<r.index && previous.removedMs!==null)?"After removal":"Healthy"} /
+        {(stage.http.reason!=="complete" || stage.verdict==="inconclusive") && <p className="attention">Incomplete observations. No fault attribution.</p>}
+        <ol>{stage.http.rows.map(r=><li key={r.index} value={r.index}>
+          +{r.startedMs} ms / {r.activationMs!==null?"Fault":stage.http?.rows.some(previous=>previous.index<r.index && previous.removedMs!==null)?"After removal":"No confirmed fault"} /
           {r.status===null?" No response":" HTTP "+r.status} / {r.kind} / {r.durationMs} ms /
           {r.alive?" running":" exited"} / {r.dependency?"dependency observed":"dependency absent"}
           {r.activationMs!==null && <> / activated +{r.activationMs} ms / {r.removedMs===null?"removal unknown":"removed +"+r.removedMs+" ms"}</>}

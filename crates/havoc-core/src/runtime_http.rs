@@ -79,10 +79,7 @@ impl Http {
                 RequestKind::Invalid if r.status.is_some_and(|s| (100..600).contains(&s)) => (),
                 RequestKind::Status
                     if r.status
-                        .is_some_and(|s| s != c.expected_status && (100..600).contains(&s)) =>
-                {
-                    ()
-                }
+                        .is_some_and(|s| s != c.expected_status && (100..600).contains(&s)) => {}
                 RequestKind::Interrupted | RequestKind::Timeout if r.status.is_none() => (),
                 _ => return None,
             }

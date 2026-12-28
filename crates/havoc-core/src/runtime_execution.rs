@@ -403,7 +403,11 @@ pub(crate) async fn execute_tracked(
             .as_ref()
             .is_none_or(|run| run.transition(Event::BaselinePassed, deadline).is_ok())
     {
-        progress.send_replace(RuntimeProgress::Fault);
+        progress.send_replace(if prepared.plan.application.is_some() {
+            RuntimeProgress::PreparingResources
+        } else {
+            RuntimeProgress::Fault
+        });
         Some(
             docker
                 .execute_runtime_stage(
@@ -419,20 +423,21 @@ pub(crate) async fn execute_tracked(
     } else {
         None
     };
+    let mut incomplete = false;
     if let (Some(run), Some(result)) = (&lifecycle, &fault) {
         let schedule = Some(prepared.plan.schedule);
+        let stage = crate::runtime_results::observed(
+            Some(result),
+            prepared.plan.fixture,
+            schedule,
+            prepared.plan.application(),
+        );
+        incomplete = prepared.plan.application.is_some()
+            && stage.verdict == crate::runtime_results::Verdict::Inconclusive;
         evidence_stored = run.registry.record_stage(
             run.id,
             1,
-            &crate::experiment::observations::StageEvidence::runtime(
-                schedule,
-                crate::runtime_results::observed(
-                    Some(result),
-                    prepared.plan.fixture,
-                    schedule,
-                    prepared.plan.application(),
-                ),
-            ),
+            &crate::experiment::observations::StageEvidence::runtime(schedule, stage),
         );
     }
     progress.send_replace(RuntimeProgress::Cleanup);
@@ -444,6 +449,7 @@ pub(crate) async fn execute_tracked(
             Outcome::Cancelled => RunOutcome::Cancelled,
             Outcome::TimedOut => RunOutcome::TimedOut,
             Outcome::Rejected => RunOutcome::Rejected,
+            _ if incomplete => RunOutcome::Failed,
             _ if fault.is_some() => RunOutcome::Completed,
             _ if *cancellation.borrow() || cancellation.has_changed().is_err() => {
                 RunOutcome::Cancelled

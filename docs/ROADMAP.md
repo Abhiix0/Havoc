@@ -1,12 +1,20 @@
 # Development roadmap
 
+## X08 imported HTTP experiments
+
+The [owner walkthrough and Docker matrix](../README.md#imported-runtime-acceptance) cover Python, JavaScript, erasable TypeScript and both approved offline payload types. Runtime eligibility is independent of test discovery. Each immutable plan binds a selected entry, snapshot, image, payload, private dependency, probes, workload, fault schedule and limits. The existing authorization, ownership, cleanup and history gates apply. Diagnostic fixture mode remains available.
+
+Native Windows checks reached the approval dialog, dismissal, fresh preparation and discard with Start disabled. Ghost blocked missing wheels and a TSX-only project. The controls were reachable by scrolling at 1220 x 847. A successful owner-approved run, native cancellation, Docker-unavailable and recovery-blocked checks, and native history after restart remain outstanding. The shared container boundary limits this profile to trusted projects. No release approval is implied.
+
+**X08 release blocker.** The request-timeout case first failed before readiness (experiment `961c0eea-854a-4af1-9bcf-588b0d20ce42`). The supervisor reported infrastructure failure with no request rows. No fault ran and cleanup was verified. The cause is unresolved. The isolated rerun and the final 29-test Docker suite passed with unchanged deadlines. Neither establishes a timing fix.
+
 ## Phase X implementation closed for supported profiles
 
 At `03dc11c`, the production offline provisioning workflows support approved Python wheels for unittest and approved npm tarballs for JavaScript and erasable TypeScript `node:test`. Both runners also support dependency-free projects. Analysis shows compatibility and prerequisites. The native folder picker, plan review, authorization and explicit Provision step are separate from experiment approval and Start.
 
 Docker tests verified reuse of both payload types across registry reopen. The immutable experiment plan binds the selected project, runner, pinned runtime and exact dependency inputs and payload. Baseline and mutant stages use the same verified dependency identity. See the [supported configurations and owner checks](../README.md#imported-project-acceptance).
 
-**Deferred execution and acquisition.** Real pytest, Jest, Vitest, JSX and TSX execution, native npm dependencies, lifecycle scripts, online artifact acquisition and imported application runtime chaos remain outside the supported profiles. Runtime chaos remains limited to HAVOC-owned fixtures.
+**Deferred execution and acquisition.** Real pytest, Jest, Vitest, JSX and TSX execution, native npm dependencies, lifecycle scripts and online artifact acquisition remain outside the supported profiles.
 
 **Release approval remains outstanding.** Successful native owner acceptance is pending. Intermittent execution timing, missing runtime observations and restart reconciliation failures remain unresolved release blockers despite passing reruns. The historical container `9076a6f3b8eb` lacks a durable ownership record and must remain untouched.
 
@@ -22,7 +30,7 @@ Docker tests verified reuse of both payload types across registry reopen. The im
 
 Native WebView2 verification at 125% covered all seven workspaces at four window sizes, scoped execution and approval expiry, and persisted history beyond the first global page. Windows scaling at 100% and 150%, Linux core tests, and Windows file-symlink coverage remain unverified in this environment. Native Docker-unavailable and unresolved-recovery project-switching journeys still need dedicated verification. Owner review and hands-on acceptance are pending.
 
-**X06 and X07 acceptance remains partial.** Scoped discovery returns runner prerequisites, evidence paths and supported extensions. Readiness is advisory. Preparation checks the current inputs and pinned image again. The README includes local acceptance fixtures. No approved pytest, Jest or Vitest closure was available. These adapters remain disabled, as do JSX/TSX execution, native npm artifacts and imported runtime applications. X08 requires a separate scope decision.
+**X06 and X07 acceptance remains partial.** Scoped discovery returns runner prerequisites, evidence paths and supported extensions. Readiness is advisory. Preparation checks the current inputs and pinned image again. The README includes local acceptance fixtures. No approved pytest, Jest or Vitest closure was available. These adapters remain disabled, as do JSX/TSX execution, native npm artifacts and unsupported application profiles.
 
 The 2026-12-28 Docker matrix verified JS and erasable TS, nested npm dependencies and read-only mounts. npm experiments `1a390629-74c6-409a-be28-e6d32553151b` and `a5a26741-2bd1-424d-87dc-4e03752c6d3a` reused the same payload across registry reopen. The initial Python suite returned an inconclusive cancellation and four unresolved cleanups. The second wheel-backed baseline `89150937-6cfe-4734-a5b5-b45e816c5082` took 19,670 ms and had no score. Ownership-checked reconciliation cleared all pending records in the retained temporary registries `.tmp6BRjio`, `.tmpDmy205`, `.tmpYViZgY` and `.tmpgH6JQ7`. All five imported Python tests then passed under the same deadlines. Wheel experiments `fef45d59-71e2-46b3-a35c-43b9a6f75893` and `a1dd961b-6e49-4c40-9dd6-61456934a273` reused the same payload. Each successful two-edit fixture recorded one assertion kill and one survivor with unchanged SHA-256 source inventories. The first runtime sweep also lacked a fault timeline after the malformed-body case. The isolated repeat passed all seven faults. The final serial Docker regression passed all 22 tests with unchanged limits (TEMP log `havoc-x07-final-docker.log`). Timing and intermittent recovery remain release blockers. See local TEMP logs `havoc-x07-2ed52a7-docker.log`, `havoc-x07-python-retry.log` and `havoc-x07-runtime-retry.log`.
 
