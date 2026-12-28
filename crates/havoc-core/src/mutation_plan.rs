@@ -339,7 +339,7 @@ impl Plan {
             let discovery = runner.discovery;
             let (wheels, tests) = if let Some((binding, folder)) = runner.wheels {
                 binding.verify(registry, project, &root, &report, folder)?;
-                (Some(binding), discovery.specification())
+                (Some(binding), discovery.with_wheels())
             } else {
                 let config =
                     crate::compatibility::ImportedConfiguration::validate(&report, discovery)?;

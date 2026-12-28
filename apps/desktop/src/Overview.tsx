@@ -113,7 +113,7 @@ export function Capabilities({ project }: { project: ProjectReport }) {
           ? "Unsupported · no Python detected"
           : blocked
             ? "Blocked · check discovery warnings, pytest and declared dependencies"
-            : "Trusted, dependency-free Python unittest only. Eligibility checked during preparation.",
+            : "Trusted Python unittest with optional verified wheels. Eligibility checked during preparation.",
         "Runtime chaos": "HAVOC fixtures only",
       }}
     />

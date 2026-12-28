@@ -129,5 +129,11 @@ The supported input is a dedicated folder of pure Python `py3-none-any`
 wheels with contiguous stored or deflated regular file entries, without
 ZIP extras, data descriptors or explicit directory entries. Limits include
 64 wheels, 8 MiB per archive, 32 MiB including installer files and 32 MiB
-expanded. The approved publisher and code must be trusted. Provisioning
-does not enable dependency-backed test execution yet.
+expanded. The approved publisher and code must be trusted. After
+verifying a wheel folder for a trusted project, rediscover Python mutations
+in Analysis. Select up to six, choose root or tests/ unittest discovery,
+review the matching input and payload hashes, authorize the experiment
+separately and select Start. The isolated runner adds /workspace first and
+appends /dependencies after the standard library. Project code shares the
+interpreter and can affect instrumentation. Treat findings as development
+observations. The synthetic example above deliberately fails on import.

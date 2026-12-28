@@ -1,6 +1,6 @@
 import { array, boolean, nullable, oneOf, record, text, type Check } from "./ipcValidation";
 import { faults, fixtures, schedule, stage } from "./runtimeContract";
-import { diff } from "./mutationContract";
+import { diff, hasValidBinding, type WheelBinding } from "./mutationContract";
 
 const uint: Check<number> = (value): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
@@ -14,8 +14,12 @@ function either<A, B>(first: Check<A>, second: Check<B>): Check<A | B> {
   return (value): value is A | B => first(value) || second(value);
 }
 
+const sourceBase = record({ family: oneOf("sourceMutation"), fixture: oneOf("python", "javaScript", "typeScript") });
+type SourceSelection = (typeof sourceBase extends Check<infer T> ? T : never) & { wheels?:WheelBinding };
+const sourceSelection: Check<SourceSelection> = (value): value is SourceSelection =>
+  sourceBase(value) && hasValidBinding(value) && (!value.wheels || value.fixture === "python");
 export const selection = either(
-  record({ family: oneOf("sourceMutation"), fixture: oneOf("python", "javaScript", "typeScript") }),
+  sourceSelection,
   record({ family: oneOf("runtimeFault"), fixture: oneOf(...fixtures), fault: oneOf(...faults) }),
 );
 const mutationVerdict = oneOf("passed", "testFailed", "killed", "survived", "invalid",
@@ -63,7 +67,7 @@ const mutationStageBase = record({ family: oneOf("sourceMutation"), diff: nullab
 type MutationStage = (typeof mutationStageBase extends Check<infer T> ? T : never) &
   { unittest?: typeof unittestEvidence extends Check<infer T> ? T : never };
 const mutationStage: Check<MutationStage> = (value): value is MutationStage =>
-  mutationStageBase(value) && (!("unittest" in value) || unittestEvidence(value.unittest));
+  mutationStageBase(value) && (!("unittest" in value) || (unittestEvidence(value.unittest) && hasValidBinding(value.unittest)));
 const stageEvidence = either(
   mutationStage,
   record({ family: oneOf("runtimeFault"), approvedFault: nullable(schedule),

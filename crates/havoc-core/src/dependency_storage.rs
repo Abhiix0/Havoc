@@ -22,7 +22,7 @@ const WORK_BYTES: i64 = 128 * 1024 * 1024;
 const READY_BYTES: i64 = 32 * 1024 * 1024;
 const TOTAL_BYTES: i64 = 256 * 1024 * 1024;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DependencyIdentity {
     pub(crate) input_digest: String,

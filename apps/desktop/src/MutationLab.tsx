@@ -120,7 +120,7 @@ export function MutationLab({
               <code>{project.root}</code>
               {sourceScope && <p>Mutation discovery scope {sourceScope.kind === "project" ? "· Entire project" : "· " + sourceScope.path}</p>}
               <p>
-                Use trusted, dependency-free Python development code. A baseline must verify comparable unittest
+                Use trusted Python code and approved wheel publishers. Project code shares the runner interpreter. A baseline must verify comparable unittest
                 execution.
               </p>
               <label>
@@ -244,6 +244,13 @@ export function MutationLab({
               <dt>Image</dt>
               <dd style={{ overflowWrap: "anywhere" }}>
                 <code>{plan.tests.image.reference}</code>
+                {plan.wheels && <>
+                  <p>Python {plan.wheels.python} / {plan.wheels.adapter}</p>
+                  <p>Manifest {plan.wheels.manifest}</p>
+                  <p>Lock {plan.wheels.lock}</p>
+                  <p>Input {plan.wheels.identity.inputDigest}</p>
+                  <p>Read-only payload {plan.wheels.identity.payloadDigest}</p>
+                </>}
               </dd>
             </div>
             <div>

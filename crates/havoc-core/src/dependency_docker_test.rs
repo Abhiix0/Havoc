@@ -172,7 +172,7 @@ async fn offline_dependency_installation_streams_and_verifies_the_payload() {
         assert!(
             crate::mutation_run::MutationAuthorizations::default()
                 .record_native_approval(&plan)
-                .is_err()
+                .is_ok()
         );
         Coordinator::discard_prepared(&registry, plan.id(), || plan.discard(&registry)).unwrap();
         std::fs::write(project.path().join("requirements.txt"), b"example==1.1").unwrap();

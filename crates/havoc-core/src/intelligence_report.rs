@@ -41,7 +41,7 @@ impl Report {
         let consistent = detail
             .observations
             .iter()
-            .all(|row| match (&row.evidence, selection) {
+            .all(|row| match (&row.evidence, &selection) {
                 (StageEvidence::SourceMutation { diff, .. }, Selection::SourceMutation { .. }) => {
                     row.stage != 0 || diff.is_none()
                 }

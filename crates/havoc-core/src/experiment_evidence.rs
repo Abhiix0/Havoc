@@ -77,18 +77,19 @@ impl StageEvidence {
     pub(crate) fn mutation_stage(
         diff: Option<SourceDiff>,
         imported: bool,
+        wheels: Option<&crate::compatibility::WheelBinding>,
         step: &crate::mutation_run::Step,
         baseline: Option<&crate::mutation_run::Step>,
     ) -> Self {
         let mut evidence = Self::mutation(
             diff,
-            mutation_results::classify_workload(step, baseline, imported),
+            mutation_results::classify_workload(step, baseline, imported, wheels),
         );
         if imported
             && let crate::mutation_run::Step::Executed { result, .. } = step
             && let Self::SourceMutation { unittest, .. } = &mut evidence
         {
-            *unittest = crate::unittest::parse(result);
+            *unittest = crate::unittest::bound(result, wheels);
         }
         evidence
     }

@@ -26,6 +26,12 @@ impl Discovery {
         }
     }
 
+    pub(crate) fn with_wheels(self) -> TestSpec {
+        let mut tests = self.specification();
+        tests.arguments.insert(5, "verified-wheels-v1".into());
+        tests
+    }
+
     pub fn specification(self) -> TestSpec {
         let mut tests = Fixture::Python.tests();
         tests.arguments = [
@@ -65,9 +71,20 @@ pub enum TestOutcome {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Evidence {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wheels: Option<Box<crate::compatibility::WheelBinding>>,
     pub status: Status,
     pub discovered: Vec<String>,
     pub executed: Vec<(String, Option<TestOutcome>)>,
+}
+
+pub(crate) fn bound(
+    result: &FixtureResult,
+    wheels: Option<&crate::compatibility::WheelBinding>,
+) -> Option<Evidence> {
+    let mut evidence = parse(result)?;
+    evidence.wheels = wheels.cloned().map(Box::new);
+    Some(evidence)
 }
 
 pub fn parse(result: &FixtureResult) -> Option<Evidence> {
@@ -92,7 +109,10 @@ fn parse_frame(output: &str) -> Option<Evidence> {
         return None;
     }
     let evidence: Evidence = serde_json::from_str(frame).ok()?;
-    if !evidence.consistent() || (evidence.status == Status::Complete && !evidence.complete()) {
+    if evidence.wheels.is_some()
+        || !evidence.consistent()
+        || (evidence.status == Status::Complete && !evidence.complete())
+    {
         return None;
     }
     Some(evidence)
@@ -145,7 +165,11 @@ impl Evidence {
     }
 
     pub fn compare(&self, mutant: &Self) -> Verdict {
-        if !self.baseline_passed() || !mutant.complete() || self.discovered != mutant.discovered {
+        if self.wheels != mutant.wheels
+            || !self.baseline_passed()
+            || !mutant.complete()
+            || self.discovered != mutant.discovered
+        {
             return Verdict::Inconclusive;
         }
         let mut killed = false;
@@ -175,6 +199,31 @@ mod tests {
         format!(
             "{PREFIX}{{\"status\":\"complete\",\"discovered\":[\"test_api.Test.test_case\"],\"executed\":[[\"test_api.Test.test_case\",\"{outcome}\"]]}}\n"
         )
+    }
+
+    #[test]
+    fn wheel_evidence_requires_identical_runtime_and_payload() {
+        let mut baseline = parse_frame(&frame("passed")).unwrap();
+        let mut mutant = parse_frame(&frame("assertionFailure")).unwrap();
+        let binding = crate::compatibility::WheelBinding {
+            project: "1".repeat(64),
+            manifest: "2".repeat(64),
+            lock: "3".repeat(64),
+            python: "3.12.16".into(),
+            adapter: "python-unittest-v1".into(),
+            identity: crate::registry::DependencyIdentity {
+                input_digest: "4".repeat(64),
+                payload_digest: "5".repeat(64),
+            },
+        };
+        baseline.wheels = Some(Box::new(binding.clone()));
+        assert_eq!(baseline.compare(&mutant), Verdict::Inconclusive);
+        mutant.wheels = Some(Box::new(binding));
+        assert_eq!(baseline.compare(&mutant), Verdict::Killed);
+        mutant.wheels.as_mut().unwrap().identity.payload_digest = "6".repeat(64);
+        assert_eq!(baseline.compare(&mutant), Verdict::Inconclusive);
+        let forged = format!("{PREFIX}{}\n", serde_json::to_string(&baseline).unwrap());
+        assert!(parse_frame(&forged).is_none());
     }
 
     #[test]

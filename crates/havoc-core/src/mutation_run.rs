@@ -78,8 +78,11 @@ fn validate(plan: &Plan, now: Instant) -> Result<(), Rejection> {
     if now.saturating_duration_since(plan.prepared) >= MAX_PLAN_AGE {
         return Err(Rejection::StalePlan);
     }
-    // Keep wheel-backed execution closed until the runner records dependency identity.
-    if plan.wheels.is_some() {
+    if plan.wheels.as_ref().is_some_and(|w| {
+        !w.valid()
+            || plan.project_id.as_ref() != Some(&w.project)
+            || plan.scope.kind != ScopeKind::Imported
+    }) {
         return Err(Rejection::ImportedExecution);
     }
     let expected = match (plan.scope.kind, plan.unittest) {
@@ -91,7 +94,11 @@ fn validate(plan: &Plan, now: Instant) -> Result<(), Rejection> {
                         && !crate::mutation::test_or_declaration(&mutant.diff.mutation.path)
                 }) =>
         {
-            discovery.specification()
+            if plan.wheels.is_some() {
+                discovery.with_wheels()
+            } else {
+                discovery.specification()
+            }
         }
         _ => return Err(Rejection::ImportedExecution),
     };
@@ -258,6 +265,7 @@ async fn run_batch(
                 &crate::experiment::observations::StageEvidence::mutation_stage(
                     None,
                     plan.imported(),
+                    plan.wheels.as_ref(),
                     &evidence.baseline,
                     None,
                 ),
@@ -316,6 +324,7 @@ fn store_mutant(
             &crate::experiment::observations::StageEvidence::mutation_stage(
                 Some(plan.mutants[index].diff.clone()),
                 plan.imported(),
+                plan.wheels.as_ref(),
                 step,
                 Some(baseline),
             ),

@@ -35,6 +35,8 @@ function Investigation({ entry: e, findings, open }: Props & { entry: Experiment
     <section className="stack" aria-label="Experiment details">
       <h2>{label(e)}</h2>
       <code>{id}</code>
+      {e.plan.selection.family === "sourceMutation" && e.plan.selection.wheels &&
+        <p style={{overflowWrap:"anywhere"}}>Python {e.plan.selection.wheels.python} / unittest / payload {e.plan.selection.wheels.identity.payloadDigest}</p>}
       <Facts
         values={{
           Workload: outcome(e),

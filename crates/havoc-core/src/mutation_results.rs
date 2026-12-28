@@ -76,7 +76,8 @@ pub struct Report {
 impl Report {
     pub fn from_evidence(batch: BatchEvidence) -> Self {
         let imported = batch.plan.imported();
-        let baseline = classify_workload(&batch.baseline, None, imported);
+        let baseline =
+            classify_workload(&batch.baseline, None, imported, batch.plan.wheels.as_ref());
         let mutants = batch
             .plan
             .mutants
@@ -84,7 +85,12 @@ impl Report {
             .zip(batch.mutants)
             .map(|(mutant, step)| MutantResult {
                 diff: mutant.diff,
-                observation: classify_workload(&step, Some(&batch.baseline), imported),
+                observation: classify_workload(
+                    &step,
+                    Some(&batch.baseline),
+                    imported,
+                    batch.plan.wheels.as_ref(),
+                ),
             })
             .collect::<Vec<_>>();
         let score = score(mutants.iter().map(|mutant| mutant.observation.verdict));
@@ -104,6 +110,7 @@ pub(crate) fn classify_workload(
     step: &Step,
     baseline: Option<&Step>,
     imported: bool,
+    wheels: Option<&crate::compatibility::WheelBinding>,
 ) -> Observation {
     let mut observation = classify(step, baseline.is_none());
     if !imported {
@@ -116,7 +123,7 @@ pub(crate) fn classify_workload(
         return observation;
     }
     observation.evidence = None;
-    observation.verdict = match (baseline, crate::unittest::parse(result)) {
+    observation.verdict = match (baseline, crate::unittest::bound(result, wheels)) {
         (None, Some(tests)) if tests.baseline_passed() => Verdict::Passed,
         (None, Some(tests))
             if tests.status == crate::unittest::Status::Complete
@@ -126,8 +133,10 @@ pub(crate) fn classify_workload(
         {
             Verdict::TestFailed
         }
-        (Some(Step::Executed { result, .. }), Some(tests)) => crate::unittest::parse(result)
-            .map_or(Verdict::Inconclusive, |baseline| baseline.compare(&tests)),
+        (Some(Step::Executed { result, .. }), Some(tests)) => {
+            crate::unittest::bound(result, wheels)
+                .map_or(Verdict::Inconclusive, |baseline| baseline.compare(&tests))
+        }
         _ => Verdict::Inconclusive,
     };
     observation.reason = match observation.verdict {

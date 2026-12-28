@@ -62,7 +62,7 @@ pub fn imported_eligibility(
     eligible(report, false)
 }
 
-fn eligible(report: &ProjectReport, wheels: bool) -> Result<(), ImportRestriction> {
+pub(crate) fn eligible(report: &ProjectReport, wheels: bool) -> Result<(), ImportRestriction> {
     use crate::project::EntryKind;
     if !report.complete {
         return Err(ImportRestriction::IncompleteInspection);
@@ -117,18 +117,30 @@ impl From<unittest::Discovery> for Runner<'_> {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct WheelBinding {
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WheelBinding {
     pub(crate) project: String,
     pub(crate) manifest: String,
     pub(crate) lock: String,
     pub(crate) python: String,
-    pub(crate) adapter: &'static str,
+    pub(crate) adapter: String,
     pub(crate) identity: crate::registry::DependencyIdentity,
 }
 
 impl WheelBinding {
+    pub(crate) fn valid(&self) -> bool {
+        self.adapter == "python-unittest-v1"
+            && [
+                &self.project,
+                &self.lock,
+                &self.manifest,
+                &self.identity.payload_digest,
+                &self.identity.input_digest,
+            ]
+            .iter()
+            .all(|s| crate::safety::valid_digest(s))
+    }
     pub(crate) fn verify(
         &self,
         registry: &crate::registry::Registry,

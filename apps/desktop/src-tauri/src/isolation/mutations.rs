@@ -257,6 +257,7 @@ async fn prepare_imported_job(
         cancel,
         done,
     });
+    let wheels = lab.dependencies.selected(&scope);
     lab.mutations.preparing = Some(id);
     lab.mutations.results = None;
     let inner = Arc::clone(&state.inner);
@@ -275,7 +276,10 @@ async fn prepare_imported_job(
                 Coordinator::prepare_imported_mutation_tracked(
                     &storage,
                     &source,
-                    discovery,
+                    wheels.as_ref().map_or_else(
+                        || discovery.into(),
+                        |w| w.ready.unittest(discovery, &w.folder),
+                    ),
                     &selected,
                     source_scope,
                     id,

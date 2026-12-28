@@ -94,6 +94,19 @@ pub struct Ready {
     identity: DependencyIdentity,
 }
 impl Ready {
+    pub fn eligibility(
+        &self,
+        registry: &Registry,
+        project: &ProjectRoot,
+        folder: &ProjectRoot,
+        report: &crate::project::ProjectReport,
+    ) -> Result<(), crate::compatibility::ImportRestriction> {
+        let config = self.unittest(crate::unittest::Discovery::ProjectRoot, folder);
+        let (binding, folder) = config
+            .wheels
+            .ok_or(crate::compatibility::ImportRestriction::StaleDependencies)?;
+        binding.verify(registry, project, project, report, folder)
+    }
     pub async fn remove(&self, docker: &Docker, registry: &Registry) -> Result<(), IsolationError> {
         registry.retire_python(self.review.resource, &self.identity)?;
         docker.recover(registry, self.review.resource).await
@@ -112,7 +125,7 @@ impl Ready {
                     manifest: self.review.manifest_sha256.clone(),
                     lock: self.review.lock_sha256.clone(),
                     python: self.review.python.clone(),
-                    adapter: "python-unittest-v1",
+                    adapter: "python-unittest-v1".into(),
                     identity: self.identity.clone(),
                 },
                 folder,

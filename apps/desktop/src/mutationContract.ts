@@ -63,7 +63,7 @@ interface Report {
 }
 export interface MutationView {
   preparing?: string;
-  plan: Plan | null;
+  plan: (Plan & {wheels?:WheelBinding}) | null;
   authorization: "required" | "approved" | "expired" | "consumed";
   progress: { baselineFinished: boolean; finished: number; total: number } | null;
   result: Report | null;
@@ -77,12 +77,13 @@ export const discoveryBudget = oneOf("entries", "attempts", "bytes", "acceptedFi
 export const isDiscoveryScope: Check<DiscoveryScope> = (value): value is DiscoveryScope =>
   record({kind: oneOf("project")})(value) ||
   record({kind: oneOf("directory", "file"), path: text})(value);
-const importRestriction = oneOf("incompleteInspection", "declaredDependencies", "unsupportedRunner", "missingTestDirectory");
-export type ImportRestriction = "incompleteInspection" | "declaredDependencies" | "unsupportedRunner" | "missingTestDirectory";
+const importRestriction = oneOf("incompleteInspection", "declaredDependencies", "staleDependencies", "unsupportedRunner", "missingTestDirectory");
+export type ImportRestriction = "incompleteInspection" | "declaredDependencies" | "staleDependencies" | "unsupportedRunner" | "missingTestDirectory";
 
 export const importRestrictionText: Record<ImportRestriction, string> = {
   incompleteInspection: "Project inspection is incomplete. Execution prerequisites cannot be verified.",
-  declaredDependencies: "Imported execution requires a project with no declared dependencies.",
+  declaredDependencies: "Verify an offline wheel folder for root requirements.txt in Test Candidates before rediscovering Python mutations.",
+  staleDependencies: "The manifest, wheel folder or payload changed. Verify dependencies again in Test Candidates.",
   unsupportedRunner: "Imported execution requires Python unittest and test_*.py files. Pytest and JavaScript runners are unsupported.",
   missingTestDirectory: "Choose project-root discovery or provide a tests/ directory.",
 };
@@ -117,11 +118,21 @@ const mutation: Check<Mutation> = (value): value is Mutation => baseMutation(val
 const snapshot = record<Snapshot>({ id, digest: hash });
 export const diff = record<Diff>({ mutation, changedHash: hash });
 const limits = record<Limits>({ cpuMillis: uint, memoryMib: uint, pids: uint, tmpMib: uint, timeoutMs: uint, outputBytes: uint });
-const plan = record<Plan>({
+const wheelBinding = record({
+  project: hash, manifest: hash, lock: hash, python: text, adapter: oneOf("python-unittest-v1"),
+  identity: record({inputDigest: hash, payloadDigest: hash}),
+});
+export type WheelBinding = typeof wheelBinding extends Check<infer T> ? T : never;
+export function hasValidBinding(value: object): value is { wheels?: WheelBinding } {
+  return !("wheels" in value) || wheelBinding(value.wheels);
+}
+const planBase = record<Plan>({
   id, fixture, scope: record({ id, kind: oneOf("fixture", "imported") }), baseline: snapshot,
   tests: record({ image: record({ id: text, reference: text }), executable: text, arguments: array(text, 8), limits, network: oneOf("disabled") }),
   mutants: array(record({ diff, snapshot }), 6), maxMutants: uint, maxTotalMs: uint,
 });
+const plan: Check<Plan & {wheels?:WheelBinding}> = (value): value is Plan & {wheels?:WheelBinding} =>
+  planBase(value) && hasValidBinding(value) && (!value.wheels || (value.scope.kind === "imported" && value.fixture === "python"));
 const observation = record<Observation>({
   verdict: oneOf(...verdicts), reason: text, evidence: nullable(oneOf("HAVOC:passed", "HAVOC:assertion", "HAVOC:invalid")),
   durationMs: nullable(uint), exitCode: nullable(int), cleanupVerified: nullable(boolean),

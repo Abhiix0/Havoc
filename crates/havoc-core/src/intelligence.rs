@@ -233,7 +233,7 @@ impl Finding {
         Some(Self {
             id: source::hash(&key),
             experiment_id,
-            selection,
+            selection: selection.clone(),
             rule: signal.rule,
             rule_version: RULE_SET_VERSION,
             category: signal.category,

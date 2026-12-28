@@ -127,7 +127,7 @@ export function Settings({
               Concurrency: "One active project and one experiment",
               Sources: "Read-only inspection · 64 files · up to 128 KiB per file and 1 MiB total",
               Mutation:
-                "Up to six single-edit mutants. Imported execution requires trusted, dependency-free Python unittest.",
+                "Up to six single-edit mutants. Imported execution requires trusted Python unittest with optional verified wheels.",
               Runtime: "Only HAVOC-owned fixtures and fixed schedules",
               Isolation:
                 "Pinned Linux images · read-only snapshots · external network disabled. Review CPU, memory, process, output and time limits on the plan.",

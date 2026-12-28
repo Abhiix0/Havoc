@@ -8,7 +8,30 @@ pub(super) struct StateData {
     prepared: Option<Box<Prepared>>,
     authorized: Option<Authorized>,
     last: Option<View>,
-    ready: Option<Box<offline_python::Ready>>,
+    ready: Option<Selection>,
+}
+#[derive(Clone)]
+pub(crate) struct Selection {
+    project: Arc<ProjectRoot>,
+    pub(crate) folder: Arc<ProjectRoot>,
+    pub(crate) ready: Arc<offline_python::Ready>,
+}
+impl StateData {
+    pub(super) fn selected(&self, project: &Arc<ProjectRoot>) -> Option<Selection> {
+        self.ready
+            .as_ref()
+            .filter(|s| Arc::ptr_eq(project, &s.project))
+            .cloned()
+    }
+}
+impl IsolationState {
+    pub(crate) async fn wheels(
+        &self,
+        root: &Arc<ProjectRoot>,
+    ) -> Option<(Selection, Arc<Registry>)> {
+        let lab = self.inner.lock().await;
+        Some((lab.dependencies.selected(root)?, lab.registry.clone()?))
+    }
 }
 
 #[derive(Deserialize)]
@@ -108,7 +131,10 @@ pub async fn dependency_status(
     state: State<'_, IsolationState>,
 ) -> Result<Option<View>, String> {
     let lab = state.inner.lock().await;
-    selected(&window, &project, &request.project_id)?;
+    let root = selected(&window, &project, &request.project_id)?;
+    if lab.dependencies.ready.is_some() && lab.dependencies.selected(&root).is_none() {
+        return Ok(None);
+    }
     Ok(lab.dependencies.view(&request.project_id))
 }
 
@@ -177,7 +203,7 @@ pub async fn prepare_dependencies(
             let docker = Docker::open(&registry).map_err(|e| e.to_string())?;
             offline_python::prepare(&docker, &registry, &root, &folder, &requests)
                 .await
-                .map(Some)
+                .map(|plan| Some((plan, folder)))
                 .map_err(|e| e.to_string())
         }
         .await;
@@ -190,17 +216,21 @@ pub async fn prepare_dependencies(
         let mut restore = *requests.borrow();
         match result {
             Ok(None) => restore = true,
-            Ok(Some(Preparation::Ready(ready))) => {
+            Ok(Some((Preparation::Ready(ready), folder))) => {
                 view.stage = "verified";
                 view.id = ready.review().resource;
                 view.review = Some(ready.review().clone());
                 view.message = Some(format!(
-                    "Verified payload {}. Supported test adapter not yet enabled.",
+                    "Verified payload {}. Rediscover Python mutations to use this payload with unittest.",
                     ready.payload_digest()
                 ));
-                lab.dependencies.ready = Some(ready);
+                lab.dependencies.ready = Some(Selection {
+                    ready: Arc::from(ready),
+                    folder: Arc::new(folder),
+                    project: root,
+                });
             }
-            Ok(Some(Preparation::ApprovalRequired(plan))) => {
+            Ok(Some((Preparation::ApprovalRequired(plan), _))) => {
                 view.stage = "review";
                 view.id = plan.review().resource;
                 view.review = Some(plan.review().clone());
@@ -399,8 +429,8 @@ pub async fn remove_dependency_payload(
     }
     let ready = lab
         .dependencies
-        .ready
-        .as_ref()
+        .selected(&selected(&window, &project, &request.project_id)?)
+        .map(|s| s.ready)
         .filter(|r| r.review().resource == request.id && r.review().project == request.project_id)
         .ok_or(STALE)?;
     let registry = storage(&lab)?;

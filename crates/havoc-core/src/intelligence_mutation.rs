@@ -9,7 +9,10 @@ use crate::{
 };
 
 pub fn signals(detail: &Detail) -> Vec<Signal> {
-    let Selection::SourceMutation { unittest, .. } = detail.entry.plan.selection() else {
+    let Selection::SourceMutation {
+        unittest, wheels, ..
+    } = detail.entry.plan.selection()
+    else {
         return Vec::new();
     };
     let imported = unittest.is_some();
@@ -19,7 +22,16 @@ pub fn signals(detail: &Detail) -> Vec<Signal> {
         .find(|row| row.stage == 0)
         .map(|row| &row.evidence);
     let mut findings = Vec::new();
-    let passed = baseline.is_some_and(|evidence| valid_baseline(evidence, imported));
+    let passed = baseline.is_some_and(|evidence| {
+        valid_baseline(evidence, imported)
+            && match evidence {
+                StageEvidence::SourceMutation { unittest, .. } => {
+                    unittest.as_ref().and_then(|u| u.wheels.as_ref()) == wheels.as_ref()
+                        && wheels.as_ref().is_none_or(|w| imported && w.valid())
+                }
+                _ => false,
+            }
+    });
     if let Some(StageEvidence::SourceMutation {
         verdict: Verdict::TestFailed,
         ..

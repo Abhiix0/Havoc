@@ -193,30 +193,33 @@ pub struct MutationDiscovery {
 
 #[tauri::command]
 pub async fn discover_project_mutations(
+    isolation: State<'_, crate::isolation::IsolationState>,
     project_id: String,
     scope: havoc_core::source::Scope,
     state: State<'_, ProjectState>,
 ) -> Result<Option<MutationDiscovery>, ProjectError> {
     let operation = state.begin()?;
     let root = operation.selected()?;
+    let wheels = isolation.wheels(&root).await;
     async_runtime::spawn_blocking(move || {
         if root.project_id().as_deref() != Some(project_id.as_str()) {
             return Err(ProjectError::DifferentProject);
         }
         let discovery =
             havoc_core::mutation::discover_scoped(&root, scope).map_err(ProjectError::from)?;
-        let compatibility = havoc_core::compatibility::ImportedConfiguration::validate(
-            &root.inspect(),
-            havoc_core::unittest::Discovery::ProjectRoot,
-        );
-        let restriction = compatibility.as_ref().err().copied();
+        let report = root.inspect();
+        let restriction = match wheels {
+            Some((selection, registry)) => selection
+                .ready
+                .eligibility(&registry, &root, &selection.folder, &report)
+                .err(),
+            None => havoc_core::compatibility::imported_eligibility(&report).err(),
+        };
         let selectable_ids = discovery
             .candidates
             .iter()
             .filter(|candidate| {
-                compatibility
-                    .as_ref()
-                    .is_ok_and(|configuration| configuration.supports_language(candidate.language))
+                restriction.is_none() && candidate.language == havoc_core::source::Language::Python
             })
             .map(|candidate| candidate.id.clone())
             .collect();

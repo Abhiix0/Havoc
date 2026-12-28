@@ -66,10 +66,17 @@ class Result(unittest.TestResult):
 
 
 def run():
-    start = sys.argv[1]
+    start = sys.argv[-1]
+    wheels = sys.argv[1:-1] == ["verified-wheels-v1"]
+    if sys.argv[1:-1] and not wheels:
+        raise ValueError("Unsupported runner mode")
     if start not in (".", "tests"):
         return {"status": "incomplete", "discovered": [], "executed": []}
     os.chdir("/workspace")
+    if wheels:
+        if not os.path.isdir("/dependencies"):
+            raise ImportError("Missing verified wheel mount")
+        sys.path.append("/dependencies")
     sys.path.insert(0, "/workspace")
     loader = unittest.TestLoader()
     suite = loader.discover(start_dir=start, pattern="test_*.py")

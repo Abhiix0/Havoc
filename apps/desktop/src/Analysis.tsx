@@ -311,7 +311,7 @@ export function Analysis({
       {section === "Test Candidates" && (
         <>
           <p>
-            Detection is unverified. Only dependency-free Python unittest with test_*.py at the root or in
+            Detection is unverified. Python unittest with no dependencies or verified offline wheels and test_*.py at the root or in
             tests/ can be prepared for Linux containers with external networking disabled.
           </p>
           {project.projectId && <Dependencies key={project.projectId} projectId={project.projectId} locked={locked} />}

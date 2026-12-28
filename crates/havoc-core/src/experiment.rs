@@ -19,13 +19,15 @@ use crate::{mutation_plan, mutation_results, runtime, runtime_results, safety::R
 
 pub const SCHEMA_VERSION: u32 = 1;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "family", rename_all = "camelCase")]
 pub enum Selection {
     SourceMutation {
         fixture: mutation_plan::Fixture,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         unittest: Option<crate::unittest::Discovery>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        wheels: Option<Box<crate::compatibility::WheelBinding>>,
     },
     RuntimeFault {
         fixture: runtime::Fixture,
@@ -54,7 +56,7 @@ impl PlanIdentity {
     }
 
     pub fn selection(&self) -> Selection {
-        self.selection
+        self.selection.clone()
     }
 
     pub fn validate(&self) -> bool {
@@ -76,6 +78,7 @@ impl PlanRef<'_> {
                 Selection::SourceMutation {
                     fixture: plan.fixture,
                     unittest: plan.unittest,
+                    wheels: plan.wheels.clone().map(Box::new),
                 },
                 serde_json::to_vec(plan)?,
             ),
