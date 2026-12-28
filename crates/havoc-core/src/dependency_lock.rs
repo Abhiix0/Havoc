@@ -13,6 +13,7 @@ use crate::{project::ProjectRoot, safety::valid_digest, snapshot::open_file, sou
 mod archive;
 #[allow(dead_code)]
 pub(crate) mod bundle;
+pub mod npm;
 
 const MAX_LOCK: usize = 64 * 1024;
 const MAX_WHEELS: usize = 64;
@@ -21,6 +22,16 @@ const MAX_BUNDLE: usize = 32 * 1024 * 1024;
 
 #[derive(Debug, PartialEq, Eq, Error)]
 pub enum LockError {
+    #[error(
+        "Use one package.json, a matching npm v3 lock with exact numeric releases, and a complete local havoc-npm.lock.json mapping."
+    )]
+    NpmGraph,
+    #[error(
+        "Unsafe or unsupported npm archive. Only inert portable regular JS and data files are accepted."
+    )]
+    NpmArchive,
+    #[error("The local npm package bytes differ from their SHA-512 integrity or mapped SHA-256.")]
+    NpmIntegrity,
     #[error(
         "Unsupported or corrupt wheel. Use regular stored or deflated files with matching ZIP headers and complete metadata."
     )]
