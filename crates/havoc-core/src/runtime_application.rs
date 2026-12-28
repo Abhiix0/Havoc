@@ -116,10 +116,25 @@ pub struct Application {
     pub config: Configuration,
     pub dependencies: Option<WheelBinding>,
     pub protocol: u8,
+    pub driver_digest: String,
+}
+fn driver_digest(profile: Profile) -> String {
+    use sha2::{Digest, Sha256};
+    let script = if profile == Profile::Python {
+        concat!(
+            include_str!("runtime_proxy.py"),
+            "\n",
+            include_str!("runtime_http.py")
+        )
+    } else {
+        include_str!("runtime_http.cjs")
+    };
+    format!("{:x}", Sha256::digest(script.as_bytes()))
 }
 impl Application {
     pub(crate) fn valid(&self) -> bool {
         self.protocol == 1
+            && self.driver_digest == driver_digest(self.config.profile)
             && self.config.valid()
             && self.dependencies.as_ref().is_none_or(|d| {
                 d.valid()
@@ -179,10 +194,12 @@ pub(crate) fn prepare(
         plan.id = id;
         plan.image = config.profile.image();
         plan.observation_requests = config.count;
+        let digest = driver_digest(config.profile);
         plan.application = Some(Application {
             config,
             dependencies: deps.map(|d| d.0),
             protocol: 1,
+            driver_digest: digest,
         });
         plan.validate(Instant::now())?;
         Ok(PreparedRuntime {

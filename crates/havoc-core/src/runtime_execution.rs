@@ -17,7 +17,15 @@ use crate::{
     snapshot::{SnapshotError, expected_payload},
 };
 
-const PAYLOAD: &[(&str, &[u8])] = &[("runtime.py", include_bytes!("runtime_fixture.py"))];
+const PAYLOAD: &[(&str, &[u8])] = &[(
+    "runtime.py",
+    concat!(
+        include_str!("runtime_proxy.py"),
+        "\n",
+        include_str!("runtime_fixture.py")
+    )
+    .as_bytes(),
+)];
 
 #[derive(Debug, Error)]
 pub enum RuntimeError {
@@ -116,6 +124,54 @@ impl PreparedRuntime {
     }
 
     pub(crate) fn target(&self, fault: bool) -> (ResourceId, TestSpec) {
+        if let Some(app) = self.plan.application() {
+            let mut schedule = self.plan.schedule;
+            if !fault {
+                schedule.requests = &[];
+                schedule.delay_ms = 0;
+                schedule.restore_service = false;
+            }
+            let data = serde_json::to_string(&(&app.config, schedule, app.dependencies.is_some()))
+                .expect("fixed HTTP schema");
+            let (exe, args) = if app.config.profile == Profile::Python {
+                (
+                    "/usr/local/bin/python3",
+                    vec![
+                        "-I",
+                        "-B",
+                        "-u",
+                        "-c",
+                        concat!(
+                            include_str!("runtime_proxy.py"),
+                            "\n",
+                            include_str!("runtime_http.py")
+                        ),
+                        &data,
+                    ],
+                )
+            } else {
+                (
+                    "/usr/local/bin/node",
+                    vec![
+                        "--no-warnings",
+                        "--v8-pool-size=1",
+                        "--eval",
+                        include_str!("runtime_http.cjs"),
+                        &data,
+                    ],
+                )
+            };
+            return (
+                self.records[usize::from(fault)],
+                TestSpec {
+                    image: self.plan.image.clone(),
+                    executable: exe.into(),
+                    arguments: args.into_iter().map(str::to_owned).collect(),
+                    network: self.plan.network,
+                    limits: self.plan.limits,
+                },
+            );
+        }
         let fixture = match self.plan.fixture {
             Fixture::Defensive => "defensive",
             Fixture::Fragile => "fragile",

@@ -616,6 +616,9 @@ impl Docker {
         deadline: Instant,
         cancel: &mut watch::Receiver<bool>,
     ) -> FixtureResult {
+        if prepared.plan() != permit.plan() {
+            return FixtureResult::outcome(Outcome::Rejected);
+        }
         let (id, tests) = prepared.target(fault);
         let operation = self
             .run_container(
@@ -624,7 +627,11 @@ impl Docker {
                     id,
                     spec: (&tests).into(),
                     deadline: Some(deadline),
-                    dependencies: None,
+                    dependencies: prepared
+                        .plan()
+                        .application()
+                        .and_then(|a| a.dependencies.as_ref())
+                        .map(|d| &d.identity),
                     #[cfg(windows)]
                     dependency_output: None,
                 },

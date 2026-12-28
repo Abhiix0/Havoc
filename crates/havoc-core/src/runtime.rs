@@ -307,3 +307,7 @@ mod tests {
 pub(crate) mod execution;
 pub(crate) use application::prepare as prepare_application;
 pub use execution::{PreparedRuntime, RuntimeError, RuntimeEvidence, RuntimeProgress, execute};
+
+#[cfg(all(test, windows))]
+#[path = "runtime_docker.rs"]
+mod docker_tests;

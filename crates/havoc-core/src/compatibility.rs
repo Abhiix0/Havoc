@@ -507,6 +507,9 @@ pub fn application(
         }
     }
     for manifest in &report.intelligence.manifests {
+        if !python && verified && manifest.path == "package-lock.json" {
+            continue;
+        }
         if manifest.path
             != if python {
                 "requirements.txt"
