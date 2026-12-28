@@ -109,7 +109,7 @@ pub struct Runner<'a> {
     pub(crate) discovery: unittest::Discovery,
     pub(crate) wheels: Option<(WheelBinding, &'a crate::project::ProjectRoot)>,
 }
-impl Runner<'static> {
+impl Runner<'_> {
     pub fn node_test() -> Self {
         Self {
             node: true,
@@ -134,14 +134,22 @@ pub struct WheelBinding {
     pub(crate) project: String,
     pub(crate) manifest: String,
     pub(crate) lock: String,
-    pub(crate) python: String,
+    #[serde(alias = "python")]
+    pub(crate) version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) mapping: Option<String>,
     pub(crate) adapter: String,
     pub(crate) identity: crate::registry::DependencyIdentity,
 }
 
 impl WheelBinding {
     pub(crate) fn valid(&self) -> bool {
-        self.adapter == "python-unittest-v1"
+        (self.adapter == "python-unittest-v1" && self.mapping.is_none()
+            || self.adapter == "node-test-v1"
+                && self
+                    .mapping
+                    .as_deref()
+                    .is_some_and(crate::safety::valid_digest))
             && [
                 &self.project,
                 &self.lock,
@@ -160,6 +168,21 @@ impl WheelBinding {
         report: &ProjectReport,
         folder: &crate::project::ProjectRoot,
     ) -> Result<(), ImportRestriction> {
+        if self.mapping.is_some() {
+            let inputs = crate::dependency_lock::npm::Inputs::capture(baseline, folder, || false)
+                .map_err(|_| ImportRestriction::StaleDependencies)?;
+            if project.project_id().as_ref() != Some(&self.project)
+                || self.mapping.as_ref() != Some(&inputs.mapping_sha256)
+                || inputs.manifest_sha256 != self.manifest
+                || inputs.lock_sha256 != self.lock
+                || registry
+                    .verified_dependency_payload(&self.identity)
+                    .is_err()
+            {
+                return Err(ImportRestriction::StaleDependencies);
+            }
+            return Ok(());
+        }
         eligible(report, true)?;
         let captured = crate::dependency_lock::CapturedInputs::capture(baseline, folder)
             .map_err(|_| ImportRestriction::StaleDependencies)?;

@@ -1,4 +1,4 @@
-//! Fixed Python installer input preparation and single-use native authorization.
+//! Fixed offline installer input preparation and single-use native authorization.
 use super::*;
 use crate::{
     dependency_lock::{CapturedInputs, LockError, bundle::ExpectedFile},
@@ -16,7 +16,9 @@ pub struct Review {
     pub project: String,
     pub manifest_sha256: String,
     pub lock_sha256: String,
-    pub python: String,
+    pub version: String,
+    pub ecosystem: &'static str,
+    pub mapping: Option<String>,
     pub image: &'static str,
     pub image_id: &'static str,
     pub platform: &'static str,
@@ -63,6 +65,7 @@ impl Authorized {
     pub(super) fn work(self) -> Result<ProvisioningWork, IsolationError> {
         let p = self.0;
         Ok(ProvisioningWork {
+            node: p.review.ecosystem == "npm",
             resource: p.review.resource,
             snapshot: p.snapshot,
             input_digest: p.input,
@@ -101,32 +104,41 @@ impl Ready {
         folder: &ProjectRoot,
         report: &crate::project::ProjectReport,
     ) -> Result<(), crate::compatibility::ImportRestriction> {
-        let config = self.unittest(crate::unittest::Discovery::ProjectRoot, folder);
+        if self.review.ecosystem == "npm" {
+            crate::node_test::NodeTests::inspect(project, report, true)?;
+        }
+        let config = self.runner(crate::unittest::Discovery::ProjectRoot, folder);
         let (binding, folder) = config
             .wheels
             .ok_or(crate::compatibility::ImportRestriction::StaleDependencies)?;
         binding.verify(registry, project, project, report, folder)
     }
     pub async fn remove(&self, docker: &Docker, registry: &Registry) -> Result<(), IsolationError> {
-        registry.retire_python(self.review.resource, &self.identity)?;
+        registry.retire_payload(self.review.resource, &self.identity)?;
         docker.recover(registry, self.review.resource).await
     }
 
-    pub fn unittest<'a>(
+    pub fn runner<'a>(
         &self,
         discovery: crate::unittest::Discovery,
         folder: &'a ProjectRoot,
     ) -> crate::compatibility::Runner<'a> {
         crate::compatibility::Runner {
-            node: false,
+            node: self.review.ecosystem == "npm",
             discovery,
             wheels: Some((
                 crate::compatibility::WheelBinding {
                     project: self.review.project.clone(),
                     manifest: self.review.manifest_sha256.clone(),
                     lock: self.review.lock_sha256.clone(),
-                    python: self.review.python.clone(),
-                    adapter: "python-unittest-v1".into(),
+                    version: self.review.version.clone(),
+                    mapping: self.review.mapping.clone(),
+                    adapter: if self.review.ecosystem == "npm" {
+                        "node-test-v1"
+                    } else {
+                        "python-unittest-v1"
+                    }
+                    .into(),
                     identity: self.identity.clone(),
                 },
                 folder,
@@ -238,7 +250,9 @@ pub async fn prepare(
         project: project.0,
         manifest_sha256,
         lock_sha256,
-        python: python.to_string(),
+        version: python.to_string(),
+        ecosystem: "python",
+        mapping: None,
         image: FIXTURE_IMAGE,
         image_id: FIXTURE_IMAGE_ID,
         platform,
@@ -248,7 +262,124 @@ pub async fn prepare(
         input_digest: input_digest.clone(),
     };
 
-    if let Some((id, identity)) = registry.ready_python(&canonical)? {
+    stage(
+        docker, registry, cancel, &files, &canonical, inventory, review,
+    )
+    .await
+}
+
+pub async fn prepare_npm(
+    docker: &Docker,
+    registry: &Registry,
+    project: &ProjectRoot,
+    folder: &ProjectRoot,
+    cancel: &watch::Receiver<bool>,
+) -> Result<Preparation, IsolationError> {
+    if !registry.pending()?.is_empty() {
+        return Err(IsolationError::Cleanup);
+    }
+    let project = project
+        .project_id()
+        .ok_or(IsolationError::Ownership)
+        .map(|id| (id, project))?;
+    let captured =
+        crate::dependency_lock::npm::Inputs::capture(project.1, folder, || *cancel.borrow())?;
+    let inventory = captured.inventory();
+    docker.engine().await?;
+    let image = docker
+        .image(&ImageIdentity {
+            reference: NODE_IMAGE.into(),
+            id: NODE_IMAGE_ID.into(),
+        })
+        .await?;
+    let versions = image["Config"]["Env"]
+        .as_array()
+        .ok_or(IsolationError::ImageMismatch)?
+        .iter()
+        .filter_map(|v| v.as_str()?.strip_prefix("NODE_VERSION="))
+        .collect::<Vec<_>>();
+    let [version] = versions.as_slice() else {
+        return Err(IsolationError::ImageMismatch);
+    };
+    let members = inventory
+        .iter()
+        .map(|(path, file)| (path, file.size, file.sha256))
+        .collect::<Vec<_>>();
+    let script = include_bytes!("npm_provisioner.cjs");
+    let platform = "linux/amd64";
+    let canonical = serde_json::to_vec(&(
+        "havoc/node/npm/v1",
+        NODE_IMAGE,
+        NODE_IMAGE_ID,
+        platform,
+        version,
+        &project.0,
+        &captured.manifest_sha256,
+        &captured.lock_sha256,
+        &captured.mapping_sha256,
+        &captured.artifacts,
+        hash(script),
+        hash(include_bytes!("dependency_lock/npm.rs")),
+        members,
+    ))
+    .map_err(|_| IsolationError::Configuration)?;
+    let input_digest = hash(&canonical);
+    let control = serde_json::to_vec(&serde_json::json!({"version":version,"input":input_digest}))
+        .map_err(|_| IsolationError::Configuration)?;
+    let mut data = b"HAVDEP01".to_vec();
+    data.extend(Sha256::digest(&canonical));
+    for (path, bytes) in &captured.files {
+        if data.len() + 10 + path.len() + bytes.len() > 8 * 1024 * 1024 {
+            return Err(LockError::SizeLimit.into());
+        }
+        data.extend((path.len() as u16).to_le_bytes());
+        data.extend_from_slice(path.as_bytes());
+        data.extend((bytes.len() as u64).to_le_bytes());
+        data.extend_from_slice(bytes);
+    }
+    let files = [
+        ("provision.cjs", script.as_slice()),
+        ("plan.json", control.as_slice()),
+        ("payload.bin", data.as_slice()),
+    ];
+    let expanded_bytes = inventory.values().map(|f| f.size).sum();
+    let review = |resource| Review {
+        resource,
+        project: project.0,
+        manifest_sha256: captured.manifest_sha256,
+        lock_sha256: captured.lock_sha256,
+        mapping: Some(captured.mapping_sha256),
+        version: version.to_string(),
+        ecosystem: "npm",
+        image: NODE_IMAGE,
+        image_id: NODE_IMAGE_ID,
+        platform,
+        roots: captured.roots,
+        artifacts: captured.artifacts,
+        expanded_bytes,
+        input_digest,
+    };
+    stage(
+        docker, registry, cancel, &files, &canonical, inventory, review,
+    )
+    .await
+}
+
+async fn stage(
+    docker: &Docker,
+    registry: &Registry,
+    cancel: &watch::Receiver<bool>,
+    files: &[(&str, &[u8])],
+    canonical: &[u8],
+    inventory: BTreeMap<String, ExpectedFile>,
+    review: impl FnOnce(ResourceId) -> Review,
+) -> Result<Preparation, IsolationError> {
+    let input = Sha256::digest(canonical);
+    let input_digest = format!("{input:x}");
+    if *cancel.borrow() {
+        return Err(LockError::Cancelled.into());
+    }
+    if let Some((id, identity)) = registry.ready_payload(canonical)? {
         return Ok(Preparation::Ready(Box::new(Ready {
             review: review(id),
             identity,
@@ -257,7 +388,7 @@ pub async fn prepare(
     let record = registry.reserve()?;
     let result = (|| {
         registry.reserve_dependency_staging(record.id, &input_digest)?;
-        registry.bind_python_inputs(record.id, &canonical)?;
+        registry.bind_inputs(record.id, canonical)?;
         let snapshot = registry
             .snapshots()
             .create_owned_payload(
@@ -267,7 +398,7 @@ pub async fn prepare(
                     id: ResourceId::new(),
                     kind: ScopeKind::Fixture,
                 },
-                &files,
+                files,
             )?
             .identity;
         if *cancel.borrow() {

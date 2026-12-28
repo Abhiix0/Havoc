@@ -80,6 +80,7 @@ fn validate(plan: &Plan, now: Instant) -> Result<(), Rejection> {
     }
     if plan.wheels.as_ref().is_some_and(|w| {
         !w.valid()
+            || w.mapping.is_some() != plan.node.is_some()
             || plan.project_id.as_ref() != Some(&w.project)
             || plan.scope.kind != ScopeKind::Imported
     }) {
@@ -87,8 +88,7 @@ fn validate(plan: &Plan, now: Instant) -> Result<(), Rejection> {
     }
     let expected = match (plan.scope.kind, plan.unittest, &plan.node) {
         (ScopeKind::Imported, None, Some(node))
-            if plan.wheels.is_none()
-                && plan.fixture == crate::mutation_plan::Fixture::JavaScript
+            if plan.fixture == crate::mutation_plan::Fixture::JavaScript
                 && plan.mutants.iter().all(|m| {
                     crate::node_test::NodeTests::supports(
                         &m.diff.mutation.path,

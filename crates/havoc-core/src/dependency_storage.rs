@@ -31,14 +31,14 @@ pub(crate) struct DependencyIdentity {
 
 impl Registry {
     #[cfg(windows)]
-    pub(crate) fn bind_python_inputs(
+    pub(crate) fn bind_inputs(
         &self,
         id: ResourceId,
         canonical: &[u8],
     ) -> Result<(), RegistryError> {
         let rows=self.db()?.execute(
-            "UPDATE dependency_payloads SET python_binding=?1 WHERE resource_id=?2 AND input_digest=?3
-             AND python_binding IS NULL AND payload_digest IS NULL
+            "UPDATE dependency_payloads SET input_binding=?1 WHERE resource_id=?2 AND input_digest=?3
+             AND input_binding IS NULL AND payload_digest IS NULL
              AND EXISTS(SELECT 1 FROM records WHERE id=?2 AND stage='intent')",
             params![canonical,id.to_string(),crate::source::hash(canonical)])?;
         if rows != 1 {
@@ -48,14 +48,14 @@ impl Registry {
     }
 
     #[cfg(windows)]
-    pub(crate) fn ready_python(
+    pub(crate) fn ready_payload(
         &self,
         canonical: &[u8],
     ) -> Result<Option<(ResourceId, DependencyIdentity)>, RegistryError> {
         let input_digest = crate::source::hash(canonical);
         let row:Option<(String,String)>=self.db()?.query_row(
             "SELECT d.resource_id,d.payload_digest FROM dependency_payloads d JOIN records r ON d.resource_id=r.id
-             WHERE d.input_digest=?1 AND d.python_binding=?2 AND r.stage='cleaned' AND d.payload_digest IS NOT NULL",
+             WHERE d.input_digest=?1 AND d.input_binding=?2 AND r.stage='cleaned' AND d.payload_digest IS NOT NULL",
             params![input_digest,canonical],|row| Ok((row.get(0)?,row.get(1)?))).optional()?;
         let Some((resource, payload_digest)) = row else {
             return Ok(None);
@@ -74,7 +74,7 @@ impl Registry {
     /// Withdraw the ready identity before removal. An interrupted removal uses
     /// the existing recovery gate and retains both the marker and the quota.
     #[cfg(windows)]
-    pub(crate) fn retire_python(
+    pub(crate) fn retire_payload(
         &self,
         id: ResourceId,
         identity: &DependencyIdentity,
@@ -99,7 +99,7 @@ impl Registry {
         )?)?;
         require_one(tx.execute(
             "UPDATE dependency_payloads SET payload_digest=NULL WHERE resource_id=?1
-             AND input_digest=?2 AND payload_digest=?3 AND python_binding IS NOT NULL",
+             AND input_digest=?2 AND payload_digest=?3 AND input_binding IS NOT NULL",
             params![
                 id.to_string(),
                 identity.input_digest,
@@ -144,6 +144,34 @@ impl Registry {
             .join(ROOT)
             .join(id.to_string())
             .join(STAGING))
+    }
+
+    pub(crate) fn verify_dependency_image(
+        &self,
+        identity: &DependencyIdentity,
+        image: &crate::safety::ImageIdentity,
+    ) -> Result<(), RegistryError> {
+        let binding:Vec<u8>=self.db()?.query_row("SELECT input_binding FROM dependency_payloads WHERE input_digest=?1 AND payload_digest=?2 AND input_binding IS NOT NULL",params![identity.input_digest,identity.payload_digest],|row|row.get(0))?;
+        if crate::source::hash(&binding) != identity.input_digest {
+            return Err(RegistryError::Corrupt);
+        }
+        let data: serde_json::Value =
+            serde_json::from_slice(&binding).map_err(|_| RegistryError::Corrupt)?;
+        let profile = if image.id == crate::safety::FIXTURE_IMAGE_ID
+            && image.reference == crate::safety::FIXTURE_IMAGE
+        {
+            "havoc/python/wheels/v1"
+        } else if image.id == crate::mutation_plan::NODE_IMAGE_ID
+            && image.reference == crate::mutation_plan::NODE_IMAGE
+        {
+            "havoc/node/npm/v1"
+        } else {
+            return Err(RegistryError::Transition);
+        };
+        if data[0] != profile || data[1] != image.reference || data[2] != image.id {
+            return Err(RegistryError::Transition);
+        }
+        Ok(())
     }
 
     pub(crate) fn verified_dependency_payload(
@@ -414,7 +442,7 @@ mod tests {
         let registry = Registry::open(root.path()).unwrap();
         let db = registry.db().unwrap();
         db.execute_batch(
-            "ALTER TABLE dependency_payloads DROP COLUMN python_binding; PRAGMA user_version=7;",
+            "ALTER TABLE dependency_payloads DROP COLUMN input_binding; PRAGMA user_version=7;",
         )
         .unwrap();
         let canonical = b"legacy";
@@ -422,8 +450,8 @@ mod tests {
         drop(db);
         drop(registry);
         let registry = Registry::open(root.path()).unwrap();
-        assert!(registry.ready_python(canonical).unwrap().is_none());
-        assert!(registry.db().unwrap().query_row("SELECT python_binding IS NULL FROM dependency_payloads WHERE resource_id='legacy'",[],|r|r.get::<_,bool>(0)).unwrap());
+        assert!(registry.ready_payload(canonical).unwrap().is_none());
+        assert!(registry.db().unwrap().query_row("SELECT input_binding IS NULL FROM dependency_payloads WHERE resource_id='legacy'",[],|r|r.get::<_,bool>(0)).unwrap());
     }
 
     #[test]

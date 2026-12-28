@@ -36,6 +36,20 @@ impl IsolationState {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct PrepareRequest {
+    project_id: String,
+    profile: Profile,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Profile {
+    Python,
+    Npm,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ProjectRequest {
     project_id: String,
 }
@@ -141,7 +155,7 @@ pub async fn dependency_status(
 #[tauri::command]
 pub async fn prepare_dependencies(
     window: WebviewWindow,
-    request: ProjectRequest,
+    request: PrepareRequest,
     project: State<'_, ProjectState>,
     state: State<'_, IsolationState>,
     host: State<'_, LabState>,
@@ -186,7 +200,7 @@ pub async fn prepare_dependencies(
                     .dialog()
                     .file()
                     .set_parent(&window)
-                    .set_title("Select offline wheel folder")
+                    .set_title("Select offline dependency folder")
                     .blocking_pick_folder()
             })
             .await
@@ -201,10 +215,16 @@ pub async fn prepare_dependencies(
             )
             .map_err(|_| "Could not open the artifact directory.")?;
             let docker = Docker::open(&registry).map_err(|e| e.to_string())?;
-            offline_python::prepare(&docker, &registry, &root, &folder, &requests)
-                .await
-                .map(|plan| Some((plan, folder)))
-                .map_err(|e| e.to_string())
+            match request.profile {
+                Profile::Python => {
+                    offline_python::prepare(&docker, &registry, &root, &folder, &requests).await
+                }
+                Profile::Npm => {
+                    offline_python::prepare_npm(&docker, &registry, &root, &folder, &requests).await
+                }
+            }
+            .map(|plan| Some((plan, folder)))
+            .map_err(|e| e.to_string())
         }
         .await;
         let mut lab = inner.lock().await;
@@ -221,7 +241,7 @@ pub async fn prepare_dependencies(
                 view.id = ready.review().resource;
                 view.review = Some(ready.review().clone());
                 view.message = Some(format!(
-                    "Verified payload {}. Rediscover Python mutations to use this payload with unittest.",
+                    "Verified payload {}. Rediscover mutations to check runner eligibility.",
                     ready.payload_digest()
                 ));
                 lab.dependencies.ready = Some(Selection {
@@ -282,13 +302,14 @@ pub async fn authorize_dependencies(
             .ok_or(STALE)?;
         let r = plan.review();
         format!(
-            "Authorize offline Python provisioning?\nProject {}\nRequirements {}\nLock {}\n{} wheels, {} expanded bytes\nPython {} {}\n{}\nInput {}\nNo network. Trust publishers separately. Hashes establish identity only. Provision must be selected separately.",
+            "Authorize offline {} provisioning?\nProject {}\nManifest {}\nLock {}\n{} artifacts, {} expanded bytes\nRuntime {} {}\n{}\nInput {}\nNo network. Trust publishers separately. Hashes establish identity only. Provision must be selected separately.",
+            r.ecosystem,
             r.project,
             r.manifest_sha256,
             r.lock_sha256,
             r.artifacts.len(),
             r.expanded_bytes,
-            r.python,
+            r.version,
             r.platform,
             r.image,
             r.input_digest

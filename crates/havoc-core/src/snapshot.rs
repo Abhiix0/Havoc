@@ -154,7 +154,7 @@ impl SnapshotStore {
         owner: ResourceId,
         project: &ProjectRoot,
     ) -> Result<Snapshot, SnapshotError> {
-        self.copy_and_verify(id, owner, project, None, || {})
+        self.copy_and_verify(id, owner, project, None, false, || {})
     }
 
     pub(crate) fn copy_project_tracked(
@@ -164,15 +164,16 @@ impl SnapshotStore {
         project: &ProjectRoot,
         control: Option<&Preparation>,
     ) -> Result<Snapshot, SnapshotError> {
-        self.copy_and_verify(id, owner, project, control, || {})
+        self.copy_and_verify(id, owner, project, control, false, || {})
     }
 
-    fn copy_and_verify(
+    pub(crate) fn copy_and_verify(
         &self,
         id: ResourceId,
         owner: ResourceId,
         project: &ProjectRoot,
         control: Option<&Preparation>,
+        node_mount: bool,
         before_recheck: impl FnOnce(),
     ) -> Result<Snapshot, SnapshotError> {
         let source = normalized(project.canonical_path());
@@ -185,7 +186,7 @@ impl SnapshotStore {
             kind: ScopeKind::Imported,
         };
         self.create_tracked(id, owner, scope, control, |payload| {
-            let captured = scan_tracked(project.directory(), Some(payload), true, control)?;
+            let mut captured = scan_tracked(project.directory(), Some(payload), true, control)?;
             before_recheck();
             let actual = scan_tracked(project.directory(), None, true, control).map_err(
                 |error| match error {
@@ -195,6 +196,10 @@ impl SnapshotStore {
             )?;
             if captured != actual {
                 return Err(SnapshotError::SourceChanged);
+            }
+            if node_mount {
+                payload.create_dir("node_modules")?;
+                captured.directories = scan_tracked(payload, None, false, control)?.directories;
             }
             Ok(captured)
         })

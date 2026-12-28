@@ -247,7 +247,7 @@ export function MutationLab({
               <dd style={{ overflowWrap: "anywhere" }}>
                 <code>{plan.tests.image.reference}</code>
                 {plan.wheels && <>
-                  <p>Python {plan.wheels.python} / {plan.wheels.adapter}</p>
+                  <p>Runtime {plan.wheels.version} / {plan.wheels.adapter}</p>
                   <p>Manifest {plan.wheels.manifest}</p>
                   <p>Lock {plan.wheels.lock}</p>
                   <p>Input {plan.wheels.identity.inputDigest}</p>

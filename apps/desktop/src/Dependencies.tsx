@@ -26,24 +26,24 @@ export function Dependencies({projectId, locked}: {projectId:string; locked:bool
     void read();
     return () => { current = false; clearTimeout(timer); };
   }, [projectId, busy, revision]);
-  async function run(action: DependencyAction) {
+  async function run(action: DependencyAction,profile:"python"|"npm"="python") {
     setBusy(true);
     report("");
-    try { await dependencyAction(action, projectId, view?.id); }
+    try { await dependencyAction(action, projectId, view?.id,profile); }
     catch (reason) { report(String(reason)); }
     finally { setBusy(false); refresh(n => n+1); }
   }
   const r = view?.review;
   const stage = view?.stage ?? "idle";
-  return <Panel title="Offline Python dependencies">
-    <p>Choose a local folder with havoc-wheels.lock.json and the wheels for requirements.txt. No network access. Only approve publishers you trust. Hashes verify identity only.</p>
+  return <Panel title="Offline dependencies">
+    <p>Choose havoc-wheels.lock.json with Python wheels or havoc-npm.lock.json with local tarballs for npm lock v3. No lifecycle scripts. No network access. Only approve publishers you trust. Hashes verify identity only.</p>
     {view && <p role="status">{stage} {view.remainingMs !== null && ` / ${Math.ceil(view.remainingMs/1000)} seconds left`} {view.message}</p>}
     {r && <details open={stage === "review"}>
-      <summary>Python {r.python} / {r.platform} / {Object.keys(r.artifacts).length} wheels / {r.expanded_bytes} bytes</summary>
+      <summary>{r.ecosystem} / {r.version} / {r.platform} / {Object.keys(r.artifacts).length} artifacts / {r.expanded_bytes} bytes</summary>
       <p>{r.roots.join(", ")}</p>
       <div style={{overflowWrap:"anywhere"}}>
         <p>{r.image} / {r.image_id}</p>
-        <p>Manifest {r.manifest_sha256}</p><p>Lock {r.lock_sha256}</p><p>Input {r.input_digest}</p>
+        <p>Manifest {r.manifest_sha256}</p><p>Lock {r.lock_sha256}</p>{r.mapping && <p>Mapping {r.mapping}</p>}<p>Input {r.input_digest}</p>
         {Object.entries(r.artifacts).map(([name, hash]) => <p key={name}>{name} / {hash}</p>)}
       </div>
       <small>128 MiB staging reservation / 32 MiB payload / 256 MiB total storage</small>
@@ -56,6 +56,7 @@ export function Dependencies({projectId, locked}: {projectId:string; locked:bool
       <button disabled={busy} onClick={() => run("discard_dependencies")}>Discard</button> :
       ["preparing","provisioning"].includes(stage) ?
       <button disabled={busy} onClick={() => run("cancel_dependencies")}>Cancel</button> :
-      <button disabled={busy || locked} onClick={() => run("prepare_dependencies")}>Choose wheel folder</button>}
+      <><button disabled={busy || locked} onClick={() => run("prepare_dependencies")}>Choose wheel folder</button>
+      <button disabled={busy || locked} onClick={() => run("prepare_dependencies","npm")}>Choose npm tarball folder</button></>}
   </Panel>;
 }

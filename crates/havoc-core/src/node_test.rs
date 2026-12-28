@@ -68,6 +68,13 @@ fn erasable(source: &str) -> bool {
 
 impl NodeTests {
     pub fn discover(root: &ProjectRoot, report: &ProjectReport) -> Result<Self, ImportRestriction> {
+        Self::inspect(root, report, false)
+    }
+    pub(crate) fn inspect(
+        root: &ProjectRoot,
+        report: &ProjectReport,
+        npm: bool,
+    ) -> Result<Self, ImportRestriction> {
         use ImportRestriction::*;
         if !report.complete {
             return Err(IncompleteInspection);
@@ -121,9 +128,10 @@ impl NodeTests {
                     "bundledDependencies",
                     "bundleDependencies",
                 ] {
-                    if package
-                        .get(key)
-                        .is_some_and(|v| v.as_object().is_none_or(|m| !m.is_empty()))
+                    if !npm
+                        && package
+                            .get(key)
+                            .is_some_and(|v| v.as_object().is_none_or(|m| !m.is_empty()))
                     {
                         return Err(DeclaredDependencies);
                     }

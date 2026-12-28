@@ -82,7 +82,7 @@ export type ImportRestriction = "incompleteInspection" | "declaredDependencies" 
 
 export const importRestrictionText: Record<ImportRestriction, string> = {
   incompleteInspection: "Project inspection is incomplete. Execution prerequisites cannot be verified.",
-  declaredDependencies: "Verify an offline wheel folder for root requirements.txt in Test Candidates before rediscovering Python mutations.",
+  declaredDependencies: "Verify the matching wheel or npm tarball folder in Test Candidates and rediscover mutations.",
   staleDependencies: "The manifest, wheel folder or payload changed. Verify dependencies again in Test Candidates.",
   unsupportedRunner: "Use Python unittest or a supported node:test project with root or tests/ .test or .spec files. Pytest, Jest and Vitest remain unavailable.",
   missingTestDirectory: "Choose project-root discovery or provide a tests/ directory.",
@@ -120,12 +120,13 @@ const snapshot = record<Snapshot>({ id, digest: hash });
 export const diff = record<Diff>({ mutation, changedHash: hash });
 const limits = record<Limits>({ cpuMillis: uint, memoryMib: uint, pids: uint, tmpMib: uint, timeoutMs: uint, outputBytes: uint });
 const wheelBinding = record({
-  project: hash, manifest: hash, lock: hash, python: text, adapter: oneOf("python-unittest-v1"),
+  project: hash, manifest: hash, lock: hash, version: text, adapter: oneOf("python-unittest-v1","node-test-v1"),
   identity: record({inputDigest: hash, payloadDigest: hash}),
 });
 export type WheelBinding = typeof wheelBinding extends Check<infer T> ? T : never;
 export function hasValidBinding(value: object): value is { wheels?: WheelBinding } {
-  return !("wheels" in value) || wheelBinding(value.wheels);
+  return !("wheels" in value) || (wheelBinding(value.wheels) && (value.wheels.adapter === "node-test-v1"
+    ? "mapping" in value.wheels && hash(value.wheels.mapping) : !("mapping" in value.wheels)));
 }
 export interface NodeTests {files: string[]}
 export function nodeBinding(value: object): value is {node?: NodeTests} {
@@ -139,7 +140,7 @@ const planBase = record<Plan>({
   mutants: array(record({ diff, snapshot }), 6), maxMutants: uint, maxTotalMs: uint,
 });
 const plan: Check<Plan & {wheels?:WheelBinding;node?:NodeTests}> = (value): value is Plan & {wheels?:WheelBinding;node?:NodeTests} =>
-  planBase(value) && hasValidBinding(value) && nodeBinding(value) && (!value.node || (value.scope.kind==="imported" && value.fixture==="javaScript")) && (!value.wheels || (value.scope.kind === "imported" && value.fixture === "python"));
+  planBase(value) && hasValidBinding(value) && nodeBinding(value) && (!value.node || (value.scope.kind==="imported" && value.fixture==="javaScript")) && (!value.wheels || (value.scope.kind === "imported" && (value.wheels.adapter==="node-test-v1" ? !!value.node : value.fixture==="python")));
 const observation = record<Observation>({
   verdict: oneOf(...verdicts), reason: text, evidence: nullable(oneOf("HAVOC:passed", "HAVOC:assertion", "HAVOC:invalid")),
   durationMs: nullable(uint), exitCode: nullable(int), cleanupVerified: nullable(boolean),

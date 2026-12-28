@@ -148,7 +148,7 @@ fn rejects_source_changes_and_removes_the_partial_snapshot() {
     let store = SnapshotStore::open(dest.path()).unwrap();
     let id = ResourceId::new();
     let owner = ResourceId::new();
-    let result = store.copy_and_verify(id, owner, &source, None, || {
+    let result = store.copy_and_verify(id, owner, &source, None, false, || {
         std::fs::write(&file, "concurrent").unwrap()
     });
     assert_eq!(result, Err(SnapshotError::SourceChanged));

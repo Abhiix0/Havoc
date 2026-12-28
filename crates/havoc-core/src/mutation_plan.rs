@@ -292,9 +292,9 @@ impl Plan {
         if let Some(binding) = &self.wheels {
             let _ = writeln!(
                 text,
-                "{} / Python {} / project {}\nrequirements.txt {} / lock {}\nInput {} / read-only payload {}",
+                "{} / runtime {} / project {}\nmanifest {} / lock {}\nInput {} / read-only payload {}",
                 binding.adapter,
-                binding.python,
+                binding.version,
                 binding.project,
                 binding.manifest,
                 binding.lock,
@@ -334,12 +334,25 @@ impl Plan {
         let records = registry.reserve_batch(selected.len() + 1)?;
         let result = (|| {
             let record = &records[0];
-            let snapshot = registry.snapshots().copy_project_tracked(
-                record.snapshot,
-                record.owner,
-                project,
-                control,
-            )?;
+            let runner = runner.into();
+            let npm = runner.node && runner.wheels.is_some();
+            let snapshot = if npm {
+                registry.snapshots().copy_and_verify(
+                    record.snapshot,
+                    record.owner,
+                    project,
+                    control,
+                    true,
+                    || {},
+                )?
+            } else {
+                registry.snapshots().copy_project_tracked(
+                    record.snapshot,
+                    record.owner,
+                    project,
+                    control,
+                )?
+            };
             registry.prepared(record.id)?;
             let (_, payload) = registry
                 .snapshots()
@@ -347,14 +360,19 @@ impl Plan {
             let root = ProjectRoot::open(&payload).map_err(|_| PlanError::UnsupportedProject)?;
             let report = root.inspect();
             check_preparation(control)?;
-            let runner = runner.into();
             let discovery = runner.discovery;
             let node = runner
                 .node
-                .then(|| crate::node_test::NodeTests::discover(&root, &report))
+                .then(|| crate::node_test::NodeTests::inspect(&root, &report, npm))
                 .transpose()?;
             let (wheels, tests) = if let Some(suite) = &node {
-                (None, suite.specification()?)
+                let binding = if let Some((binding, folder)) = runner.wheels {
+                    binding.verify(registry, project, &root, &report, folder)?;
+                    Some(binding)
+                } else {
+                    None
+                };
+                (binding, suite.specification()?)
             } else if let Some((binding, folder)) = runner.wheels {
                 binding.verify(registry, project, &root, &report, folder)?;
                 (Some(binding), discovery.with_wheels())

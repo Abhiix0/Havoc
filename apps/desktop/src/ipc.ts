@@ -290,6 +290,6 @@ export async function dependencyStatus(projectId: string) {
   throw new Error("Invalid dependency status.");
 }
 export type DependencyAction = "prepare_dependencies" | "authorize_dependencies" | "start_dependencies" | "cancel_dependencies" | "discard_dependencies" | "remove_dependency_payload";
-export function dependencyAction(action: DependencyAction, projectId: string, id?: string) {
-  return invoke<void>(action,{request: action === "prepare_dependencies" ? {projectId} : {projectId,id}});
+export function dependencyAction(action: DependencyAction, projectId: string, id?: string, profile:"python"|"npm"="python") {
+  return invoke<void>(action,{request: action === "prepare_dependencies" ? {projectId,profile} : {projectId,id}});
 }

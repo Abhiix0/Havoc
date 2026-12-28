@@ -210,8 +210,10 @@ pub async fn discover_project_mutations(
         let discovery =
             havoc_core::mutation::discover_scoped(&root, scope).map_err(ProjectError::from)?;
         let report = root.inspect();
-        let node =
-            wheels.is_none() && havoc_core::node_test::NodeTests::discover(&root, &report).is_ok();
+        let node = match wheels.as_ref() {
+            Some((s, _)) => s.ready.review().ecosystem == "npm",
+            None => havoc_core::node_test::NodeTests::discover(&root, &report).is_ok(),
+        };
         let restriction = match wheels {
             None if node => None,
             Some((selection, registry)) => selection

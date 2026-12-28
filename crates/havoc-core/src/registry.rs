@@ -177,7 +177,7 @@ impl Registry {
             )?;
         } else if version == 1 {
             db.execute_batch("BEGIN IMMEDIATE; ALTER TABLE records ADD COLUMN image TEXT; PRAGMA user_version=2; COMMIT;")?;
-        } else if !matches!(version, 2..=8) {
+        } else if !matches!(version, 2..=9) {
             return Err(RegistryError::Corrupt);
         }
         if version < 3 {
@@ -205,6 +205,9 @@ impl Registry {
                 ALTER TABLE dependency_payloads ADD COLUMN python_binding BLOB;
                 PRAGMA user_version=8; COMMIT;",
             )?;
+        }
+        if version < 9 {
+            db.execute_batch("BEGIN IMMEDIATE; ALTER TABLE dependency_payloads RENAME COLUMN python_binding TO input_binding; PRAGMA user_version=9; COMMIT;")?;
         }
         let registry = Self {
             db: Mutex::new(db),

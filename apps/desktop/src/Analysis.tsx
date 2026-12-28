@@ -312,7 +312,7 @@ export function Analysis({
         <>
           <p>
             Detection is unverified. Python unittest with no dependencies or verified offline wheels and test_*.py at the root or in
-            tests/ can be prepared for Linux containers with external networking disabled. Dependency-free node:test supports JS and erasable TypeScript without JSX.
+            tests/ can be prepared for Linux containers with external networking disabled. node:test supports JS and erasable TypeScript without JSX.
           </p>
           {project.projectId && <Dependencies key={project.projectId} projectId={project.projectId} locked={locked} />}
           {!tests.length && <Empty>No candidate detected.</Empty>}

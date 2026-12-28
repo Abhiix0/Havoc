@@ -460,7 +460,7 @@ class TestBoundary(unittest.TestCase):
     let plan = Coordinator::prepare_imported_mutation(
         &registry,
         &project,
-        ready.unittest(Discovery::ProjectRoot, &folder),
+        ready.runner(Discovery::ProjectRoot, &folder),
         &selected,
     )
     .unwrap();

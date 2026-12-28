@@ -268,6 +268,12 @@ async fn prepare_imported_job(
         done,
     });
     let wheels = lab.dependencies.selected(&scope);
+    if wheels
+        .as_ref()
+        .is_some_and(|w| (w.ready.review().ecosystem == "npm") != discovery.is_none())
+    {
+        return Err("Runner changed. Rediscover the active project.".into());
+    }
     lab.mutations.preparing = Some(id);
     lab.mutations.results = None;
     let inner = Arc::clone(&state.inner);
@@ -293,8 +299,12 @@ async fn prepare_imported_job(
                     match discovery {
                         Some(d) => wheels
                             .as_ref()
-                            .map_or_else(|| d.into(), |w| w.ready.unittest(d, &w.folder)),
-                        None => havoc_core::compatibility::Runner::node_test(),
+                            .map_or_else(|| d.into(), |w| w.ready.runner(d, &w.folder)),
+                        None => wheels
+                            .as_ref()
+                            .map_or_else(havoc_core::compatibility::Runner::node_test, |w| {
+                                w.ready.runner(Discovery::ProjectRoot, &w.folder)
+                            }),
                     },
                     &selected,
                     source_scope,

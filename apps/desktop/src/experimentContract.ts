@@ -17,7 +17,7 @@ function either<A, B>(first: Check<A>, second: Check<B>): Check<A | B> {
 const sourceBase = record({ family: oneOf("sourceMutation"), fixture: oneOf("python", "javaScript", "typeScript") });
 type SourceSelection = (typeof sourceBase extends Check<infer T> ? T : never) & { wheels?:WheelBinding;node?:NodeTests };
 const sourceSelection: Check<SourceSelection> = (value): value is SourceSelection =>
-  sourceBase(value) && hasValidBinding(value) && nodeBinding(value) && (!value.node || value.fixture==="javaScript") && (!value.wheels || value.fixture === "python");
+  sourceBase(value) && hasValidBinding(value) && nodeBinding(value) && (!value.node || value.fixture==="javaScript") && (!value.wheels || (value.wheels.adapter==="node-test-v1" ? !!value.node : value.fixture==="python"));
 export const selection = either(
   sourceSelection,
   record({ family: oneOf("runtimeFault"), fixture: oneOf(...fixtures), fault: oneOf(...faults) }),
@@ -72,7 +72,7 @@ const mutationStageBase = record({ family: oneOf("sourceMutation"), diff: nullab
 type MutationStage = (typeof mutationStageBase extends Check<infer T> ? T : never) &
   { unittest?: typeof unittestEvidence extends Check<infer T> ? T : never };
 const mutationStage: Check<MutationStage> = (value): value is MutationStage =>
-  mutationStageBase(value) && (!("unittest" in value) || (nodeEvidence(value.unittest) || (unittestEvidence(value.unittest) && !("adapter" in value.unittest) && hasValidBinding(value.unittest))));
+  mutationStageBase(value) && (!("unittest" in value) || ((nodeEvidence(value.unittest) && hasValidBinding(value.unittest)) || (unittestEvidence(value.unittest) && !("adapter" in value.unittest) && hasValidBinding(value.unittest))));
 const stageEvidence = either(
   mutationStage,
   record({ family: oneOf("runtimeFault"), approvedFault: nullable(schedule),

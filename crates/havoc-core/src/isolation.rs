@@ -15,7 +15,7 @@ use crate::{
         self, ExecutionLimits, ExecutionSpec, ProcessCleanup, Run, RunId, RunSnapshot,
         TerminationReason,
     },
-    mutation_plan::TestSpec,
+    mutation_plan::{NODE_IMAGE, NODE_IMAGE_ID, TestSpec},
     registry::{DependencyIdentity, Record, Registry, RegistryError},
     safety::{
         AuthorizedPlan, ExecutionPlan, FIXTURE_IMAGE, FIXTURE_IMAGE_ID, ImageIdentity, Rejection,
@@ -173,6 +173,7 @@ struct DependencyOutput {
 #[cfg(windows)]
 #[allow(dead_code)] // Pending desktop preparation and native approval wiring.
 pub(crate) struct ProvisioningWork {
+    pub(crate) node: bool,
     pub(crate) resource: ResourceId,
     pub(crate) snapshot: crate::safety::SnapshotIdentity,
     pub(crate) input_digest: [u8; 32],
@@ -446,11 +447,31 @@ impl Docker {
                 snapshot: work.snapshot.clone(),
                 input_digest: digest,
             };
-            let image = ImageIdentity {
-                reference: FIXTURE_IMAGE.into(),
-                id: FIXTURE_IMAGE_ID.into(),
+            let (image, executable, args, script, source) = if work.node {
+                (
+                    ImageIdentity {
+                        reference: NODE_IMAGE.into(),
+                        id: NODE_IMAGE_ID.into(),
+                    },
+                    "/usr/local/bin/node",
+                    vec!["--no-warnings".into(), "/workspace/provision.cjs".into()],
+                    "provision.cjs",
+                    include_str!("npm_provisioner.cjs"),
+                )
+            } else {
+                (
+                    ImageIdentity {
+                        reference: FIXTURE_IMAGE.into(),
+                        id: FIXTURE_IMAGE_ID.into(),
+                    },
+                    "/usr/local/bin/python3",
+                    ["-I", "-B", "-u", "/workspace/provision.py"]
+                        .map(str::to_owned)
+                        .to_vec(),
+                    "provision.py",
+                    PROVISIONER_SCRIPT,
+                )
             };
-            let args = ["-I", "-B", "-u", "/workspace/provision.py"].map(str::to_owned);
             let result = self
                 .run_container(
                     registry,
@@ -458,7 +479,7 @@ impl Docker {
                         id,
                         spec: ContainerSpec {
                             image: &image,
-                            executable: "/usr/local/bin/python3",
+                            executable,
                             arguments: &args,
                             limits: ResourceLimits {
                                 cpu_millis: 500,
@@ -480,9 +501,8 @@ impl Docker {
                             .owned_payload(record.snapshot, record.owner)?;
                         if snapshot.identity != work.snapshot
                             || !snapshot.inventory.files.iter().any(|file| {
-                                file.path == "provision.py"
-                                    && file.sha256
-                                        == crate::source::hash(PROVISIONER_SCRIPT.as_bytes())
+                                file.path == script
+                                    && file.sha256 == crate::source::hash(source.as_bytes())
                             })
                         {
                             return Err(IsolationError::Ownership);
@@ -629,11 +649,8 @@ impl Docker {
         authorize: impl Fn() -> Result<(), IsolationError>,
     ) -> Result<FixtureResult, IsolationError> {
         authorize()?;
-        if target.dependencies.is_some()
-            && (target.spec.image.reference != FIXTURE_IMAGE
-                || target.spec.image.id != FIXTURE_IMAGE_ID)
-        {
-            return Err(IsolationError::ImageMismatch);
+        if let Some(identity) = target.dependencies {
+            registry.verify_dependency_image(identity, target.spec.image)?;
         }
         if let Some(reason) = stopped(cancel, target.deadline) {
             return Ok(FixtureResult::outcome(reason));
@@ -676,6 +693,9 @@ impl Docker {
             &image,
             dependencies.as_deref(),
         )?;
+        if let Some(identity) = target.dependencies {
+            registry.verify_dependency_image(identity, target.spec.image)?;
+        }
         if verify()? != payload
             || target
                 .dependencies
@@ -709,11 +729,15 @@ impl Docker {
         let mut dependency_output = target.dependency_output;
         #[cfg(windows)]
         let run = if let Some(output) = dependency_output.as_deref_mut() {
-            if target.spec.executable != "/usr/local/bin/python3"
-                || target.spec.arguments != ["-I", "-B", "-u", "/workspace/provision.py"]
-                || target.spec.image.reference != FIXTURE_IMAGE
-                || target.spec.image.id != FIXTURE_IMAGE_ID
-            {
+            let python = target.spec.executable == "/usr/local/bin/python3"
+                && target.spec.arguments == ["-I", "-B", "-u", "/workspace/provision.py"]
+                && target.spec.image.reference == FIXTURE_IMAGE
+                && target.spec.image.id == FIXTURE_IMAGE_ID;
+            let node = target.spec.executable == "/usr/local/bin/node"
+                && target.spec.arguments == ["--no-warnings", "/workspace/provision.cjs"]
+                && target.spec.image.reference == NODE_IMAGE
+                && target.spec.image.id == NODE_IMAGE_ID;
+            if !(python || node) {
                 return Err(IsolationError::Configuration);
             }
             let timeout = timeout.min(
@@ -919,6 +943,14 @@ fn stopped(cancel: &watch::Receiver<bool>, deadline: Option<Instant>) -> Option<
     }
 }
 
+fn dependency_mount(image: &ImageIdentity) -> &'static str {
+    if image.id == NODE_IMAGE_ID {
+        "/workspace/node_modules"
+    } else {
+        "/dependencies"
+    }
+}
+
 fn create_arguments(
     record: &Record,
     plan: &ContainerSpec<'_>,
@@ -1011,7 +1043,8 @@ fn create_arguments(
             .filter(|path| !path.contains([',', '"', '\r', '\n']))
             .ok_or(IsolationError::Configuration)?;
         let mount = format!(
-            "type=bind,source={path},target=/dependencies,readonly,bind-recursive=disabled"
+            "type=bind,source={path},target={},readonly,bind-recursive=disabled",
+            dependency_mount(plan.image)
         );
         let position = args.len() - 1;
         args.splice(position..position, ["--mount".to_owned(), mount]);
@@ -1039,7 +1072,7 @@ fn verify_config(
     let bytes = u64::from(limits.memory_mib) * MIB;
     let bindings = [
         Some(("/workspace", payload)),
-        dependencies.map(|path| ("/dependencies", path)),
+        dependencies.map(|path| (dependency_mount(plan.image), path)),
     ];
     let expected_count = bindings.iter().flatten().count();
     let mounts = config["Mounts"]

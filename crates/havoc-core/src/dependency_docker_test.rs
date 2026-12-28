@@ -77,6 +77,7 @@ async fn offline_dependency_installation_streams_and_verifies_the_payload() {
             .provision_dependencies(
                 &registry,
                 ProvisioningWork {
+                    node: false,
                     resource: work.resource,
                     snapshot: work.snapshot.clone(),
                     input_digest: work.input_digest,
@@ -163,7 +164,7 @@ async fn offline_dependency_installation_streams_and_verifies_the_payload() {
             Coordinator::prepare_imported_mutation(
                 &registry,
                 &root,
-                ready.unittest(Discovery::ProjectRoot, &artifacts),
+                ready.runner(Discovery::ProjectRoot, &artifacts),
                 &selected,
             )
         };
@@ -328,4 +329,140 @@ fn offline_archive_integrity() {
             "offset {offset}"
         );
     }
+}
+
+#[tokio::test]
+#[ignore = "requires pinned Node image and Docker Desktop"]
+async fn verified_npm_nested_mount_and_real_node_mutations() {
+    use crate::{
+        experiment::coordinator::Coordinator,
+        mutation_results::Verdict,
+        mutation_run::{MutationAuthorizations, Progress},
+    };
+    let temporary = tempfile::tempdir().unwrap();
+    let registry = Registry::open(temporary.path()).unwrap();
+    let docker = Docker::open(&registry).unwrap();
+    let (source, folder) = crate::dependency_lock::npm::tests::fixture();
+    let subject =
+        "export function eligible(n){return n >= 10;}\nexport function bonus(n){return n + 1;}\n";
+    let tests = r#"import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {appendFileSync} from 'node:fs';
+import helper from 'helper';
+import {eligible} from './subject.mjs';
+const require=createRequire(import.meta.url);
+test('boundary',()=>{
+    assert.equal(require('helper'),10);
+    assert.equal(helper,10);
+    assert.throws(()=>appendFileSync(require.resolve('helper'),'changed'),{code:/^(EACCES|EROFS)$/});
+    assert.equal(eligible(helper),true);
+});
+"#;
+    std::fs::write(source.path().join("subject.mjs"), subject).unwrap();
+    std::fs::write(source.path().join("subject.test.mjs"), tests).unwrap();
+    let project = ProjectRoot::open(source.path()).unwrap();
+    let artifacts = ProjectRoot::open(folder.path()).unwrap();
+    let (_cancel, requests) = watch::channel(false);
+    let offline_python::Preparation::ApprovalRequired(plan) =
+        offline_python::prepare_npm(&docker, &registry, &project, &artifacts, &requests)
+            .await
+            .unwrap()
+    else {
+        panic!()
+    };
+    let result = plan
+        .authorize()
+        .unwrap()
+        .start(&docker, &registry, requests.clone())
+        .await;
+    if !result.cleanup_verified {
+        panic!(
+            "npm recovery retained at {:?}: {result:?}",
+            temporary.keep()
+        )
+    }
+    assert_eq!(result.outcome, Outcome::Passed, "{result:?}");
+    drop(registry);
+    let registry = Registry::open(temporary.path()).unwrap();
+    let offline_python::Preparation::Ready(ready) =
+        offline_python::prepare_npm(&docker, &registry, &project, &artifacts, &requests)
+            .await
+            .unwrap()
+    else {
+        panic!()
+    };
+    assert!(
+        registry
+            .verify_dependency_image(
+                &DependencyIdentity {
+                    input_digest: ready.review().input_digest.clone(),
+                    payload_digest: ready.payload_digest().into()
+                },
+                &ImageIdentity {
+                    reference: FIXTURE_IMAGE.into(),
+                    id: FIXTURE_IMAGE_ID.into()
+                }
+            )
+            .is_err()
+    );
+    let ids = crate::mutation::discover(&project)
+        .candidates
+        .into_iter()
+        .map(|m| m.id)
+        .collect::<Vec<_>>();
+    let plan = Coordinator::prepare_imported_mutation(
+        &registry,
+        &project,
+        ready.runner(crate::unittest::Discovery::ProjectRoot, &artifacts),
+        &ids,
+    )
+    .unwrap();
+    let auth = MutationAuthorizations::default();
+    auth.record_native_approval(&plan).unwrap();
+    let coordinator = Coordinator::default();
+    let approved = coordinator.admit_mutation(&auth, &plan).unwrap();
+    let (progress, _) = watch::channel(Progress::default());
+    let report = approved
+        .execute(&docker, &registry, requests, progress)
+        .await
+        .unwrap();
+    if !report.cleanup_verified || !registry.pending().unwrap().is_empty() {
+        panic!(
+            "consumer recovery retained at {:?}: {report:?}",
+            temporary.keep()
+        )
+    }
+    println!(
+        "experiment {} input {} payload {}",
+        report.id,
+        ready.review().input_digest,
+        ready.payload_digest()
+    );
+    assert_eq!(report.baseline.verdict, Verdict::Passed, "{report:?}");
+    assert_eq!(
+        report.mutants[0].observation.verdict,
+        Verdict::Killed,
+        "{report:?}"
+    );
+    assert_eq!(
+        report.mutants[1].observation.verdict,
+        Verdict::Survived,
+        "{report:?}"
+    );
+    assert_eq!(report.score.percent, Some(50.0));
+    assert_eq!(
+        std::fs::read_to_string(source.path().join("subject.mjs")).unwrap(),
+        subject
+    );
+    assert!(!source.path().join("node_modules").exists());
+    assert!(
+        registry
+            .investigation_report(report.id)
+            .unwrap()
+            .unwrap()
+            .findings
+            .iter()
+            .any(|f| f.rule == crate::intelligence::Rule::DetectedMutation)
+    );
 }

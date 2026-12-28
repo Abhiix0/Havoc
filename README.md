@@ -4,7 +4,7 @@
 
 HAVOC is a local Windows desktop IDE for investigating how software responds to controlled failures. Rust enforces execution policy, prepares isolated snapshots, records observations in SQLite and derives findings and reports. The Ghost workspace supports read-only discovery for Python and JavaScript/TypeScript projects without Docker.
 
-- **Source Mutation** discovers syntax-aware edits. Execution supports HAVOC-owned Python, JavaScript and TypeScript fixtures and trusted, dependency-free Python unittest projects.
+- **Source Mutation** discovers syntax-aware edits. Execution supports HAVOC-owned Python, JavaScript and TypeScript fixtures and trusted local Python unittest and Node test projects. Both imported runners can use separately approved offline dependencies.
 - **Runtime Chaos** applies seven bounded faults to HAVOC-owned defensive and fragile applications. Imported applications are excluded.
 - **Findings** and **History** link investigations to recorded evidence. Workload outcomes and cleanup status are independent.
 
@@ -17,7 +17,7 @@ npm.cmd ci --prefix apps/desktop
 npm.cmd run tauri --prefix apps/desktop -- dev
 ```
 
-On **Welcome**, choose **Open Project** and select `fixtures/unittest-project` in the Windows folder picker. **Overview** shows capabilities and retrieves the latest persisted investigation associated with the project identity. **History** applies project and investigation filters before pagination. In **Analysis**, inspect source, open **Mutations**, choose a project, directory, or file scope, and select eligible candidates before using **Configure Experiment**. Rust verifies the complete execution snapshot independently of the discovery scope. Imported execution discovers `test_*.py` at the project root or in `tests/`. Other imported workloads remain discovery-only. See the [environment audit](docs/development/ENVIRONMENT.md) for Windows prerequisites.
+On **Welcome**, choose **Open Project** and select `fixtures/unittest-project` in the Windows folder picker. **Overview** shows capabilities and retrieves the latest persisted investigation associated with the project identity. **History** applies project and investigation filters before pagination. In **Analysis**, inspect source, open **Mutations**, choose a project, directory, or file scope, and select eligible candidates before using **Configure Experiment**. Rust verifies the complete execution snapshot independently of the discovery scope. Python discovery uses `test_*.py` at the root or in `tests/`. Node discovery accepts up to 16 root or `tests/` files named `*.test.*` or `*.spec.*` using `node:test`. See the [environment audit](docs/development/ENVIRONMENT.md) for Windows prerequisites.
 
 For execution, start Docker Desktop in Linux container mode and make the appropriate pinned image available locally. HAVOC does not pull images or fall back to host execution. Python and runtime fixtures use the Python image. JavaScript and TypeScript fixtures use the Node image.
 
@@ -137,3 +137,41 @@ separately and select Start. The isolated runner adds /workspace first and
 appends /dependencies after the standard library. Project code shares the
 interpreter and can affect instrumentation. Treat findings as development
 observations. The synthetic example above deliberately fails on import.
+
+### Offline npm provisioning
+
+Only use a trusted single-package project. Provide root `package.json` and
+`package-lock.json` version 3 with exact numeric x.y.z pins and SHA-512
+integrity for every transitive package. Use a dedicated folder holding local
+tarballs and `havoc-npm.lock.json`. For example, replace the hash placeholders
+below with lowercase SHA-256 of the exact file bytes.
+
+```json
+{
+  "schema": 1,
+  "manifest_sha256": "<package.json hash>",
+  "lock_sha256": "<package-lock.json hash>",
+  "tarballs": [
+    {"path":"node_modules/helper","filename":"helper.tgz","sha256":"<helper.tgz hash>"},
+    {"path":"node_modules/helper/node_modules/child","filename":"child.tgz","sha256":"<child.tgz hash>"}
+  ]
+}
+```
+
+Use **Analysis > Test Candidates > Choose npm tarball folder**. Review the
+hashes, authorize and explicitly provision. Reselect the folder for a fresh
+verification. Discover mutations, select a compatible edit, review the exact
+files and payload, authorize the experiment and choose Start. The runner uses
+Node's built-in test API inside one fresh container per stage. Trusted tests
+share the runner process. Type stripping performs no type checking.
+
+The initial profile supports small unscoped packages with portable regular
+UTF-8 files under `package/` in gzip-compressed USTAR archives. Limits include
+64 packages, 64 KiB per manifest, lock or mapping, 8 MiB per tarball,
+32 MiB total compressed and inflated tar streams, 2048 files and 8 MiB for
+the complete transfer frame. Use canonical npm registry URL identities in
+the lock. HAVOC never retrieves them. No links, lifecycle installation,
+native binaries, workspaces, peer or optional dependencies, npm commands,
+copied host modules or credentials are supported. Only the approved payload
+is mounted at `/workspace/node_modules` and the mount is read-only.
+JSX, TSX, pytest, Jest and Vitest remain inspect-only.

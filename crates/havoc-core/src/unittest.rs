@@ -254,7 +254,8 @@ mod tests {
             project: "1".repeat(64),
             manifest: "2".repeat(64),
             lock: "3".repeat(64),
-            python: "3.12.16".into(),
+            version: "3.12.16".into(),
+            mapping: None,
             adapter: "python-unittest-v1".into(),
             identity: crate::registry::DependencyIdentity {
                 input_digest: "4".repeat(64),

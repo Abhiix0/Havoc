@@ -10,7 +10,9 @@ export type DependencyView = {
     project: string;
     manifest_sha256: string;
     lock_sha256: string;
-    python: string;
+    ecosystem: "python" | "npm";
+    version: string;
+    mapping: string|null;
     image: string;
     image_id: string;
     platform: string;
@@ -37,12 +39,13 @@ export function isDependencyView(value: unknown, project: string): value is Depe
   if (r === null) return ["preparing","failed","recovery"].some(stage => stage === value.stage);
   return object(r) && r.project === project && r.resource === value.id &&
     digest(r.input_digest) && digest(r.manifest_sha256) && digest(r.lock_sha256) &&
-    typeof r.python === "string" && /^\d+\.\d+\.\d+$/.test(r.python) && r.platform === "linux/amd64" &&
-    typeof r.image === "string" && /^docker\.io\/library\/python@sha256:[a-f0-9]{64}$/.test(r.image) &&
+    typeof r.version === "string" && /^\d+\.\d+\.\d+$/.test(r.version) && r.platform === "linux/amd64" &&
+    typeof r.image === "string" && ((r.ecosystem==="python" && r.mapping===null && /^docker\.io\/library\/python@sha256:[a-f0-9]{64}$/.test(r.image)) ||
+      (r.ecosystem==="npm" && digest(r.mapping) && /^docker\.io\/library\/node@sha256:[a-f0-9]{64}$/.test(r.image))) &&
     typeof r.image_id === "string" && /^sha256:[a-f0-9]{64}$/.test(r.image_id) &&
     typeof r.expanded_bytes === "number" && Number.isInteger(r.expanded_bytes) && r.expanded_bytes > 0 && r.expanded_bytes <= 33554432 &&
     Array.isArray(r.roots) && r.roots.length > 0 && r.roots.length <= 64 &&
-    r.roots.every(pin => typeof pin === "string" && /^[a-z0-9-]+==[0-9.]+$/.test(pin)) &&
+    r.roots.every(pin => typeof pin === "string" && /^[a-z0-9_.-]+==[0-9.]+$/.test(pin)) &&
     object(r.artifacts) && Object.keys(r.artifacts).length > 0 && Object.keys(r.artifacts).length <= 64 &&
-    Object.entries(r.artifacts).every(([name,hash]) => /^[a-z0-9_]+-[0-9.]+-py3-none-any\.whl$/.test(name) && digest(hash));
+    Object.entries(r.artifacts).every(([name,hash]) => (r.ecosystem==="npm" ? /^[a-z0-9_.-]+\.tgz$/.test(name) : /^[a-z0-9_]+-[0-9.]+-py3-none-any\.whl$/.test(name)) && digest(hash));
 }
