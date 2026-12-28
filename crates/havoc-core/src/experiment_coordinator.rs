@@ -169,6 +169,20 @@ impl Coordinator {
         plan
     }
 
+    pub fn prepare_application(
+        registry: &Registry,
+        project: &crate::project::ProjectRoot,
+        config: runtime::Configuration,
+        fault: runtime::Fault,
+        runner: Option<crate::compatibility::Runner<'_>>,
+        control: Option<&crate::snapshot::Preparation>,
+    ) -> Result<runtime::PreparedRuntime, runtime::RuntimeError> {
+        let id = prepare_intent(registry)?;
+        let plan =
+            runtime::prepare_application(registry, id, project, config, fault, runner, control);
+        complete_preparation(registry, id, plan.is_ok())?;
+        plan
+    }
     pub fn prepare_runtime(
         registry: &Registry,
         fixture: runtime::Fixture,

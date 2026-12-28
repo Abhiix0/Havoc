@@ -21,6 +21,12 @@ const PAYLOAD: &[(&str, &[u8])] = &[("runtime.py", include_bytes!("runtime_fixtu
 
 #[derive(Debug, Error)]
 pub enum RuntimeError {
+    #[error("Invalid application, project or HTTP configuration.")]
+    Configuration,
+    #[error("{0}")]
+    Ineligible(&'static str),
+    #[error("Reverify matching offline dependencies in Test Candidates.")]
+    Dependencies,
     #[error(transparent)]
     Registry(#[from] RegistryError),
     #[error(transparent)]
@@ -34,9 +40,9 @@ pub enum RuntimeError {
 }
 
 pub struct PreparedRuntime {
-    plan: RuntimePlan,
-    scope: ProjectScope,
-    records: [ResourceId; 2],
+    pub(super) plan: RuntimePlan,
+    pub(super) scope: ProjectScope,
+    pub(super) records: [ResourceId; 2],
 }
 
 impl PreparedRuntime {
@@ -54,6 +60,9 @@ impl PreparedRuntime {
         fault: Fault,
         id: ResourceId,
     ) -> Result<Self, RuntimeError> {
+        if fixture == Fixture::Imported {
+            return Err(RuntimeError::Configuration);
+        }
         let records: [Record; 2] = registry
             .reserve_batch(2)?
             .try_into()
@@ -110,6 +119,7 @@ impl PreparedRuntime {
         let fixture = match self.plan.fixture {
             Fixture::Defensive => "defensive",
             Fixture::Fragile => "fragile",
+            Fixture::Imported => unreachable!(),
         };
         let schedule = self.plan.schedule;
         let args = if fault {
@@ -160,6 +170,19 @@ impl PreparedRuntime {
         let (actual, path) = registry
             .snapshots()
             .owned_payload(record.snapshot, record.owner)?;
+        if let Some(app) = self.plan.application() {
+            if &actual.identity != expected
+                || actual.scope.kind != ScopeKind::Imported
+                || !actual
+                    .inventory
+                    .files
+                    .iter()
+                    .any(|f| f.path == app.config.entry)
+            {
+                return Err(RuntimeError::Integrity);
+            }
+            return Ok(path);
+        }
         if &actual.identity != expected
             || actual.scope != self.scope
             || expected_payload(record.snapshot, self.scope, PAYLOAD)? != *expected
@@ -182,7 +205,7 @@ impl AuthorizedRuntime {
     }
 }
 
-fn discard(registry: &Registry, records: [ResourceId; 2]) -> Result<(), RuntimeError> {
+pub(super) fn discard(registry: &Registry, records: [ResourceId; 2]) -> Result<(), RuntimeError> {
     let mut failed = false;
     for record in records {
         failed |= registry.cleanup_prepared(record).is_err();
@@ -240,7 +263,7 @@ pub(crate) async fn execute_tracked(
     progress: watch::Sender<RuntimeProgress>,
     lifecycle: Option<ExecutionLifecycle<'_>>,
 ) -> Result<RuntimeEvidence, IsolationError> {
-    if &prepared.plan != permit.plan() {
+    if prepared.plan.application.is_some() || &prepared.plan != permit.plan() {
         return Err(Rejection::PlanChanged.into());
     }
     let deadline = (Instant::now() + Duration::from_millis(u64::from(prepared.plan.total_ms)))

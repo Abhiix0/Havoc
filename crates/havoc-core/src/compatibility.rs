@@ -164,6 +164,18 @@ impl WheelBinding {
         report: &ProjectReport,
         folder: &crate::project::ProjectRoot,
     ) -> Result<(), ImportRestriction> {
+        if self.mapping.is_none() {
+            eligible(report, true)?;
+        }
+        self.verify_inputs(registry, project, baseline, folder)
+    }
+    pub(crate) fn verify_inputs(
+        &self,
+        registry: &crate::registry::Registry,
+        project: &crate::project::ProjectRoot,
+        baseline: &crate::project::ProjectRoot,
+        folder: &crate::project::ProjectRoot,
+    ) -> Result<(), ImportRestriction> {
         if self.mapping.is_some() {
             let inputs = crate::dependency_lock::npm::Inputs::capture(baseline, folder, || false)
                 .map_err(|_| ImportRestriction::StaleDependencies)?;
@@ -179,7 +191,7 @@ impl WheelBinding {
             }
             return Ok(());
         }
-        eligible(report, true)?;
+
         let captured = crate::dependency_lock::CapturedInputs::capture(baseline, folder)
             .map_err(|_| ImportRestriction::StaleDependencies)?;
         if project.project_id().as_ref() != Some(&self.project)
@@ -404,4 +416,112 @@ fn readiness_preserves_blockers_and_evidence() {
                 .all(|p| p.state == state)
         );
     }
+}
+
+pub fn application(
+    root: &crate::project::ProjectRoot,
+    report: &ProjectReport,
+    entry: &str,
+    verified: bool,
+) -> Result<crate::runtime::Profile, &'static str> {
+    use crate::runtime::Profile;
+    if !report.complete {
+        return Err("Resolve incomplete project inspection first.");
+    }
+    let profile = Profile::from_entry(entry)
+        .ok_or("Select a relative Python, JavaScript or erasable TypeScript file.")?;
+    if !report
+        .entries
+        .iter()
+        .any(|e| e.kind == crate::project::EntryKind::File && e.path == entry)
+    {
+        return Err("Entry point is absent or excluded.");
+    }
+    let python = profile == Profile::Python;
+    let mut types = 0;
+    for e in &report.entries {
+        let p = e.path.as_str();
+        if e.kind != crate::project::EntryKind::File {
+            continue;
+        }
+        if p == entry
+            || (!python
+                && Language::from_path(p) == Some(Language::TypeScript)
+                && !p.contains(".d."))
+        {
+            types += 1;
+            if types > 64 {
+                return Err("Too many TypeScript files.");
+            }
+            let preview = crate::source::preview(root, p)
+                .map_err(|_| "Entry or module cannot be inspected.")?;
+            if !python
+                && Language::from_path(p) == Some(Language::TypeScript)
+                && !crate::node_test::erasable(&preview.content)
+            {
+                return Err("TypeScript transforms are unavailable.");
+            }
+        }
+        if !python
+            && (p.ends_with("/package.json")
+                || p.contains(".config.")
+                || matches!(
+                    p,
+                    "tsconfig.json" | "jsconfig.json" | "yarn.lock" | "pnpm-lock.yaml"
+                ))
+        {
+            return Err("Workspaces and transform configurations are unsupported.");
+        }
+        if !python && p == "package.json" {
+            let text = crate::source::preview(root, p)
+                .map_err(|_| "Cannot inspect package.json.")?
+                .content;
+            let json: serde_json::Value =
+                serde_json::from_str(&text).map_err(|_| "Invalid package.json.")?;
+            let package = json.as_object().ok_or("Invalid package.json.")?;
+            if package.contains_key("workspaces")
+                || ["dependencies", "devDependencies"]
+                    .iter()
+                    .any(|k| json[*k].get("next").is_some())
+            {
+                return Err("Workspaces and Next.js are unsupported.");
+            }
+            if !verified
+                && [
+                    "dependencies",
+                    "devDependencies",
+                    "peerDependencies",
+                    "optionalDependencies",
+                    "bundleDependencies",
+                    "bundledDependencies",
+                ]
+                .iter()
+                .any(|k| {
+                    package
+                        .get(*k)
+                        .is_some_and(|v| v.as_object().is_none_or(|m| !m.is_empty()))
+                })
+            {
+                return Err("Verify offline npm tarballs in Test Candidates.");
+            }
+        }
+    }
+    for manifest in &report.intelligence.manifests {
+        if manifest.path
+            != if python {
+                "requirements.txt"
+            } else {
+                "package.json"
+            }
+        {
+            return Err("Use a single supported root manifest.");
+        }
+        if !verified && !manifest.dependencies.is_empty() {
+            return Err("Verify offline dependencies in Test Candidates.");
+        }
+    }
+    if python && !verified && report.entries.iter().any(|e| e.path == "requirements.txt") {
+        return Err("Verify offline wheels in Test Candidates.");
+    }
+    Ok(profile)
 }

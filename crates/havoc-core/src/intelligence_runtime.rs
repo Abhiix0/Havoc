@@ -11,7 +11,12 @@ use crate::{
 };
 
 pub fn signals(detail: &Detail) -> Vec<Signal> {
-    let Selection::RuntimeFault { fixture, fault } = detail.entry.plan.selection() else {
+    let Selection::RuntimeFault {
+        fixture,
+        fault,
+        application: None,
+    } = detail.entry.plan.selection()
+    else {
         return Vec::new();
     };
     let baseline = detail.observations.iter().find(|row| row.stage == 0);

@@ -35,7 +35,7 @@ pub(crate) fn valid_id(id: &str) -> bool {
                     .all(|b| b.is_ascii_alphanumeric() || b"_. ()-".contains(&b))
         })
 }
-fn erasable(source: &str) -> bool {
+pub(crate) fn erasable(source: &str) -> bool {
     let Ok((_, tree)) = crate::source::parse(Language::TypeScript, source.as_bytes()) else {
         return false;
     };

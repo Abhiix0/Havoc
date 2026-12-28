@@ -32,6 +32,8 @@ pub enum Selection {
         node: Option<crate::node_test::NodeTests>,
     },
     RuntimeFault {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        application: Option<Box<runtime::Application>>,
         fixture: runtime::Fixture,
         fault: runtime::Fault,
     },

@@ -1,5 +1,8 @@
-//! Closed runtime experiment policy for HAVOC-owned fixtures.
+//! Closed runtime policy for owned fixtures and explicitly selected HTTP applications.
 
+#[path = "runtime_application.rs"]
+mod application;
+pub use application::{Application, Assertion, Configuration, Method, Profile};
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
@@ -18,6 +21,7 @@ pub const TOTAL_MS: u32 = 38_000;
 pub enum Fixture {
     Defensive,
     Fragile,
+    Imported,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +87,8 @@ pub struct Schedule {
 pub struct RuntimePlan {
     id: ResourceId,
     fixture: Fixture,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    application: Option<Application>,
     baseline: SnapshotIdentity,
     fault_snapshot: SnapshotIdentity,
     image: ImageIdentity,
@@ -100,10 +106,14 @@ impl RuntimePlan {
     pub(crate) fn selection(&self) -> crate::experiment::Selection {
         crate::experiment::Selection::RuntimeFault {
             fixture: self.fixture,
+            application: self.application.clone().map(Box::new),
             fault: self.schedule.fault,
         }
     }
 
+    pub fn application(&self) -> Option<&Application> {
+        self.application.as_ref()
+    }
     pub fn id(&self) -> ResourceId {
         self.id
     }
@@ -116,6 +126,7 @@ impl RuntimePlan {
     ) -> Self {
         Self {
             id: ResourceId::new(),
+            application: None,
             fixture,
             baseline,
             fault_snapshot,
@@ -137,7 +148,17 @@ impl RuntimePlan {
         if now.saturating_duration_since(self.prepared) >= MAX_PLAN_AGE {
             return Err(Rejection::StalePlan);
         }
-        if self.image.reference != FIXTURE_IMAGE || self.image.id != FIXTURE_IMAGE_ID {
+        if let Some(app) = &self.application {
+            if self.fixture != Fixture::Imported
+                || !app.valid()
+                || self.image != app.config.profile.image()
+            {
+                return Err(Rejection::PlanChanged);
+            }
+        } else if self.fixture == Fixture::Imported
+            || self.image.reference != FIXTURE_IMAGE
+            || self.image.id != FIXTURE_IMAGE_ID
+        {
             return Err(Rejection::UntrustedImage);
         }
         if self.baseline.id == self.fault_snapshot.id
@@ -154,7 +175,11 @@ impl RuntimePlan {
         if self.schedule != self.schedule.fault.schedule()
             || self.limits != limits()
             || self.total_ms != TOTAL_MS
-            || self.observation_requests != REQUESTS
+            || self.observation_requests
+                != self
+                    .application
+                    .as_ref()
+                    .map_or(REQUESTS, |a| a.config.count)
         {
             return Err(Rejection::InvalidLimits);
         }
@@ -280,4 +305,5 @@ mod tests {
 
 #[path = "runtime_execution.rs"]
 pub(crate) mod execution;
+pub(crate) use application::prepare as prepare_application;
 pub use execution::{PreparedRuntime, RuntimeError, RuntimeEvidence, RuntimeProgress, execute};
