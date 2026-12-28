@@ -73,13 +73,31 @@ impl Authorized {
     }
 }
 
+pub enum Preparation {
+    ApprovalRequired(Box<Prepared>),
+    Ready(Box<Ready>),
+}
+
+pub struct Ready {
+    review: Review,
+    identity: DependencyIdentity,
+}
+impl Ready {
+    pub fn review(&self) -> &Review {
+        &self.review
+    }
+    pub fn payload_digest(&self) -> &str {
+        &self.identity.payload_digest
+    }
+}
+
 pub async fn prepare(
     docker: &Docker,
     registry: &Registry,
     project: &ProjectRoot,
     folder: &ProjectRoot,
     cancel: &watch::Receiver<bool>,
-) -> Result<Prepared, IsolationError> {
+) -> Result<Preparation, IsolationError> {
     if !registry.pending()?.is_empty() {
         return Err(IsolationError::Cleanup);
     }
@@ -145,7 +163,7 @@ pub async fn prepare(
         members,
     ))
     .map_err(|_| IsolationError::Configuration)?;
-    let input = Sha256::digest(canonical);
+    let input = Sha256::digest(&canonical);
     let input_digest = format!("{input:x}");
     let control = serde_json::to_vec(
         &serde_json::json!({"python":python,"input":input_digest,"roots":roots,"wheels":wheels}),
@@ -164,9 +182,32 @@ pub async fn prepare(
     if *cancel.borrow() {
         return Err(LockError::Cancelled.into());
     }
+    let expanded_bytes = inventory.values().map(|file| file.size).sum();
+    let review = |resource| Review {
+        resource,
+        project: project.0,
+        manifest_sha256,
+        lock_sha256,
+        python: python.to_string(),
+        image: FIXTURE_IMAGE,
+        image_id: FIXTURE_IMAGE_ID,
+        platform,
+        roots,
+        artifacts,
+        expanded_bytes,
+        input_digest: input_digest.clone(),
+    };
+
+    if let Some((id, identity)) = registry.ready_python(&canonical)? {
+        return Ok(Preparation::Ready(Box::new(Ready {
+            review: review(id),
+            identity,
+        })));
+    }
     let record = registry.reserve()?;
     let result = (|| {
         registry.reserve_dependency_staging(record.id, &input_digest)?;
+        registry.bind_python_inputs(record.id, &canonical)?;
         let snapshot = registry
             .snapshots()
             .create_owned_payload(
@@ -184,28 +225,14 @@ pub async fn prepare(
         }
         registry.prepared(record.id)?;
         let plan = Plan::new(record.id, snapshot.clone(), input_digest.clone())?;
-        let review = Review {
-            resource: record.id,
-            project: project.0,
-            manifest_sha256,
-            lock_sha256,
-            python: python.to_string(),
-            image: FIXTURE_IMAGE,
-            image_id: FIXTURE_IMAGE_ID,
-            platform,
-            roots,
-            artifacts,
-            expanded_bytes: inventory.values().map(|file| file.size).sum(),
-            input_digest,
-        };
-        Ok(Prepared {
-            review,
+        Ok(Preparation::ApprovalRequired(Box::new(Prepared {
+            review: review(record.id),
             plan,
             snapshot,
             input: input.into(),
             inventory,
             approvals: Authorizations::default(),
-        })
+        })))
     })();
     if result.is_err() {
         docker.recover(registry, record.id).await?

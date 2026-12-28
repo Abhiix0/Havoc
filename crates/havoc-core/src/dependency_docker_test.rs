@@ -47,7 +47,7 @@ async fn offline_dependency_installation_streams_and_verifies_the_payload() {
     let docker = Docker::open(&registry).unwrap();
     let (project, folder) = inputs(&decode_hex(WHEEL));
     let (_cancel, requests) = watch::channel(false);
-    let prepared = offline_python::prepare(
+    let offline_python::Preparation::ApprovalRequired(prepared) = offline_python::prepare(
         &docker,
         &registry,
         &ProjectRoot::open(project.path()).unwrap(),
@@ -55,7 +55,9 @@ async fn offline_dependency_installation_streams_and_verifies_the_payload() {
         &requests,
     )
     .await
-    .unwrap();
+    .unwrap() else {
+        panic!("unexpected cache hit")
+    };
     let input_digest = prepared.review().input_digest.clone();
     let record = registry.get(prepared.review().resource).unwrap();
     let authorized = prepared.authorize().unwrap();
@@ -101,19 +103,30 @@ async fn offline_dependency_installation_streams_and_verifies_the_payload() {
     }
     assert_eq!(result.outcome, Outcome::Passed, "{result:?}");
     assert!(registry.pending().unwrap().is_empty());
-    let payload_digest = registry
-        .db()
-        .unwrap()
-        .query_row(
-            "SELECT payload_digest FROM dependency_payloads WHERE resource_id=?1",
-            [record.id.to_string()],
-            |row| row.get::<_, String>(0),
-        )
-        .unwrap();
+    drop(registry);
+    let registry = Registry::open(temporary.path()).unwrap();
+    std::fs::write(project.path().join("source.py"), b"x=1").unwrap();
+    let (_cancel, requests) = watch::channel(false);
+    let offline_python::Preparation::Ready(ready) = offline_python::prepare(
+        &docker,
+        &registry,
+        &ProjectRoot::open(project.path()).unwrap(),
+        &ProjectRoot::open(folder.path()).unwrap(),
+        &requests,
+    )
+    .await
+    .unwrap() else {
+        panic!("published input lost across restart")
+    };
+    assert_eq!(ready.review().input_digest, input_digest);
     let dependency = DependencyIdentity {
         input_digest,
-        payload_digest,
+        payload_digest: ready.payload_digest().to_owned(),
     };
+    println!(
+        "verified input {} payload {}",
+        dependency.input_digest, dependency.payload_digest
+    );
     let read_script = b"
 from pathlib import Path
 import hashlib

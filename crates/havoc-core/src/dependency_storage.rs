@@ -30,6 +30,47 @@ pub(crate) struct DependencyIdentity {
 }
 
 impl Registry {
+    #[cfg(windows)]
+    pub(crate) fn bind_python_inputs(
+        &self,
+        id: ResourceId,
+        canonical: &[u8],
+    ) -> Result<(), RegistryError> {
+        let rows=self.db()?.execute(
+            "UPDATE dependency_payloads SET python_binding=?1 WHERE resource_id=?2 AND input_digest=?3
+             AND python_binding IS NULL AND payload_digest IS NULL
+             AND EXISTS(SELECT 1 FROM records WHERE id=?2 AND stage='intent')",
+            params![canonical,id.to_string(),crate::source::hash(canonical)])?;
+        if rows != 1 {
+            return Err(RegistryError::Transition);
+        }
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn ready_python(
+        &self,
+        canonical: &[u8],
+    ) -> Result<Option<(ResourceId, DependencyIdentity)>, RegistryError> {
+        let input_digest = crate::source::hash(canonical);
+        let row:Option<(String,String)>=self.db()?.query_row(
+            "SELECT d.resource_id,d.payload_digest FROM dependency_payloads d JOIN records r ON d.resource_id=r.id
+             WHERE d.input_digest=?1 AND d.python_binding=?2 AND r.stage='cleaned' AND d.payload_digest IS NOT NULL",
+            params![input_digest,canonical],|row| Ok((row.get(0)?,row.get(1)?))).optional()?;
+        let Some((resource, payload_digest)) = row else {
+            return Ok(None);
+        };
+        let identity = DependencyIdentity {
+            input_digest,
+            payload_digest,
+        };
+        self.verified_dependency_payload(&identity)?;
+        Ok(Some((
+            resource.parse().map_err(|_| RegistryError::Corrupt)?,
+            identity,
+        )))
+    }
+
     pub(crate) fn verify_dependency_reservation(
         &self,
         id: ResourceId,
@@ -324,6 +365,24 @@ mod tests {
     use std::collections::BTreeMap;
 
     const DIGEST: &str = "0101010101010101010101010101010101010101010101010101010101010101";
+
+    #[test]
+    fn legacy_payloads_cannot_acquire_a_binding_by_migration() {
+        let root = tempfile::tempdir().unwrap();
+        let registry = Registry::open(root.path()).unwrap();
+        let db = registry.db().unwrap();
+        db.execute_batch(
+            "ALTER TABLE dependency_payloads DROP COLUMN python_binding; PRAGMA user_version=7;",
+        )
+        .unwrap();
+        let canonical = b"legacy";
+        db.execute("INSERT INTO dependency_payloads(resource_id,input_digest,payload_digest,reserved_bytes) VALUES ('legacy',?1,?2,1)",params![crate::source::hash(canonical),"a".repeat(64)]).unwrap();
+        drop(db);
+        drop(registry);
+        let registry = Registry::open(root.path()).unwrap();
+        assert!(registry.ready_python(canonical).unwrap().is_none());
+        assert!(registry.db().unwrap().query_row("SELECT python_binding IS NULL FROM dependency_payloads WHERE resource_id='legacy'",[],|r|r.get::<_,bool>(0)).unwrap());
+    }
 
     #[test]
     fn restart_reclaims_reserved_staging_and_rolls_back_uncommitted_rename() {
