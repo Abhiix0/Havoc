@@ -76,6 +76,16 @@ The annotated local migration tag `legacy-v1` identifies the original browser ex
 
 ## Imported project acceptance
 
+Phase X implementation is closed for the profiles below. Native owner
+acceptance and release approval remain outstanding. The [roadmap](docs/ROADMAP.md)
+records unresolved timing, missing runtime observations and restart recovery failures.
+
+Analysis reports runner prerequisites and selectable edits. Readiness grants
+no execution permission. For both offline profiles, Docker tests verified
+payload reuse across registry reopen. The immutable experiment plan binds
+the project, runner, pinned runtime, dependency inputs and payload digests.
+The baseline and every mutant must use the same verified dependency identity.
+
 Start Docker Desktop with the pinned Linux images already present. From the
 checkout root, generate disposable projects in a fresh temporary directory.
 Review the source and artifacts before granting any approval. No third-party
@@ -91,8 +101,12 @@ npm.cmd run tauri --prefix apps/desktop -- dev
 | --- | --- | --- | --- |
 | `fixtures/unittest-project` in this checkout | unittest | None | Python |
 | `python` under the printed path | unittest | `wheels` | Python |
-| `js` or `ts` | node:test | None | js, mjs, cjs, erasable ts, mts, cts |
-| `npm` | node:test | `tarballs` | Same Node subset |
+| `js` or `ts` | `node:test` | None | js, mjs, cjs, erasable ts, mts, cts |
+| `npm` | `node:test` | `tarballs` | Same Node subset |
+
+Real pytest, Jest, Vitest, JSX and TSX execution remains deferred. HAVOC
+does not acquire artifacts online, run npm lifecycle scripts, load native
+npm dependencies or apply runtime chaos to imported applications.
 
 Open one project folder. For a dependency-backed case, complete the matching
 setup below first. In Analysis select Mutations, scope to the subject file
@@ -108,7 +122,7 @@ artifact directory to verify the cached payload before repeating.
 ### Offline Python provisioning
 
 Use one exact numeric pin per line in root `requirements.txt`. Blank lines
-and full-line comments are allowed. Keep only the lock and named wheels
+and full-line comments are allowed. Keep only `havoc-wheels.lock.json` and its named wheels
 in the artifact directory. Hashes identify bytes and cannot establish trust.
 
 Open the generated `python` folder in the desktop. In **Analysis > Test Candidates**,
@@ -171,4 +185,3 @@ the lock. HAVOC never retrieves them. No links, lifecycle installation,
 native binaries, workspaces, peer or optional dependencies, npm commands,
 copied host modules or credentials are supported. Only the approved payload
 is mounted at `/workspace/node_modules` and the mount is read-only.
-JSX, TSX, pytest, Jest and Vitest remain inspect-only.

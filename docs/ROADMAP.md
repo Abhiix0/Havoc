@@ -1,5 +1,17 @@
 # Development roadmap
 
+## Phase X implementation closed for supported profiles
+
+At `03dc11c`, the production offline provisioning workflows support approved Python wheels for unittest and approved npm tarballs for JavaScript and erasable TypeScript `node:test`. Both runners also support dependency-free projects. Analysis shows compatibility and prerequisites. The native folder picker, plan review, authorization and explicit Provision step are separate from experiment approval and Start.
+
+Docker tests verified reuse of both payload types across registry reopen. The immutable experiment plan binds the selected project, runner, pinned runtime and exact dependency inputs and payload. Baseline and mutant stages use the same verified dependency identity. See the [supported configurations and owner checks](../README.md#imported-project-acceptance).
+
+**Deferred execution and acquisition.** Real pytest, Jest, Vitest, JSX and TSX execution, native npm dependencies, lifecycle scripts, online artifact acquisition and imported application runtime chaos remain outside the supported profiles. Runtime chaos remains limited to HAVOC-owned fixtures.
+
+**Release approval remains outstanding.** Successful native owner acceptance is pending. Intermittent execution timing, missing runtime observations and restart reconciliation failures remain unresolved release blockers despite passing reruns. The historical container `9076a6f3b8eb` lacks a durable ownership record and must remain untouched.
+
+## Verification history
+
 **Phase 00 status:** Complete. See the [Phase 00 completion report](migration/PHASE_00_REPORT.md).
 
 **Phase 01 status:** Complete on Windows x64. Repository-owner native-launch verification passed.
@@ -30,7 +42,7 @@ A subsequent isolated rerun passed three imported tests. Experiment `fefcf85f-0e
 
 **Phase 08 status:** Verified on Windows x64. Investigation reports were checked against persisted imported mutation evidence and real Docker runtime observations. Native WebView2 opened a finding and resolved its supporting unittest evidence. Owner acceptance is pending.
 
-**Phase 07 status:** Verified on Windows x64 with Docker Desktop Linux containers. Three consecutive imported Python unittest experiments produced a passing baseline, one killed mutant, one surviving mutant, and verified cleanup. Native verification covered folder selection, explicit approval, preparation cancellation, and history after restart. Imported execution is limited to trusted, dependency-free Python unittest projects. Owner acceptance is pending.
+**Phase 07 status:** Verified on Windows x64 with Docker Desktop Linux containers. Three consecutive imported Python unittest experiments produced a passing baseline, one killed mutant, one surviving mutant, and verified cleanup. Native verification covered folder selection, explicit approval, preparation cancellation, and history after restart. Phase 07 limited imported execution to trusted, dependency-free Python unittest projects. Owner acceptance is pending.
 
 **Phase 06 status:** Verified on Windows x64. Three consecutive real Docker matrices passed all seven faults. The native Runtime Lab verified authorization, latency and retry observations, cancellation, and cleanup after an interrupted run. The historical container remains untouched because its durable ownership record is unavailable. Owner acceptance is pending.
 
