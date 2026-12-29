@@ -191,7 +191,27 @@ impl Registry {
     }
 
     pub fn experiment_evidence(&self, id: ResourceId) -> Result<Option<Detail>, RegistryError> {
-        let Some(entry) = self.experiment_detail(id)? else {
+        self.scoped_evidence(id, None)
+    }
+
+    /// Check project membership before loading any observations or transitions.
+    pub fn project_evidence(
+        &self,
+        id: ResourceId,
+        project: &str,
+    ) -> Result<Option<Detail>, RegistryError> {
+        self.scoped_evidence(id, Some(project))
+    }
+
+    fn scoped_evidence(
+        &self,
+        id: ResourceId,
+        project: Option<&str>,
+    ) -> Result<Option<Detail>, RegistryError> {
+        let Some(entry) = self
+            .experiment_detail(id)?
+            .filter(|entry| project.is_none() || entry.project_id.as_deref() == project)
+        else {
             return Ok(None);
         };
         let db = self.db()?;

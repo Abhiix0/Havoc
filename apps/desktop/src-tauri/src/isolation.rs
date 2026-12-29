@@ -49,6 +49,9 @@ impl IsolationState {
     ) -> Result<T, crate::lab::LabError> {
         let isolation = self.inner.blocking_lock();
         if isolation.dependencies.pending()
+            || isolation.prepared.is_some()
+            || isolation.runtime.prepared.is_some()
+            || isolation.mutations.prepared.is_some()
             || isolation.recovery_pending
             || isolation.active.is_some()
             || self.exiting.load(Ordering::Acquire)

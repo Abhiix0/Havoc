@@ -148,6 +148,7 @@ pub async fn mutation_status(state: State<'_, IsolationState>) -> Result<Mutatio
 
 #[tauri::command]
 pub async fn prepare_mutation(
+    host: State<'_, crate::lab::LabState>,
     request: PrepareRequest,
     state: State<'_, IsolationState>,
     project: State<'_, crate::project::ProjectState>,
@@ -171,6 +172,7 @@ pub async fn prepare_mutation(
             );
         }
         return prepare_imported_job(
+            &host,
             &state,
             project.inner().clone(),
             Arc::clone(scope),
@@ -182,6 +184,7 @@ pub async fn prepare_mutation(
     }
     let mut lab = state.inner.lock().await;
     if state.exiting.load(Ordering::Acquire)
+        || host.has_active().map_err(|_| BUSY)?
         || lab.dependencies.pending()
         || lab.active.is_some()
         || lab.prepared.is_some()
@@ -233,7 +236,8 @@ pub async fn prepare_mutation(
     lab.mutations.view(lab.recovery_pending)
 }
 
-async fn prepare_imported_job(
+pub(super) async fn prepare_imported_job(
+    host: &crate::lab::LabState,
     state: &IsolationState,
     project: crate::project::ProjectState,
     scope: Arc<ProjectRoot>,
@@ -246,6 +250,7 @@ async fn prepare_imported_job(
         return Err("Recover isolation resources before preparing a new plan.".into());
     }
     if state.exiting.load(Ordering::Acquire)
+        || host.has_active().map_err(|_| BUSY)?
         || lab.dependencies.pending()
         || lab.active.is_some()
         || lab.prepared.is_some()

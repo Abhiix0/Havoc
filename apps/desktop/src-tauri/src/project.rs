@@ -74,7 +74,10 @@ impl ProjectState {
 
     fn close(&self) -> Result<(), ProjectError> {
         let mut session = self.lock()?;
-        session.generation = session.generation.wrapping_add(1);
+        session.generation = session
+            .generation
+            .checked_add(1)
+            .ok_or(ProjectError::InspectionFailed)?;
         session.selection = None;
         Ok(())
     }
@@ -95,6 +98,10 @@ impl Operation {
         if session.generation != self.generation {
             return Ok(false);
         }
+        session.generation = session
+            .generation
+            .checked_add(1)
+            .ok_or(ProjectError::InspectionFailed)?;
         session.selection = selection;
         Ok(true)
     }
@@ -208,6 +215,16 @@ pub async fn discover_project_mutations(
     project_id: String,
     scope: havoc_core::source::Scope,
     state: State<'_, ProjectState>,
+) -> Result<Option<MutationDiscovery>, ProjectError> {
+    discover_selected(&state, &isolation, project_id, scope, preference).await
+}
+
+pub(crate) async fn discover_selected(
+    state: &ProjectState,
+    isolation: &crate::isolation::IsolationState,
+    project_id: String,
+    scope: havoc_core::source::Scope,
+    preference: Option<Preference>,
 ) -> Result<Option<MutationDiscovery>, ProjectError> {
     let operation = state.begin()?;
     let root = operation.selected()?;
@@ -399,6 +416,21 @@ mod tests {
         assert_eq!(state.begin().err(), Some(ProjectError::Busy));
         drop(operation);
         assert!(state.begin().is_ok());
+    }
+
+    #[test]
+    fn reopening_invalidates_generation_even_for_identical_capability() {
+        let state = ProjectState::default();
+        let root = Arc::new(ProjectRoot::open(&std::env::current_dir().unwrap()).unwrap());
+        for expected in 1..=2 {
+            let operation = state.begin().unwrap();
+            assert!(operation.set_selection(Some(root.clone())).unwrap());
+            assert!(!operation.is_current().unwrap());
+            assert_eq!(state.lock().unwrap().generation, expected);
+        }
+        drop(state.begin().unwrap());
+        assert_eq!(state.lock().unwrap().generation, 2);
+        assert!(Arc::ptr_eq(&state.selected_local().unwrap(), &root));
     }
 
     #[test]
