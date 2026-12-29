@@ -47,6 +47,9 @@ pub struct Status {
     state: &'static str,
     id: Option<String>,
     code: Option<String>,
+    operation: Option<super::ResourceId>,
+    family: Option<&'static str>,
+    review: bool,
     executable: Option<String>,
     project: Option<String>,
 }
@@ -58,8 +61,13 @@ fn main_only(window: &WebviewWindow) -> Result<(), ()> {
     }
 }
 #[tauri::command]
-pub fn mcp_connection_status(window: WebviewWindow, broker: State<Broker>) -> Result<Status, ()> {
+pub async fn mcp_connection_status(
+    window: WebviewWindow,
+    broker: State<'_, Broker>,
+    state: State<'_, IsolationState>,
+) -> Result<Status, ()> {
     main_only(&window)?;
+    let lab = state.inner.lock().await;
     let b = broker.0.lock().map_err(|_| ())?;
     let c = b.connection.as_ref();
     let executable = std::env::current_exe().ok().and_then(|p| {
@@ -72,7 +80,29 @@ pub fn mcp_connection_status(window: WebviewWindow, broker: State<Broker>) -> Re
         };
         path.is_file().then(|| path.display().to_string())
     });
+    let operation = c
+        .filter(|c| c.paired.is_some())
+        .and_then(|c| lab.owned_operation(&c.peer));
+    let family = operation.map(|_| {
+        if lab.runtime.prepared.is_some()
+            || lab.runtime.preparing.is_some()
+            || lab
+                .active
+                .as_ref()
+                .is_some_and(|a| matches!(a.kind, super::ActiveKind::Runtime))
+        {
+            "runtime"
+        } else {
+            "mutation"
+        }
+    });
+    let review = operation.is_some()
+        && lab.active.is_none()
+        && c.is_some_and(|c| c.peer.review.lock().is_ok_and(|r| *r == operation));
     Ok(Status {
+        operation,
+        family,
+        review,
         state: match c {
             Some(c) if c.paired.is_some() => "paired",
             Some(_) => "pending",

@@ -1,12 +1,14 @@
+import {AgentSettings,type useAgent} from "./AgentSettings";
 import { useState, type ReactNode } from "react";
 import type { AppInfo } from "./ipc";
 import { Brand, Choices, Facts, Panel } from "./Ghost";
 import { defaults, type Preferences } from "./workspace";
 import { recentProjects, rememberProject } from "./Overview";
 
-const tabs = ["Appearance", "Workspace", "Execution & Safety", "Environment", "Local Data", "About"] as const;
+const tabs = ["Appearance", "Workspace", "Execution & Safety", "Environment", "Local Data", "MCP Integration", "About"] as const;
 const layouts = ["Default", "Focus", "Split"] as const;
 export function Settings({
+  agent,
   prefs: p,
   change,
   info,
@@ -14,6 +16,7 @@ export function Settings({
   check,
   disabled,
 }: {
+  agent: ReturnType<typeof useAgent>;
   prefs: Preferences;
   change: (patch: Partial<Preferences>) => void;
   info?: AppInfo | null;
@@ -159,6 +162,7 @@ export function Settings({
           {recent}
         </Panel>
       )}
+      {tab==="MCP Integration" && <AgentSettings agent={agent}/>}
       {tab === "About" && (
         <Panel title="About HAVOC">
           <Brand />

@@ -1,3 +1,4 @@
+import {useAgent} from "./AgentSettings";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { getAppInfo, experimentRecovery, isolationStatus, recoverIsolation, type AppInfo } from "./ipc";
 import type { RecoveryView } from "./experimentContract";
@@ -130,6 +131,7 @@ export function App() {
     );
   }
   const [revision, refreshed] = useState(0);
+  const agent=useAgent(refreshed);
   const dock = {
     results,
     reset,
@@ -666,7 +668,7 @@ export function App() {
               </div>
             )}
             {!current && screen === "Settings" && (
-              <Settings
+              <Settings agent={agent}
                 prefs={p}
                 change={change}
                 info={info}
@@ -767,6 +769,8 @@ export function App() {
       </div>
       <footer>
         <button onClick={() => go(report ? "Overview" : "Welcome")}>{report?.name ?? "No project"}</button>
+        {agent.status?.review && <button title={agent.status.operation ?? undefined} onClick={()=>configure(agent.status?.family==="runtime"?"Runtime Chaos":"Source Mutation")}>Review agent experiment</button>}
+        <button onClick={()=>go("Settings")}>MCP {agent.status?.state ?? "unavailable"}</button>
         <button role="status" onClick={() => go("Settings")}>
           {connection}
         </button>
