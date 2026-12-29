@@ -279,9 +279,10 @@ async fn serve(
         let result = match (pending, request.operation) {
             (Some(code), Operation::Status {}) => Ok(Reply::PairingRequired { code }),
             (Some(_), _) => Err(Failure::PairingRequired),
-            (None, op) => dispatch(app, peer, op)
-                .await
-                .map(|data| Reply::Data { data }),
+            (None, op) => {
+                tokio::select! { _=pipe.read_u8()=>return None, r=dispatch(app,peer,op)=>r }
+                    .map(|data| Reply::Data { data })
+            }
         };
         let mut data = serde_json::to_vec(&Response {
             protocol_version: 1,
@@ -344,7 +345,100 @@ async fn dispatch(app: &AppHandle, peer: &Arc<Peer>, op: Operation) -> Result<Va
     let id = peer.binding.id.clone();
     let root = peer.binding.root.clone();
     let (recovery, engine) = state.prerequisites().await;
+    let origin = Origin::Agent(peer.clone());
+    if !origin.valid(&project) {
+        return Err(SessionRevoked);
+    }
+    if let Operation::Experiment(v) = &op {
+        let lab = state.inner.lock().await;
+        if let Some(key) = lab
+            .owned_operation(peer)
+            .filter(|k| json!(k) == v.experiment_id)
+        {
+            return current(&lab, peer, key);
+        }
+    }
     match op {
+        Operation::Review(_) | Operation::Cancel(_) => {
+            let mut lab = state.inner.lock().await;
+            if !origin.valid(&project) {
+                return Err(SessionRevoked);
+            }
+            let key = lab.owned_operation(peer).ok_or(StalePlan)?;
+            match op {
+                Operation::Review(r) if lab.active.is_none() && json!(key) == r.plan_id => {
+                    *peer.review.lock().map_err(|_| InternalError)? = Some(key);
+                    current(&lab, peer, key)
+                }
+                Operation::Cancel(v) if json!(key) == v.experiment_id => {
+                    lab.cancel_owned(peer, key, false)
+                        .await
+                        .map_err(|_| OutcomeUnknown)?;
+                    Ok(json!({"experimentId":key,"cancelRequested":true}))
+                }
+                _ => Err(StalePlan),
+            }
+        }
+        Operation::PrepareMutation(_) | Operation::PrepareRuntime(_) => {
+            if recovery {
+                return Err(RecoveryRequired);
+            }
+            let host = app.state::<crate::lab::LabState>();
+            let reserved = Instant::now();
+            match op {
+                Operation::PrepareMutation(m) => {
+                    let ids = m.selected_ids;
+                    let discovery = match m.runner {
+                        havoc_agent_protocol::Runner::NodeTest {} => None,
+                        havoc_agent_protocol::Runner::Unittest { discovery } => Some(
+                            serde_json::from_value(json!(discovery)).map_err(|_| InvalidInput)?,
+                        ),
+                    };
+                    super::mutations::prepare_imported_job(
+                        origin,
+                        &host,
+                        &state,
+                        project.inner().clone(),
+                        root,
+                        discovery,
+                        serde_json::from_value(json!(m.scope)).map_err(|_| InvalidInput)?,
+                        ids,
+                    )
+                    .await
+                    .map_err(preparation_error)?;
+                }
+                Operation::PrepareRuntime(r) => {
+                    let mut config = json!(r);
+                    let fault = config
+                        .as_object_mut()
+                        .ok_or(InvalidInput)?
+                        .remove("fault")
+                        .ok_or(InvalidInput)?;
+                    config["projectId"] = json!(id);
+                    let request =
+                        serde_json::from_value(json!({"application":config,"fault":fault}))
+                            .map_err(|_| InvalidInput)?;
+                    super::runtime_lab::prepare_job(request, &project, &host, &state, origin)
+                        .await
+                        .map_err(preparation_error)?;
+                }
+                _ => unreachable!(),
+            }
+            let lab = state.inner.lock().await;
+            let key = lab.owned_operation(peer).ok_or(OutcomeUnknown)?;
+            let inner = state.inner.clone();
+            let owner = peer.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(120).saturating_sub(reserved.elapsed()))
+                    .await;
+                let mut lab = inner.lock().await;
+                if lab.active.is_none() && lab.owned_operation(&owner) == Some(key) {
+                    let _ = lab.cancel_owned(&owner, key, true).await;
+                }
+            });
+            current(&lab, peer, key)
+        }
+
         Operation::Status {} => Ok(
             json!({"paired":true,"projectId":id,"recoveryRequired":recovery,"engineChecked":engine,"operation":state.inner.lock().await.owned_operation(peer)}),
         ),
@@ -406,5 +500,47 @@ async fn dispatch(app: &AppHandle, peer: &Arc<Peer>, op: Operation) -> Result<Va
  Ok(json!({"experimentId":r.experiment_id,"ruleSetVersion":r.rule_set_version,"conclusion":r.recorded_conclusion,"outcome":r.execution_outcome,"completeness":r.completeness,"cleanup":r.cleanup,"unresolvedResources":r.unresolved_resources,"mutationScore":r.mutation_score,"findings":findings,"omitted":r.omitted,"limitations":r.limitations}))
  }).await.map_err(|_|InternalError)?
         }
+    }
+}
+
+fn current(lab: &super::Lab, peer: &Arc<Peer>, key: super::ResourceId) -> Result<Value, Failure> {
+    let runtime = lab.runtime.prepared.is_some()
+        || lab.runtime.preparing == Some(key)
+        || lab
+            .active
+            .as_ref()
+            .is_some_and(|a| matches!(a.kind, super::ActiveKind::Runtime));
+    let preparing = lab.runtime.preparing == Some(key) || lab.mutations.preparing == Some(key);
+    let auth = if runtime {
+        json!(
+            lab.runtime
+                .approvals
+                .state(key)
+                .map_err(|_| InternalError)?
+        )
+    } else {
+        json!(
+            lab.mutations
+                .approvals
+                .state(key)
+                .map_err(|_| InternalError)?
+        )
+    };
+    Ok(
+        json!({"planId":key,"family":if runtime{"runtime"}else{"mutation"},"state":if preparing{"preparing"}else if lab.active.is_some(){"running"}else{"prepared"},"authorization":auth,"reviewRequested":*peer.review.lock().map_err(|_|InternalError)?==Some(key)}),
+    )
+}
+
+fn preparation_error(message: String) -> Failure {
+    if message == super::BUSY {
+        Busy
+    } else if message == super::STALE {
+        StalePlan
+    } else if message.contains("Recover") {
+        RecoveryRequired
+    } else if message.contains("dependenc") {
+        DependenciesRequired
+    } else {
+        OutcomeUnknown
     }
 }

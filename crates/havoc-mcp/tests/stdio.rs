@@ -25,8 +25,8 @@ fn stdio_contract() {
     send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}));
     let result = read();
     let tools = result["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 7);
-    assert_eq!(tools.iter().any(|t| t["name"] == "havoc_status"), true);
+    assert_eq!(tools.len(), 11);
+    assert!(tools.iter().any(|t| t["name"] == "havoc_status"));
     send(
         json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"havoc_status","arguments":{}}}),
     );

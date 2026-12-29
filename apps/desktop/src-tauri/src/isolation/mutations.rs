@@ -23,7 +23,7 @@ pub(super) struct MutationLab {
     pub(super) prepared: Option<Plan>,
     project: Option<Arc<ProjectRoot>>,
     results: Option<Report>,
-    approvals: MutationAuthorizations,
+    pub(super) approvals: MutationAuthorizations,
     progress: Option<watch::Receiver<Progress>>,
     pub(super) preparing: Option<ResourceId>,
 }
