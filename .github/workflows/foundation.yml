@@ -46,3 +46,5 @@ jobs:
         run: cargo +stable clippy --locked --workspace --all-targets -- -D warnings
       - name: Compile native desktop with bundled frontend
         run: cargo +stable build --locked -p havoc-desktop --features custom-protocol
+      - name: Compile local MCP executable
+        run: cargo +stable build --locked --release -p havoc-mcp

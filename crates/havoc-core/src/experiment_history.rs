@@ -614,6 +614,25 @@ mod tests {
                 .all(|entry| entry.project_id.as_deref() != Some(project.as_str()))
         );
         assert!(first[0].project_id.is_none());
+        for denied in [first[0].plan.id(), first[1].plan.id(), ResourceId::new()] {
+            assert!(
+                registry
+                    .project_evidence(denied, &project)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        assert!(
+            registry
+                .project_evidence(older.unwrap(), &project)
+                .unwrap()
+                .is_some()
+        );
+        let scoped = registry
+            .filtered_experiment_history(0, HistoryFilter::default().for_project(project.clone()))
+            .unwrap();
+        assert_eq!(scoped.len(), 1);
+        assert_eq!(Some(scoped[0].plan.id()), older);
         let tail = registry
             .filtered_experiment_history(20, HistoryFilter::default())
             .unwrap();

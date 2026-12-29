@@ -177,9 +177,11 @@ pub async fn prepare_mutation(
             &state,
             project.inner().clone(),
             Arc::clone(scope),
-            request.unittest,
-            source_scope,
-            request.selected,
+            ImportedSelection {
+                discovery: request.unittest,
+                source_scope,
+                selected: request.selected,
+            },
         )
         .await;
     }
@@ -241,15 +243,22 @@ pub async fn prepare_mutation(
     lab.mutations.view(lab.recovery_pending)
 }
 
+pub(super) struct ImportedSelection {
+    pub(super) discovery: Option<Discovery>,
+    pub(super) source_scope: havoc_core::source::Scope,
+    pub(super) selected: Vec<String>,
+}
 pub(super) async fn prepare_imported_job(
     origin: super::Origin,
     host: &crate::lab::LabState,
     state: &IsolationState,
     project: crate::project::ProjectState,
     scope: Arc<ProjectRoot>,
-    discovery: Option<Discovery>,
-    source_scope: havoc_core::source::Scope,
-    selected: Vec<String>,
+    ImportedSelection {
+        discovery,
+        source_scope,
+        selected,
+    }: ImportedSelection,
 ) -> Result<MutationView, String> {
     let mut lab = state.inner.lock().await;
     if lab.recovery_pending {

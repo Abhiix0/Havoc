@@ -193,3 +193,21 @@ test("Docker unavailable permits read-only inspection and blocks preparation", a
   fireEvent.click(screen.getByLabelText("Experiments"));
   expect(screen.getByText("Prepare Experiment")).toHaveProperty("disabled", true);
 });
+
+test.each(["pair","reject","revoke"] as const)("MCP %s uses the displayed connection only",async action=>{
+ const id="12345678-0000-0000-0000-000000000000";
+ const paired=action==="revoke";
+ const original=bridge.getMockImplementation()!;
+ bridge.mockImplementation(async (name,args)=>{
+  if(name==="mcp_connection_status")return {id,state:paired?"paired":"pending",code:paired?null:"012345",project:"Alpha",operation:null,review:false,family:null,executable:null};
+  if(name==="mcp_"+action)return;
+  return original(name,args);
+ });
+ render(<App/>);
+ fireEvent.click(await screen.findByText(paired?"MCP paired":"MCP pending"));
+ fireEvent.click(screen.getByText("MCP Integration"));
+ expect(bridge).not.toHaveBeenCalledWith("mcp_"+action,{id});
+ fireEvent.click(screen.getByRole("button",{name:new RegExp("^"+action+"$","i")}));
+ expect(bridge).toHaveBeenCalledWith("mcp_"+action,{id});
+ expect(bridge.mock.calls.some(([name])=>/^(start|authorize)_/.test(name))).toBe(false);
+});

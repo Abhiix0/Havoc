@@ -365,7 +365,7 @@ fn projection(row: ResolvedEvidence) -> Value {
             let v = json!(s);
             let e = &v["evidence"];
             let observation = &e["observation"];
-            json!({"stage":v["stage"],"evidenceId":v["evidenceId"],"recordedAt":v["recordedAt"],"verdict":e["verdict"],"durationMs":e["durationMs"],"completeness":e["completeness"],"cleanupVerified":e["cleanupVerified"],"runtimeVerdict":observation["verdict"],"metrics":observation["metrics"],"http":observation["http"],"restoration":e["restoration"],"timeline":observation["timeline"]})
+            json!({"stage":v["stage"],"evidenceId":v["evidenceId"],"recordedAt":v["recordedAt"],"verdict":e["verdict"],"durationMs":e["durationMs"],"completeness":e["completeness"],"cleanupVerified":e.get("cleanupVerified").unwrap_or(&observation["cleanupVerified"]),"runtimeVerdict":observation["verdict"],"metrics":observation["metrics"],"http":observation["http"],"restoration":e["restoration"],"timeline":observation["timeline"]})
         }
     }
 }
@@ -430,9 +430,12 @@ async fn dispatch(app: &AppHandle, peer: &Arc<Peer>, op: Operation) -> Result<Va
                         &state,
                         project.inner().clone(),
                         root,
-                        discovery,
-                        serde_json::from_value(json!(m.scope)).map_err(|_| InvalidInput)?,
-                        ids,
+                        super::mutations::ImportedSelection {
+                            discovery,
+                            source_scope: serde_json::from_value(json!(m.scope))
+                                .map_err(|_| InvalidInput)?,
+                            selected: ids,
+                        },
                     )
                     .await
                     .map_err(preparation_error)?;

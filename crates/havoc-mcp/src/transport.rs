@@ -83,7 +83,12 @@ fn identity(pid: u32) -> io::Result<(String, u32, PathBuf)> {
 }
 pub fn endpoint() -> io::Result<String> {
     let (sid, session, _) = identity(std::process::id())?;
-    Ok(format!(r"\\.\pipe\HAVOC-v1-{sid}-{session}"))
+    let suffix = if cfg!(test) {
+        format!("-test-{}", std::process::id())
+    } else {
+        String::new()
+    };
+    Ok(format!(r"\\.\pipe\HAVOC-v1-{sid}-{session}{suffix}"))
 }
 pub fn verify(pipe: &impl AsRawHandle, server: bool) -> io::Result<()> {
     let mut pid = 0;
