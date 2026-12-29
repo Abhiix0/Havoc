@@ -47,7 +47,47 @@ impl From<DiscoveryError> for ProjectError {
     }
 }
 
+#[derive(Clone)]
+pub(crate) struct Binding {
+    pub root: Arc<ProjectRoot>,
+    pub id: String,
+    generation: u64,
+}
+impl Binding {
+    pub fn current(&self, state: &ProjectState) -> bool {
+        state.lock().is_ok_and(|s| {
+            s.generation == self.generation
+                && s.selection.as_ref().is_some_and(|r| {
+                    Arc::ptr_eq(r, &self.root) && r.project_id().as_ref() == Some(&self.id)
+                })
+        })
+    }
+}
+
 impl ProjectState {
+    #[cfg(test)]
+    pub(crate) fn with_root(root: ProjectRoot) -> Self {
+        let state = Self::default();
+        state
+            .begin()
+            .unwrap()
+            .set_selection(Some(Arc::new(root)))
+            .unwrap();
+        state
+    }
+    pub(crate) fn binding(&self) -> Result<Binding, ProjectError> {
+        let s = self.lock()?;
+        if s.busy {
+            return Err(ProjectError::Busy);
+        }
+        let root = s.selection.clone().ok_or(ProjectError::NoProject)?;
+        Ok(Binding {
+            id: root.project_id().ok_or(ProjectError::DifferentProject)?,
+            root,
+            generation: s.generation,
+        })
+    }
+
     pub(crate) fn selected_local(&self) -> Result<Arc<ProjectRoot>, ProjectError> {
         let session = self.lock()?;
         if session.busy {
@@ -428,9 +468,13 @@ mod tests {
             assert!(!operation.is_current().unwrap());
             assert_eq!(state.lock().unwrap().generation, expected);
         }
+        let binding = state.binding().unwrap();
         drop(state.begin().unwrap());
+        assert!(binding.current(&state));
         assert_eq!(state.lock().unwrap().generation, 2);
         assert!(Arc::ptr_eq(&state.selected_local().unwrap(), &root));
+        state.begin().unwrap().set_selection(Some(root)).unwrap();
+        assert!(!binding.current(&state));
     }
 
     #[test]

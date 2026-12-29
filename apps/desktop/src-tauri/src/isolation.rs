@@ -67,6 +67,7 @@ const STALE: &str = "This isolation plan is no longer current.";
 
 #[derive(Default)]
 pub struct IsolationState {
+    review: Mutex<()>,
     inner: Arc<Mutex<Lab>>,
     exiting: AtomicBool,
     exit_ready: AtomicBool,
@@ -74,6 +75,7 @@ pub struct IsolationState {
 
 #[derive(Default)]
 struct Lab {
+    origin: Origin,
     dependencies: dependencies::StateData,
     registry: Option<Arc<Registry>>,
     engine: Option<EngineStatus>,
@@ -675,4 +677,148 @@ mod tests {
         );
         assert!(serde_json::from_str::<FixtureRequest>(r#"{"scenario":"imported"}"#).is_err());
     }
+}
+
+#[derive(Default, Clone)]
+pub(super) enum Origin {
+    #[default]
+    Desktop,
+    Agent(Arc<Peer>),
+}
+
+pub(super) struct Peer {
+    pub binding: crate::project::Binding,
+    pub revoked: AtomicBool,
+    pub review: std::sync::Mutex<Option<ResourceId>>,
+    pub expires: std::sync::Mutex<std::time::Instant>,
+}
+
+impl Origin {
+    fn valid(&self, project: &crate::project::ProjectState) -> bool {
+        match self {
+            Self::Desktop => true,
+            Self::Agent(peer) => {
+                !peer.revoked.load(Ordering::Acquire)
+                    && peer
+                        .expires
+                        .lock()
+                        .is_ok_and(|t| *t > std::time::Instant::now())
+                    && peer.binding.current(project)
+            }
+        }
+    }
+    fn review_label(
+        &self,
+        project: &crate::project::ProjectState,
+        id: ResourceId,
+    ) -> Result<&'static str, String> {
+        match self {
+            Self::Desktop => Ok(""),
+            Self::Agent(peer)
+                if self.valid(project) && peer.review.lock().is_ok_and(|v| *v == Some(id)) =>
+            {
+                Ok("Requested by paired local coding agent\n")
+            }
+            _ => Err(STALE.into()),
+        }
+    }
+}
+
+impl Lab {
+    fn owned_operation(&self, peer: &Arc<Peer>) -> Option<ResourceId> {
+        if !matches!(&self.origin,Origin::Agent(owner) if Arc::ptr_eq(owner,peer)) {
+            return None;
+        }
+        if let Some(active) = &self.active {
+            return matches!(
+                active.kind,
+                ActiveKind::MutationPreparation | ActiveKind::Mutation | ActiveKind::Runtime
+            )
+            .then_some(active.plan);
+        }
+        self.mutations
+            .prepared
+            .as_ref()
+            .map(|p| p.id())
+            .or_else(|| self.runtime.prepared.as_ref().map(|p| p.plan().id()))
+    }
+
+    async fn cancel_owned(
+        &mut self,
+        peer: &Arc<Peer>,
+        id: ResourceId,
+        disconnect: bool,
+    ) -> Result<(), String> {
+        if self.owned_operation(peer) != Some(id) {
+            return Err(STALE.into());
+        }
+        if let Some(active) = &self.active {
+            if !disconnect
+                || self.mutations.preparing == Some(id)
+                || self.runtime.preparing == Some(id)
+            {
+                active.cancel.send_replace(true);
+            }
+            return Ok(());
+        }
+        if self.runtime.prepared.is_some() {
+            runtime_lab::discard(self, id).await
+        } else {
+            mutations::discard(self, id).await
+        }
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn session_review_and_cancellation_are_scoped_to_the_initiating_connection() {
+    use std::time::{Duration, Instant};
+    let project = crate::project::ProjectState::with_root(
+        ProjectRoot::open(&std::env::current_dir().unwrap()).unwrap(),
+    );
+    let make_peer = || {
+        Arc::new(Peer {
+            binding: project.binding().unwrap(),
+            revoked: AtomicBool::new(false),
+            review: Default::default(),
+            expires: std::sync::Mutex::new(Instant::now() + Duration::from_secs(60)),
+        })
+    };
+    let owner = make_peer();
+    let other = make_peer();
+    let id = ResourceId::new();
+    let (cancel, rx) = watch::channel(false);
+    let mut lab = Lab {
+        origin: Origin::Agent(owner.clone()),
+        active: Some(Active {
+            kind: ActiveKind::Runtime,
+            plan: id,
+            cancel,
+            done: watch::channel(false).1,
+        }),
+        ..Default::default()
+    };
+    assert!(lab.origin.review_label(&project, id).is_err());
+    *owner.review.lock().unwrap() = Some(id);
+    assert!(lab.origin.review_label(&project, id).is_ok());
+    assert!(
+        lab.origin
+            .review_label(&project, ResourceId::new())
+            .is_err()
+    );
+    assert!(lab.cancel_owned(&other, id, false).await.is_err());
+    assert!(
+        lab.cancel_owned(&owner, ResourceId::new(), false)
+            .await
+            .is_err()
+    );
+    lab.cancel_owned(&owner, id, true).await.unwrap();
+    assert!(!*rx.borrow());
+    lab.runtime.preparing = Some(id);
+    owner.revoked.store(true, Ordering::Release);
+    assert!(lab.origin.review_label(&project, id).is_err());
+    lab.cancel_owned(&owner, id, true).await.unwrap();
+    assert!(*rx.borrow());
+    lab.origin = Origin::Desktop;
+    assert!(lab.cancel_owned(&owner, id, false).await.is_err());
 }

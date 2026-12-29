@@ -21,7 +21,7 @@ pub(super) struct RuntimeLab {
     pub(super) prepared: Option<PreparedRuntime>,
     active: Option<RuntimePlan>,
     project: Option<std::sync::Weak<havoc_core::project::ProjectRoot>>,
-    preparing: Option<ResourceId>,
+    pub(super) preparing: Option<ResourceId>,
     approvals: RuntimeAuthorizations,
     progress: Option<watch::Receiver<RuntimeProgress>>,
     report: Option<Report>,
@@ -241,9 +241,27 @@ pub async fn prepare_runtime(
     host: State<'_, LabState>,
     state: State<'_, IsolationState>,
 ) -> Result<View, String> {
+    if window.label() != "main" {
+        return Err(STALE.into());
+    }
+    prepare_job(request, &project, &host, &state, super::Origin::Desktop).await
+}
+
+pub(super) async fn prepare_job(
+    request: PrepareRequest,
+    project: &ProjectState,
+    host: &LabState,
+    state: &IsolationState,
+    origin: super::Origin,
+) -> Result<View, String> {
     let mut lab = state.inner.lock().await;
-    if window.label() != "main"
-        || lab.dependencies.pending()
+    if !origin.valid(project)
+        || (matches!(origin, super::Origin::Agent(_))
+            && !matches!(request, PrepareRequest::Imported { .. }))
+    {
+        return Err(STALE.into());
+    }
+    if lab.dependencies.pending()
         || lab.active.is_some()
         || lab.prepared.is_some()
         || lab.mutations.prepared.is_some()
@@ -270,6 +288,7 @@ pub async fn prepare_runtime(
     let id = ResourceId::new();
     let (cancel, requests) = watch::channel(false);
     let (finished, done) = watch::channel(false);
+    lab.origin = origin;
     lab.active = Some(Active {
         kind: ActiveKind::Runtime,
         plan: id,
@@ -280,7 +299,7 @@ pub async fn prepare_runtime(
     lab.runtime.report = None;
     drop(lab);
     let inner = state.inner.clone();
-    let project = project.inner().clone();
+    let project = project.clone();
     async_runtime::spawn(async move {
         let storage = registry.clone();
         let scope = root.clone();
@@ -328,7 +347,8 @@ pub async fn prepare_runtime(
         lab.runtime.preparing = None;
         finished.send_replace(true);
         if let Ok(Ok(plan)) = &prepared
-            && (*requests.borrow()
+            && (!lab.origin.valid(&project)
+                || *requests.borrow()
                 || root.as_ref().is_some_and(|r| {
                     !project
                         .selected_local()
@@ -372,10 +392,18 @@ pub async fn discard_runtime(
     state: State<'_, IsolationState>,
 ) -> Result<View, String> {
     let mut lab = state.inner.lock().await;
-    if lab.dependencies.pending() || lab.active.is_some() || state.exiting.load(Ordering::Acquire) {
+    if state.exiting.load(Ordering::Acquire) {
         return Err(BUSY.into());
     }
-    lab.runtime.current(request.id)?;
+    discard(&mut lab, request.id).await?;
+    lab.runtime.view(lab.recovery_pending)
+}
+
+pub(super) async fn discard(lab: &mut super::Lab, id: ResourceId) -> Result<(), String> {
+    if lab.dependencies.pending() || lab.active.is_some() {
+        return Err(BUSY.into());
+    }
+    lab.runtime.current(id)?;
     let registry = lab
         .registry
         .clone()
@@ -391,7 +419,7 @@ pub async fn discard_runtime(
         lab.recovery_pending = true;
         return Err("Runtime resources require recovery.".into());
     }
-    lab.runtime.view(lab.recovery_pending)
+    Ok(())
 }
 
 #[tauri::command]
@@ -401,6 +429,25 @@ pub async fn authorize_runtime(
     window: WebviewWindow,
     state: State<'_, IsolationState>,
 ) -> Result<View, String> {
+    let _review = state.review.try_lock().map_err(|_| BUSY)?;
+    let message = {
+        let lab = state.inner.try_lock().map_err(|_| BUSY)?;
+        if lab.dependencies.pending()
+            || lab.active.is_some()
+            || lab.recovery_pending
+            || state.exiting.load(Ordering::Acquire)
+        {
+            return Err(BUSY.into());
+        }
+        lab.runtime.verify_project(&project)?;
+        let plan = lab.runtime.current(request.id)?.plan();
+        let message = plan
+            .confirmation_text()
+            .map_err(|_| "Could not prepare native authorization.")?;
+        let label = lab.origin.review_label(&project, request.id)?;
+        format!("{label}{message}")
+    };
+    let accepted = confirm_plan(window, "Authorize HAVOC runtime experiment", message).await?;
     let mut lab = state.inner.try_lock().map_err(|_| BUSY)?;
     if lab.dependencies.pending()
         || lab.active.is_some()
@@ -411,13 +458,7 @@ pub async fn authorize_runtime(
     }
     lab.runtime.verify_project(&project)?;
     let plan = lab.runtime.current(request.id)?.plan();
-    let message = plan
-        .confirmation_text()
-        .map_err(|_| "Could not prepare native authorization.")?;
-    let accepted = confirm_plan(window, "Authorize HAVOC runtime experiment", message).await?;
-    if state.exiting.load(Ordering::Acquire) {
-        return Err(BUSY.into());
-    }
+    lab.origin.review_label(&project, request.id)?;
     if accepted {
         lab.runtime
             .approvals
@@ -468,6 +509,8 @@ pub async fn start_runtime(
         .clone()
         .ok_or("Local isolation storage is unavailable.")?;
     let docker = Docker::open(&registry).map_err(|e| e.to_string())?;
+    let _review = state.review.try_lock().map_err(|_| BUSY)?;
+    lab.origin.review_label(&project, request.id)?;
     let run = lab
         .experiments
         .admit_runtime(&lab.runtime.approvals, prepared)

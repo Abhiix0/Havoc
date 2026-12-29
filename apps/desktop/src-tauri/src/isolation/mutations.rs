@@ -25,7 +25,7 @@ pub(super) struct MutationLab {
     results: Option<Report>,
     approvals: MutationAuthorizations,
     progress: Option<watch::Receiver<Progress>>,
-    preparing: Option<ResourceId>,
+    pub(super) preparing: Option<ResourceId>,
 }
 
 impl MutationLab {
@@ -172,6 +172,7 @@ pub async fn prepare_mutation(
             );
         }
         return prepare_imported_job(
+            super::Origin::Desktop,
             &host,
             &state,
             project.inner().clone(),
@@ -204,6 +205,10 @@ pub async fn prepare_mutation(
         .mutation_runtime(request.fixture)
         .await
         .map_err(|error| error.to_string())?;
+    if matches!(lab.origin, super::Origin::Agent(_)) && lab.mutations.prepared.is_some() {
+        return Err(BUSY.into());
+    }
+    lab.origin = super::Origin::Desktop;
     let previous = lab.mutations.prepared.take();
     lab.mutations.project = None;
     let result = async_runtime::spawn_blocking(move || {
@@ -237,6 +242,7 @@ pub async fn prepare_mutation(
 }
 
 pub(super) async fn prepare_imported_job(
+    origin: super::Origin,
     host: &crate::lab::LabState,
     state: &IsolationState,
     project: crate::project::ProjectState,
@@ -259,6 +265,13 @@ pub(super) async fn prepare_imported_job(
     {
         return Err(BUSY.into());
     }
+    if !origin.valid(&project)
+        || !project
+            .selected_local()
+            .is_ok_and(|r| Arc::ptr_eq(&r, &scope))
+    {
+        return Err(STALE.into());
+    }
     let registry = lab
         .registry
         .clone()
@@ -273,6 +286,7 @@ pub(super) async fn prepare_imported_job(
     let id = ResourceId::new();
     let (cancel, requests) = watch::channel(false);
     let (complete, done) = watch::channel(false);
+    lab.origin = origin;
     lab.active = Some(Active {
         plan: id,
         kind: ActiveKind::MutationPreparation,
@@ -327,7 +341,8 @@ pub(super) async fn prepare_imported_job(
         lab.mutations.preparing = None;
         let result = match result {
             Ok(plan)
-                if *requests.borrow()
+                if !lab.origin.valid(&project)
+                    || *requests.borrow()
                     || !project
                         .selected_local()
                         .is_ok_and(|current| Arc::ptr_eq(&current, &scope)) =>
@@ -363,10 +378,18 @@ pub async fn discard_mutation(
     state: State<'_, IsolationState>,
 ) -> Result<MutationView, String> {
     let mut lab = state.inner.lock().await;
-    if lab.dependencies.pending() || lab.active.is_some() || state.exiting.load(Ordering::Acquire) {
+    if state.exiting.load(Ordering::Acquire) {
         return Err(BUSY.into());
     }
-    let plan = lab.mutations.current(request.id)?.clone();
+    discard(&mut lab, request.id).await?;
+    lab.mutations.view(lab.recovery_pending)
+}
+
+pub(super) async fn discard(lab: &mut super::Lab, id: ResourceId) -> Result<(), String> {
+    if lab.dependencies.pending() || lab.active.is_some() {
+        return Err(BUSY.into());
+    }
+    let plan = lab.mutations.current(id)?.clone();
     let registry = lab
         .registry
         .clone()
@@ -381,7 +404,7 @@ pub async fn discard_mutation(
         lab.recovery_pending = true;
         return Err("Prepared mutation resources require recovery.".into());
     }
-    lab.mutations.view(lab.recovery_pending)
+    Ok(())
 }
 
 #[tauri::command]
@@ -391,6 +414,29 @@ pub async fn authorize_mutation(
     state: State<'_, IsolationState>,
     project: State<'_, crate::project::ProjectState>,
 ) -> Result<MutationView, String> {
+    let _review = state.review.try_lock().map_err(|_| BUSY)?;
+    let preview = {
+        let lab = state.inner.try_lock().map_err(|_| BUSY)?;
+        if lab.dependencies.pending()
+            || lab.active.is_some()
+            || lab.recovery_pending
+            || state.exiting.load(Ordering::Acquire)
+        {
+            return Err(BUSY.into());
+        }
+        let plan = lab.mutations.current(request.id)?;
+        lab.mutations.check_scope(&project)?;
+        let mut preview = plan.confirmation_text();
+        if let Some(scope) = &lab.mutations.project {
+            preview = format!(
+                "Selected project: {}\n{preview}",
+                scope.canonical_path().display()
+            );
+        }
+        let label = lab.origin.review_label(&project, request.id)?;
+        format!("{label}{preview}")
+    };
+    let accepted = confirm_plan(window, "Authorize HAVOC mutation experiment", preview).await?;
     let mut lab = state.inner.try_lock().map_err(|_| BUSY)?;
     if lab.dependencies.pending()
         || lab.active.is_some()
@@ -401,17 +447,7 @@ pub async fn authorize_mutation(
     }
     let plan = lab.mutations.current(request.id)?;
     lab.mutations.check_scope(&project)?;
-    let mut preview = plan.confirmation_text();
-    if let Some(scope) = &lab.mutations.project {
-        preview = format!(
-            "Selected project: {}\n{preview}",
-            scope.canonical_path().display()
-        );
-    }
-    let accepted = confirm_plan(window, "Authorize HAVOC mutation experiment", preview).await?;
-    if state.exiting.load(Ordering::Acquire) {
-        return Err(BUSY.into());
-    }
+    lab.origin.review_label(&project, request.id)?;
     if accepted {
         lab.mutations.check_scope(&project)?;
         lab.mutations
@@ -465,6 +501,8 @@ pub async fn start_mutation(
         .clone()
         .ok_or("Local isolation storage is unavailable.")?;
     let provider = Docker::open(&registry).map_err(|error| error.to_string())?;
+    let _review = state.review.try_lock().map_err(|_| BUSY)?;
+    lab.origin.review_label(&project, request.id)?;
     let run = lab
         .experiments
         .admit_mutation(&lab.mutations.approvals, plan)
