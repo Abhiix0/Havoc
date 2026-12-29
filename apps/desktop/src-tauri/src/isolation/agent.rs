@@ -278,17 +278,26 @@ async fn serve(
         };
         let result = match (pending, request.operation) {
             (Some(code), Operation::Status {}) => Ok(Reply::PairingRequired { code }),
-            (None, Operation::Status {}) => Ok(Reply::Paired {
-                project_id: peer.binding.id.clone(),
-            }),
+            (Some(_), _) => Err(Failure::PairingRequired),
+            (None, op) => dispatch(app, peer, op)
+                .await
+                .map(|data| Reply::Data { data }),
         };
-        let data = serde_json::to_vec(&Response {
+        let mut data = serde_json::to_vec(&Response {
             protocol_version: 1,
             request_id,
             result,
         })
         .ok()?;
-        if data.len() > RESPONSE || !origin.valid(&project) {
+        if data.len() > RESPONSE {
+            data = serde_json::to_vec(&Response {
+                protocol_version: 1,
+                request_id,
+                result: Err(Failure::ResponseTooLarge),
+            })
+            .ok()?;
+        }
+        if !origin.valid(&project) {
             return None;
         }
         timeout(Duration::from_secs(3), async {
@@ -300,4 +309,102 @@ async fn serve(
         .ok()?;
     }
     None
+}
+
+use super::{Entry, FindingEvidence, InvestigationReport, ResolvedEvidence};
+use Failure::*;
+use serde_json::{Value, json};
+fn summary(e: &Entry) -> Value {
+    json!({"experimentId":e.plan.id(),"createdAt":e.created_at,"completedAt":e.completed_at,"lifecycle":e.lifecycle,"conclusion":e.conclusion,"interrupted":e.interrupted,"unresolvedResources":e.unresolved_resources})
+}
+fn clean(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 256
+        && !s.chars().any(char::is_control)
+        && !s.contains([':', char::from(92)])
+        && s.split('/').all(|v| !v.is_empty() && !v.starts_with('.'))
+}
+fn projection(row: ResolvedEvidence) -> Value {
+    match row {
+        ResolvedEvidence::Transition(t) => {
+            let v = json!(t);
+            json!({"sequence":v["sequence"],"observedAt":v["observedAt"],"lifecycle":v["lifecycle"]})
+        }
+        ResolvedEvidence::Stage(s) => {
+            let v = json!(s);
+            let e = &v["evidence"];
+            let observation = &e["observation"];
+            json!({"stage":v["stage"],"evidenceId":v["evidenceId"],"recordedAt":v["recordedAt"],"verdict":e["verdict"],"durationMs":e["durationMs"],"completeness":e["completeness"],"cleanupVerified":e["cleanupVerified"],"runtimeVerdict":observation["verdict"],"metrics":observation["metrics"],"http":observation["http"],"restoration":e["restoration"],"timeline":observation["timeline"]})
+        }
+    }
+}
+async fn dispatch(app: &AppHandle, peer: &Arc<Peer>, op: Operation) -> Result<Value, Failure> {
+    let state = app.state::<IsolationState>();
+    let project = app.state::<ProjectState>();
+    let id = peer.binding.id.clone();
+    let root = peer.binding.root.clone();
+    let (recovery, engine) = state.prerequisites().await;
+    match op {
+        Operation::Status {} => Ok(
+            json!({"paired":true,"projectId":id,"recoveryRequired":recovery,"engineChecked":engine,"operation":state.inner.lock().await.owned_operation(peer)}),
+        ),
+        Operation::Project(_) => {
+            let dependencies = state.wheels(&root).await.is_some();
+            tauri::async_runtime::spawn_blocking(move||{
+ let r=root.inspect();
+ let entries:Vec<_>=r.entries.iter().filter(|e|matches!(e.kind,havoc_core::project::EntryKind::File)&&clean(&e.path)).filter_map(|e|havoc_core::runtime::Profile::from_entry(&e.path).map(|profile|json!({"path":e.path,"profile":profile}))).take(65).collect();
+ json!({"projectId":id,"untrustedName":clean(&r.name).then_some(r.name),"entries":&entries[..entries.len().min(64)],"incomplete":!r.complete||entries.len()>64,"verifiedSelection":dependencies,"recoveryRequired":recovery,"engineChecked":engine})
+ }).await.map_err(|_|InternalError)
+        }
+        Operation::Discover(d) => {
+            let scope = serde_json::from_value(json!(d.scope)).map_err(|_| InvalidInput)?;
+            let preference = serde_json::from_value(json!(d.runner)).map_err(|_| InvalidInput)?;
+            let r = crate::project::discover_selected(&project, &state, id, scope, preference)
+                .await
+                .map_err(|_| InvalidInput)?
+                .ok_or(SessionRevoked)?;
+            let candidates:Vec<_>=r.discovery.candidates.iter().filter(|c|clean(&c.path)).take(64).map(|c|json!({"id":c.id,"language":c.language,"operator":c.operator,"path":c.path,"range":c.range,"location":c.location,"selectable":r.selectable_ids.contains(&c.id)})).collect();
+            let profiles:Vec<_>=r.profiles.iter().map(|p|json!({"runner":p.runner,"state":p.state,"reason":p.reason,"extensions":p.extensions})).collect();
+            Ok(
+                json!({"profiles":profiles,"candidates":candidates,"incomplete":r.discovery.source.incomplete||r.discovery.source.rejected||r.discovery.truncated||candidates.len()!=r.discovery.candidates.len()}),
+            )
+        }
+        op => {
+            let registry = state
+                .inner
+                .lock()
+                .await
+                .registry
+                .clone()
+                .ok_or(IsolationUnavailable)?;
+            tauri::async_runtime::spawn_blocking(move||{
+ let (raw,reference,report)=match op{
+ Operation::History(h)=>{
+ let filter: havoc_core::experiment::history::HistoryFilter=serde_json::from_value(json!({"family":h.family})).map_err(|_|InvalidInput)?;
+ let rows=registry.filtered_experiment_history(h.offset,filter.for_project(id.clone())).map_err(|_|InternalError)?;
+ if rows.iter().any(|e|e.project_id.as_ref()!=Some(&id)){return Err(InternalError)}
+ let limit=usize::from(h.limit);
+ return Ok(json!({"rows":rows.iter().take(limit).map(summary).collect::<Vec<_>>(),"hasMore":rows.len()>limit}))
+ }
+ Operation::Experiment(v)=>(v.experiment_id,None,false),
+ Operation::Report(v)=>(v.experiment_id,None,true),
+ Operation::Evidence(v)=>(v.experiment_id,Some(v.reference),false),
+ _=>return Err(InvalidInput)
+ };
+ let key=serde_json::from_value(json!(raw)).map_err(|_|InvalidInput)?;
+ if !report&&reference.is_none(){
+ let e=registry.experiment_detail(key).map_err(|_|NotFound)?.filter(|e|e.project_id.as_ref()==Some(&id)).ok_or(NotFound)?;
+ return Ok(summary(&e))
+ }
+ let detail=registry.project_evidence(key,&id).map_err(|_|NotFound)?.ok_or(NotFound)?;
+ if let Some(reference)=reference{
+ let e:FindingEvidence=serde_json::from_value(json!(reference)).map_err(|_|InvalidInput)?;
+ return e.resolve(&detail).map(projection).ok_or(NotFound)
+ }
+ let r=InvestigationReport::derive(&detail);
+ let findings:Vec<_>=r.findings.iter().map(|f|json!({"id":f.id,"rule":f.rule,"category":f.category,"severity":f.severity,"confidence":f.confidence,"completeness":f.completeness,"interpretation":f.interpretation,"evidence":f.evidence,"limitation":f.limitation})).collect();
+ Ok(json!({"experimentId":r.experiment_id,"ruleSetVersion":r.rule_set_version,"conclusion":r.recorded_conclusion,"outcome":r.execution_outcome,"completeness":r.completeness,"cleanup":r.cleanup,"unresolvedResources":r.unresolved_resources,"mutationScore":r.mutation_score,"findings":findings,"omitted":r.omitted,"limitations":r.limitations}))
+ }).await.map_err(|_|InternalError)?
+        }
+    }
 }

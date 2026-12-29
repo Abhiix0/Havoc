@@ -26,6 +26,12 @@ pub struct HistoryFilter {
     workload: Option<Workload>,
     cleanup: Option<CleanupFilter>,
 }
+impl HistoryFilter {
+    pub fn for_project(mut self, project: String) -> Self {
+        self.project_id = Some(project);
+        self
+    }
+}
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]

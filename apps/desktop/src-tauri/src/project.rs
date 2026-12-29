@@ -232,13 +232,13 @@ pub async fn refresh_project(
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MutationDiscovery {
-    profiles: Vec<havoc_core::compatibility::Profile>,
+    pub(crate) profiles: Vec<havoc_core::compatibility::Profile>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    runner: Option<&'static str>,
+    pub(crate) runner: Option<&'static str>,
     #[serde(flatten)]
-    discovery: havoc_core::mutation::Discovery,
-    restriction: Option<havoc_core::mutation_plan::ImportRestriction>,
-    selectable_ids: Vec<String>,
+    pub(crate) discovery: havoc_core::mutation::Discovery,
+    pub(crate) restriction: Option<havoc_core::mutation_plan::ImportRestriction>,
+    pub(crate) selectable_ids: Vec<String>,
 }
 
 #[derive(serde::Deserialize)]

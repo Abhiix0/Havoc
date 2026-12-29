@@ -12,6 +12,12 @@ pub struct Request {
 #[serde(deny_unknown_fields, tag = "kind", rename_all = "camelCase")]
 pub enum Operation {
     Status {},
+    Project(Empty),
+    Discover(Discover),
+    History(History),
+    Experiment(Id),
+    Report(Id),
+    Evidence(Evidence),
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -23,6 +29,9 @@ pub struct Response {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields, tag = "state", rename_all = "camelCase")]
 pub enum Reply {
+    Data {
+        data: serde_json::Value,
+    },
     PairingRequired {
         code: String,
     },
@@ -34,6 +43,13 @@ pub enum Reply {
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub enum Failure {
+    NotFound,
+    InternalError,
+    IsolationUnavailable,
+    RecoveryRequired,
+    StalePlan,
+    DependenciesRequired,
+    UnsupportedProfile,
     DesktopUnavailable,
     PairingRequired,
     SessionRevoked,
@@ -59,6 +75,11 @@ impl Request {
         if r.protocol_version != 1 || r.request_id != expected {
             return Err(Failure::ProtocolMismatch);
         }
+        if let Operation::History(h) = &r.operation
+            && (h.offset > 10000 || !(1..=20).contains(&h.limit))
+        {
+            return Err(Failure::InvalidInput);
+        }
         Ok(r)
     }
 }
@@ -79,4 +100,81 @@ fn strict_sequence_and_bounds() {
         assert!(length(n.to_le_bytes(), REQUEST).is_err())
     }
     assert_eq!(length(32768u32.to_le_bytes(), REQUEST).unwrap(), REQUEST);
+}
+
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Empty {}
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Id {
+    pub experiment_id: String,
+}
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Evidence {
+    pub experiment_id: String,
+    pub reference: Reference,
+}
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Reference {
+    pub kind: Kind,
+    pub index: u8,
+}
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub enum Kind {
+    Stage,
+    Transition,
+}
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct History {
+    #[serde(default)]
+    #[cfg_attr(feature = "schemars", schemars(range(max = 10000)))]
+    pub offset: u32,
+    #[serde(default = "limit")]
+    #[cfg_attr(feature = "schemars", schemars(range(min = 1, max = 20)))]
+    pub limit: u8,
+    pub family: Option<Family>,
+}
+fn limit() -> u8 {
+    20
+}
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub enum Family {
+    SourceMutation,
+    RuntimeFault,
+}
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Discover {
+    pub scope: Scope,
+    pub runner: Option<Preference>,
+}
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub enum Preference {
+    Unittest,
+    NodeTest,
+}
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+#[serde(tag = "kind")]
+pub enum Scope {
+    Project {},
+    Directory { path: String },
+    File { path: String },
 }
