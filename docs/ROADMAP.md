@@ -75,3 +75,9 @@ A subsequent isolated rerun passed three imported tests. Experiment `fefcf85f-0e
 | 10 | MCP Integration | Enable agent access through shared policy | MCP tools and authorization parity tests | 07, 08, 09 | Agent workflows obey the same controls and report model |
 | 11 | Validation and Hardening | Verify release behavior and safety | Benchmark runs, regression coverage, platform and failure-path validation | 09, 10 | Release checks pass on supported platforms and known limitations are recorded |
 | 12 | Public Release | Publish the validated initial product | Release packages, user guides and changelog | 11 | Distributed artifacts and documented setup verified |
+
+## Phase 10 verification status
+
+The local stdio server routes through the running desktop. Windows workspace tests include stdio tool enumeration, local pipe and admission checks. Codex CLI 0.180.0 parsed a temporary configuration. Paired desktop roundtrip, real client execution, compact native review, cross-user rejection and the owner-led coverage improvement loop remain unverified.
+
+The Phase 10 Docker regression passed 25 of 29 tests. The deadline case lacked a post-fault dependency observation, runtime provisioning was rejected, cancellation timed out awaiting registry progress and the malformed response case lacked the expected failure finding. The Coordinator reconciled the retained cancellation registry. Keep prior X08 timing, missing observations, pre-readiness infrastructure and restart blockers open. No release approval.

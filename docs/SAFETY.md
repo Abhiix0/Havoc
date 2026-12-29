@@ -33,3 +33,11 @@ Experiment history stores bounded verdicts, source diffs, test identities and va
 Imported execution covers trusted local development code using the fixed unittest and node:test adapters. Each mutant derives independently from the approved baseline. Neither the project nor host dependency directories are mounted. Approved dependency code and project tests can affect instrumentation in the shared interpreter or Node process. Results are development observations.
 
 The owner-approved npm profile allows only local, hash-locked tarball data. No registry, host installation, package lifecycle commands, links, credentials or native package execution are authorized. The Python profile admits selected pure wheels. Rust checks paths, sizes and content before a separate, single-use provisioning approval and explicit start. Rust verifies publication and cleanup, then rechecks the read-only payload and runtime before creation and start of each consumer. Dependency approval grants no experiment permission. Hashes establish identity only.
+
+## Local agent consent
+
+MCP starts disabled. The owner grants one live connection access to the selected project. The pipe uses a logon SID ACL, remote rejection, first-instance creation and peer process, session and executable path checks. A two-minute code helps correlate the client. Same-user programs, the local build tree and imported code and dependencies remain trusted. No runner attestation is implied.
+
+The coding agent may forward project names, relative paths, mutation locations, history and structured evidence to its provider. Treat project metadata as untrusted. Even filenames can disclose sensitive information. The tools omit raw source, diffs and runner output. No agent tool selects folders, writes source, provisions dependencies, approves, starts or recovers workloads.
+
+Use Reject before pairing or Revoke or Disable afterwards. Pair again after project replacement, close, disconnect, shutdown, 15 idle minutes or one hour total. Pending agent preparation is cancelled and prepared plans discarded on disconnect. After native Start, Ghost continues observing and can cancel the run. Check recovery in Ghost if cleanup is unresolved. A transport failure cannot establish a verdict or safe retry.

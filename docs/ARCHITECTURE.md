@@ -1,11 +1,12 @@
-# Proposed architecture
+# Architecture
 
-This design is proposed. Phase 00 introduces no implementation.
+Ghost owns the local execution authority.
 
 ```mermaid
 flowchart TD
     Desktop[Desktop IDE] --> Core[Shared Rust core]
-    MCP[MCP server] --> Core
+    Client[Local agent] -->|stdio| MCP[havoc-mcp]
+    MCP -->|Windows named pipe| Desktop
     Core --> Discovery[Project discovery]
     Core --> Orchestration[Experiment orchestration]
     Orchestration --> Source[Source mutation]
@@ -21,7 +22,7 @@ flowchart TD
 | Boundary | Responsibility |
 |---|---|
 | Desktop presentation | Tauri 2 with React, TypeScript and Vite. Monaco and xterm.js are selected for source/diff and terminal views. The UI presents authorization, run status and reports. |
-| MCP interface | Rust rmcp SDK exposes experiment planning, execution and read operations through shared core policy. Agent requests require the same authority as desktop actions. |
+| MCP interface | rmcp 3.17.1 handles stdio. Version 1 private JSON frames carry a sequential request ID and typed operation over one logon-scoped pipe. Ghost checks the live project capability, generation and identity before returning scoped projections. The desktop Lab shares admission, Coordinator and Registry with native actions. Only native commands handle approval and Start. |
 | Core and discovery | Rust owns execution policy and domain behavior. Inspect project structure, manifests and test conventions without running project commands. |
 | Orchestration | Plan, authorize, prepare, activate, observe, stop, clean and evaluate. Preserve outcome and cancellation state across interfaces. |
 | Execution and isolation | Tokio supports managed asynchronous work. Execution enforces target scope, snapshots, process ownership, budgets and cleanup. The [safety requirements](SAFETY.md) govern both interfaces. |
