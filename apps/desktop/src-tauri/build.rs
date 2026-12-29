@@ -5,6 +5,11 @@ fn main() {
         tauri_build::AppManifest::new().commands(&[
             "get_app_info",
             "read_source",
+            "mcp_connection_status",
+            "mcp_set_enabled",
+            "mcp_pair",
+            "mcp_reject",
+            "mcp_revoke",
             "open_project",
             "refresh_project",
             "close_project",

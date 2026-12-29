@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/havoc-core", "apps/desktop/src-tauri"]
+members = ["crates/havoc-agent-protocol", "crates/havoc-mcp", "crates/havoc-core", "apps/desktop/src-tauri"]
 resolver = "3"
 
 [workspace.package]

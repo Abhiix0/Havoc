@@ -6,6 +6,11 @@
   "permissions": [
     "allow-get-app-info",
     "allow-read-source",
+    "allow-mcp-connection-status",
+    "allow-mcp-set-enabled",
+    "allow-mcp-pair",
+    "allow-mcp-reject",
+    "allow-mcp-revoke",
     "allow-open-project",
     "allow-refresh-project",
     "allow-close-project",

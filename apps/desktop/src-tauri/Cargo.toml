@@ -13,14 +13,16 @@ serde.workspace = true
 tauri-plugin-dialog = "2"
 tauri = { version = "2.12.4", features = [] }
 
-tokio = { version = "1", features = ["sync"] }
+tokio = { version = "1", features = ["sync","time","net","io-util","macros"] }
+havoc-agent-protocol = { path = "../../../crates/havoc-agent-protocol" }
+uuid = { version="1", features=["v4"] }
+serde_json = "1"
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
 
 [dev-dependencies]
-serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt", "time"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61.2", features = ["Win32_UI_WindowsAndMessaging","Win32_Foundation","Win32_Security_Authorization","Win32_System_Threading","Win32_System_Pipes"] }

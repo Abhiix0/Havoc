@@ -17,6 +17,7 @@ fn main() -> ExitCode {
     }
 
     let desktop = tauri::Builder::default()
+        .manage(isolation::agent::Broker::default())
         .manage(project::ProjectState::default())
         .manage(lab::LabState::default())
         .manage(isolation::IsolationState::default())
@@ -28,6 +29,11 @@ fn main() -> ExitCode {
         .invoke_handler(tauri::generate_handler![
             get_app_info,
             project::read_source,
+            isolation::agent::mcp_connection_status,
+            isolation::agent::mcp_set_enabled,
+            isolation::agent::mcp_pair,
+            isolation::agent::mcp_reject,
+            isolation::agent::mcp_revoke,
             project::open_project,
             project::refresh_project,
             project::close_project,
@@ -76,6 +82,9 @@ fn main() -> ExitCode {
     match desktop {
         Ok(app) => {
             app.run(|app, event| {
+                if matches!(event, tauri::RunEvent::ExitRequested { .. }) {
+                    isolation::agent::shutdown(app);
+                }
                 if !isolation::intercept_exit(app, &event) {
                     lab::on_event(app, event);
                 }
