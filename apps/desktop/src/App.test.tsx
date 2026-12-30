@@ -207,7 +207,7 @@ test.each(["pair","reject","revoke"] as const)("MCP %s uses the displayed connec
  fireEvent.click(await screen.findByText(paired?"MCP paired":"MCP pending"));
  fireEvent.click(screen.getByText("MCP Integration"));
  expect(bridge).not.toHaveBeenCalledWith("mcp_"+action,{id});
- fireEvent.click(screen.getByRole("button",{name:new RegExp("^"+action+"$","i")}));
+ fireEvent.click(screen.getByRole("button",{name:action.charAt(0).toUpperCase()+action.slice(1)}));
  expect(bridge).toHaveBeenCalledWith("mcp_"+action,{id});
  expect(bridge.mock.calls.some(([name])=>/^(start|authorize)_/.test(name))).toBe(false);
 });

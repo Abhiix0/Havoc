@@ -817,3 +817,59 @@ fn evidence_locations_are_relative() {
         assert!(!clean(path))
     }
 }
+
+#[cfg(test)]
+mod contract_tests {
+    use super::*;
+    use havoc_core::experiment::observations::{Observation, StageEvidence};
+
+    fn evidence(data: serde_json::Value) -> serde_json::Value {
+        let evidence: StageEvidence = serde_json::from_value(data).unwrap();
+        let data = projection(ResolvedEvidence::Stage(Box::new(Observation {
+            evidence_id: "stage-1".into(),
+            stage: 1,
+            recorded_at: 2,
+            evidence,
+        })))
+        .unwrap();
+        let response = Response {
+            protocol_version: VERSION,
+            request_id: 1,
+            result: Ok(Reply::Data {
+                data: Box::new(data),
+            }),
+        };
+        let bytes = serde_json::to_vec(&response).unwrap();
+        let op = Operation::Evidence(Evidence {
+            experiment_id: "fixture".into(),
+            reference: Reference {
+                kind: Kind::Stage,
+                index: 1,
+            },
+        });
+        let parsed = Response::parse(&bytes, 1, &op).unwrap();
+        assert!(!String::from_utf8(bytes).unwrap().contains("CANARY"));
+        json!(parsed.result.unwrap())["data"].take()
+    }
+    #[test]
+    fn source_observation_omits_assertions_and_source() {
+        let mut row = json!({"family":"sourceMutation","assertion":"CANARY","durationMs":12,"exitCode":0,"cleanupVerified":true,"completeness":"complete","verdict":"survived",
+ "diff":{"changedHash":"CANARY","mutation":{"id":"edit","path":"subject.py","language":"python","operator":"arithmetic","sourceHash":"CANARY","range":{"start":1,"end":2},"location":{"line":6,"column":18},"original":"CANARY","replacement":"CANARY"}}});
+        let safe = evidence(row.clone());
+        assert_eq!(safe["mutation"]["id"], "edit");
+        assert_eq!(safe["mutation"]["location"]["line"], 6);
+        assert_eq!(safe["verdict"], "survived");
+        row["diff"]["mutation"]["path"] = json!("C:/CANARY");
+        assert!(evidence(row)["mutation"].is_null());
+    }
+    #[test]
+    fn partial_runtime_stage_does_not_claim_recovery() {
+        let safe = evidence(
+            json!({"family":"runtimeFault","approvedFault":{"fault":"malformedBody","requests":[2],"delayMs":0,"restoreService":false},"observation":{"verdict":"inconclusive","timeline":null,"metrics":null,"cleanupVerified":null},"restoration":"unverified","completeness":"partial"}),
+        );
+        assert_eq!(safe["approvedFault"], "malformedBody");
+        assert_eq!(safe["runtimeVerdict"], "inconclusive");
+        assert_eq!(safe["restoration"], "unverified");
+        assert!(safe["cleanupVerified"].is_null());
+    }
+}
