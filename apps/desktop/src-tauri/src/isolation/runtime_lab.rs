@@ -1,3 +1,4 @@
+use super::PreparationError;
 use std::sync::{Arc, atomic::Ordering};
 
 use havoc_core::{
@@ -244,7 +245,9 @@ pub async fn prepare_runtime(
     if window.label() != "main" {
         return Err(STALE.into());
     }
-    prepare_job(request, &project, &host, &state, super::Origin::Desktop).await
+    prepare_job(request, &project, &host, &state, super::Origin::Desktop)
+        .await
+        .map_err(|e| e.native)
 }
 
 pub(super) async fn prepare_job(
@@ -253,13 +256,14 @@ pub(super) async fn prepare_job(
     host: &LabState,
     state: &IsolationState,
     origin: super::Origin,
-) -> Result<View, String> {
+) -> Result<View, PreparationError> {
+    use havoc_agent_protocol::Failure as F;
     let mut lab = state.inner.lock().await;
     if !origin.valid(project)
         || (matches!(origin, super::Origin::Agent(_))
             && !matches!(request, PrepareRequest::Imported { .. }))
     {
-        return Err(STALE.into());
+        return Err(PreparationError::new(F::ProjectChanged, STALE));
     }
     if lab.dependencies.pending()
         || lab.active.is_some()
@@ -267,18 +271,27 @@ pub(super) async fn prepare_job(
         || lab.mutations.prepared.is_some()
         || lab.runtime.prepared.is_some()
         || state.exiting.load(Ordering::Acquire)
-        || host.has_active().map_err(|_| BUSY)?
+        || host
+            .has_active()
+            .map_err(|_| PreparationError::new(F::Busy, BUSY))?
     {
-        return Err(BUSY.into());
+        return Err(PreparationError::new(F::Busy, BUSY));
     }
     if lab.recovery_pending {
-        return Err("Resolve pending recovery first.".into());
+        return Err(PreparationError::new(
+            F::RecoveryRequired,
+            "Resolve pending recovery first.",
+        ));
     }
-    let registry = lab.registry.clone().ok_or("Check Docker in Recovery.")?;
+    let registry = lab.registry.clone().ok_or_else(|| {
+        PreparationError::new(F::IsolationUnavailable, "Check Docker in Recovery.")
+    })?;
     let root = if let PrepareRequest::Imported { application, .. } = &request {
-        let root = project.selected_local().map_err(|_| STALE)?;
+        let root = project
+            .selected_local()
+            .map_err(|_| PreparationError::new(F::ProjectChanged, STALE))?;
         if !application.valid() || root.project_id().as_ref() != Some(&application.project_id) {
-            return Err(STALE.into());
+            return Err(PreparationError::new(F::ProjectChanged, STALE));
         }
         Some(root)
     } else {
@@ -305,7 +318,8 @@ pub(super) async fn prepare_job(
         let scope = root.clone();
         let control = havoc_core::snapshot::Preparation::new(requests.clone());
         let prepared = async {
-            let docker = Docker::open(&storage).map_err(|e| e.to_string())?;
+            let docker = Docker::open(&storage)
+                .map_err(|e| PreparationError::new(F::IsolationUnavailable, e))?;
             let image = match &request {
                 PrepareRequest::Imported { application, .. }
                     if application.profile != Profile::Python =>
@@ -317,7 +331,7 @@ pub(super) async fn prepare_job(
             docker
                 .mutation_runtime(image)
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| PreparationError::new(F::IsolationUnavailable, e))?;
             async_runtime::spawn_blocking(move || match request {
                 PrepareRequest::Diagnostic { fixture, fault } => Coordinator::prepare_runtime(
                     &storage,
@@ -339,7 +353,7 @@ pub(super) async fn prepare_job(
                 }
             })
             .await
-            .map_err(|_| "Runtime preparation interrupted".to_string())
+            .map_err(|_| PreparationError::new(F::InternalError, "Runtime preparation interrupted"))
         }
         .await;
         let mut lab = inner.lock().await;
@@ -360,7 +374,10 @@ pub(super) async fn prepare_job(
                     plan.discard(&registry)
                 })
                 .is_err();
-            return Err("Preparation cancelled or project changed.".into());
+            return Err(PreparationError::new(
+                F::PreparationCancelled,
+                "Preparation cancelled or project changed.",
+            ));
         }
         match prepared {
             Ok(Ok(plan)) => {
@@ -373,17 +390,28 @@ pub(super) async fn prepare_job(
                     .registry
                     .as_ref()
                     .is_none_or(|r| r.pending().map_or(true, |p| !p.is_empty()));
-                return Err(error.to_string());
+                let code = match &error {
+                    RuntimeError::Configuration => F::InvalidInput,
+                    RuntimeError::Ineligible(_) => F::UnsupportedProfile,
+                    RuntimeError::Dependencies => F::DependenciesRequired,
+                    RuntimeError::Snapshot(e) => PreparationError::snapshot(e),
+                    RuntimeError::Cleanup => F::RecoveryRequired,
+                    RuntimeError::Integrity => F::ProjectChanged,
+                    _ => F::InternalError,
+                };
+                return Err(PreparationError::new(code, error));
             }
             Err(error) => {
                 lab.recovery_pending = registry.pending().map_or(true, |rows| !rows.is_empty());
                 return Err(error);
             }
         }
-        lab.runtime.view(lab.recovery_pending)
+        lab.runtime
+            .view(lab.recovery_pending)
+            .map_err(|e| PreparationError::new(F::InternalError, e))
     })
     .await
-    .map_err(|_| "Runtime preparation interrupted.".to_string())?
+    .map_err(|_| PreparationError::new(F::InternalError, "Runtime preparation interrupted."))?
 }
 
 #[tauri::command]

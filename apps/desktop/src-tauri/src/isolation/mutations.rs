@@ -1,3 +1,4 @@
+use super::PreparationError;
 use std::sync::{Arc, atomic::Ordering};
 
 use havoc_core::{
@@ -183,7 +184,8 @@ pub async fn prepare_mutation(
                 selected: request.selected,
             },
         )
-        .await;
+        .await
+        .map_err(|e| e.native);
     }
     let mut lab = state.inner.lock().await;
     if state.exiting.load(Ordering::Acquire)
@@ -259,38 +261,49 @@ pub(super) async fn prepare_imported_job(
         source_scope,
         selected,
     }: ImportedSelection,
-) -> Result<MutationView, String> {
+) -> Result<MutationView, PreparationError> {
+    use havoc_agent_protocol::Failure as F;
     let mut lab = state.inner.lock().await;
     if lab.recovery_pending {
-        return Err("Recover isolation resources before preparing a new plan.".into());
+        return Err(PreparationError::new(
+            F::RecoveryRequired,
+            "Recover isolation resources before preparing a new plan.",
+        ));
     }
     if state.exiting.load(Ordering::Acquire)
-        || host.has_active().map_err(|_| BUSY)?
+        || host
+            .has_active()
+            .map_err(|_| PreparationError::new(F::Busy, BUSY))?
         || lab.dependencies.pending()
         || lab.active.is_some()
         || lab.prepared.is_some()
         || lab.runtime.prepared.is_some()
         || lab.mutations.prepared.is_some()
     {
-        return Err(BUSY.into());
+        return Err(PreparationError::new(F::Busy, BUSY));
     }
     if !origin.valid(&project)
         || !project
             .selected_local()
             .is_ok_and(|r| Arc::ptr_eq(&r, &scope))
     {
-        return Err(STALE.into());
+        return Err(PreparationError::new(F::ProjectChanged, STALE));
     }
-    let registry = lab
-        .registry
-        .clone()
-        .ok_or("Check Docker and recover resources in the Safety Lab first.")?;
+    let registry = lab.registry.clone().ok_or_else(|| {
+        PreparationError::new(
+            F::IsolationUnavailable,
+            "Check Docker and recover resources in the Safety Lab first.",
+        )
+    })?;
     let wheels = lab.dependencies.selected(&scope);
     if wheels
         .as_ref()
         .is_some_and(|w| (w.ready.review().ecosystem == "npm") != discovery.is_none())
     {
-        return Err("Runner changed. Rediscover the active project.".into());
+        return Err(PreparationError::new(
+            F::UnsupportedProfile,
+            "Runner changed. Rediscover the active project.",
+        ));
     }
     let id = ResourceId::new();
     let (cancel, requests) = watch::channel(false);
@@ -309,14 +322,14 @@ pub(super) async fn prepare_imported_job(
     async_runtime::spawn(async move {
         let result = async {
             Docker::open(&registry)
-                .map_err(|error| error.to_string())?
+                .map_err(|e| PreparationError::new(F::IsolationUnavailable, e))?
                 .mutation_runtime(if discovery.is_some() {
                     Fixture::Python
                 } else {
                     Fixture::JavaScript
                 })
                 .await
-                .map_err(|error| error.to_string())?;
+                .map_err(|e| PreparationError::new(F::IsolationUnavailable, e))?;
             let storage = Arc::clone(&registry);
             let source = Arc::clone(&scope);
             let control = Preparation::new(requests.clone());
@@ -339,10 +352,12 @@ pub(super) async fn prepare_imported_job(
                     id,
                     Some(&control),
                 )
-                .map_err(|error| error.to_string())
+                .map_err(PreparationError::mutation)
             })
             .await
-            .map_err(|_| "Mutation preparation was interrupted.".to_owned())?
+            .map_err(|_| {
+                PreparationError::new(F::InternalError, "Mutation preparation was interrupted.")
+            })?
         }
         .await;
         let mut lab = inner.lock().await;
@@ -357,10 +372,11 @@ pub(super) async fn prepare_imported_job(
                         .is_ok_and(|current| Arc::ptr_eq(&current, &scope)) =>
             {
                 Coordinator::discard_prepared(&registry, id, || plan.discard(&registry))
-                    .map_err(|error| error.to_string())
-                    .and(Err(
-                        "Mutation preparation was cancelled or the project changed.".into(),
-                    ))
+                    .map_err(|e| PreparationError::new(F::RecoveryRequired, e))
+                    .and(Err(PreparationError::new(
+                        F::PreparationCancelled,
+                        "Mutation preparation was cancelled or the project changed.",
+                    )))
             }
             Ok(plan) => {
                 lab.mutations.project = Some(scope);
@@ -375,10 +391,14 @@ pub(super) async fn prepare_imported_job(
                 .map_or(true, |records| !records.is_empty());
         }
         complete.send_replace(true);
-        result.and_then(|()| lab.mutations.view(lab.recovery_pending))
+        result.and_then(|()| {
+            lab.mutations
+                .view(lab.recovery_pending)
+                .map_err(|e| PreparationError::new(F::InternalError, e))
+        })
     })
     .await
-    .map_err(|_| "Mutation preparation was interrupted.".to_owned())?
+    .map_err(|_| PreparationError::new(F::InternalError, "Mutation preparation was interrupted."))?
 }
 
 #[tauri::command]

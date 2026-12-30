@@ -163,12 +163,12 @@ impl Havoc {
             }
         };
         let bytes = serde_json::to_vec(&Request {
-            protocol_version: 1,
+            protocol_version: VERSION,
             request_id,
             operation,
         })
         .map_err(|_| Failure::InvalidInput)?;
-        Request::parse(&bytes, request_id)?;
+        let request = Request::parse(&bytes, request_id)?;
         let reply = tokio::time::timeout(std::time::Duration::from_secs(25), async {
             pipe.write_u32_le(bytes.len() as u32).await?;
             pipe.write_all(&bytes).await?;
@@ -181,11 +181,7 @@ impl Havoc {
         .await
         .map_err(|_| Failure::OutcomeUnknown)?
         .map_err(|_| Failure::OutcomeUnknown)?;
-        let frame: Response =
-            serde_json::from_slice(&reply).map_err(|_| Failure::ProtocolMismatch)?;
-        if frame.protocol_version != 1 || frame.request_id != request_id {
-            return Err(Failure::ProtocolMismatch);
-        }
+        let frame = Response::parse(&reply, request_id, &request.operation)?;
         *link = Some((
             pipe,
             request_id.checked_add(1).ok_or(Failure::ProtocolMismatch)?,

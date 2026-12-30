@@ -823,3 +823,40 @@ async fn session_review_and_cancellation_are_scoped_to_the_initiating_connection
     lab.origin = Origin::Desktop;
     assert!(lab.cancel_owned(&owner, id, false).await.is_err());
 }
+
+use havoc_agent_protocol::Failure;
+struct PreparationError {
+    code: Failure,
+    native: String,
+}
+impl PreparationError {
+    fn new(code: Failure, message: impl ToString) -> Self {
+        Self {
+            code,
+            native: message.to_string(),
+        }
+    }
+    fn snapshot(e: &havoc_core::snapshot::SnapshotError) -> Failure {
+        use havoc_core::snapshot::SnapshotError::*;
+        match e {
+            Cancelled => Failure::PreparationCancelled,
+            Deadline => Failure::DeadlineExceeded,
+            _ => Failure::InternalError,
+        }
+    }
+    fn mutation(e: havoc_core::mutation_plan::PlanError) -> Self {
+        use havoc_core::{compatibility::ImportRestriction::*, mutation_plan::PlanError::*};
+        let code = match &e {
+            UnsupportedProject => Failure::UnsupportedProfile,
+            Ineligible(StaleDependencies | DeclaredDependencies) => Failure::DependenciesRequired,
+            Ineligible(_) => Failure::UnsupportedProfile,
+            InvalidSelection => Failure::StalePlan,
+            SnapshotMismatch => Failure::ProjectChanged,
+            Cleanup => Failure::RecoveryRequired,
+            Snapshot(e) => Self::snapshot(e),
+            Edit(_) => Failure::InvalidInput,
+            Registry(_) => Failure::InternalError,
+        };
+        Self::new(code, e)
+    }
+}

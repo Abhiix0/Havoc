@@ -33,20 +33,16 @@ pub struct Response {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields, tag = "state", rename_all = "camelCase")]
 pub enum Reply {
-    Data {
-        data: serde_json::Value,
-    },
-    PairingRequired {
-        code: String,
-    },
-    Paired {
-        #[serde(rename = "projectId")]
-        project_id: String,
-    },
+    Data { data: Data },
+    PairingRequired { code: String },
 }
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum Failure {
+    ProjectChanged,
+    AuthorizationRequired,
+    PreparationCancelled,
+    DeadlineExceeded,
     NotFound,
     InternalError,
     IsolationUnavailable,
@@ -76,7 +72,7 @@ impl Request {
             return Err(Failure::InvalidInput);
         }
         let r: Self = serde_json::from_slice(bytes).map_err(|_| Failure::InvalidInput)?;
-        if r.protocol_version != 1 || r.request_id != expected {
+        if r.protocol_version != VERSION || r.request_id != expected {
             return Err(Failure::ProtocolMismatch);
         }
         if !r.operation.valid() {
@@ -87,13 +83,13 @@ impl Request {
 }
 #[test]
 fn strict_sequence_and_bounds() {
-    let valid = br#"{"protocolVersion":1,"requestId":1,"operation":{"kind":"status"}}"#;
+    let valid = br#"{"protocolVersion":2,"requestId":1,"operation":{"kind":"status"}}"#;
     assert!(Request::parse(valid, 1).is_ok());
     assert!(Request::parse(valid, 2).is_err());
     assert!(Request::parse(&valid[1..], 1).is_err());
     assert!(
         Request::parse(
-            br#"{"protocolVersion":1,"requestId":1,"operation":{"kind":"status","start":true}}"#,
+            br#"{"protocolVersion":2,"requestId":1,"operation":{"kind":"status","start":true}}"#,
             1
         )
         .is_err()
@@ -369,3 +365,6 @@ fn mutation_permissions_and_selection() {
         .valid()
     );
 }
+
+mod responses;
+pub use responses::*;

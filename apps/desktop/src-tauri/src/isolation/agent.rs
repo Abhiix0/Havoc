@@ -310,19 +310,42 @@ async fn serve(
             (Some(code), Operation::Status {}) => Ok(Reply::PairingRequired { code }),
             (Some(_), _) => Err(Failure::PairingRequired),
             (None, op) => {
+                let kind = match &op {
+                    Operation::Status {} => "status",
+                    Operation::Project(_) => "project",
+                    Operation::Discover(_) => "discover",
+                    Operation::PrepareMutation(_) | Operation::PrepareRuntime(_) => "preparation",
+                    Operation::Review(_) => "review",
+                    Operation::Cancel(_) => "cancel",
+                    Operation::History(_) => "history",
+                    Operation::Experiment(_) => "experiment",
+                    Operation::Report(_) => "report",
+                    Operation::Evidence(_) => "evidence",
+                };
                 tokio::select! { _=pipe.read_u8()=>return None, r=dispatch(app,peer,op)=>r }
-                    .map(|data| Reply::Data { data })
+                    .and_then(|mut body| {
+                        let kind = match kind {
+                            "experiment" if body.get("createdAt").is_some() => "recorded",
+                            "evidence" if body.get("stage").is_some() => "stage",
+                            "evidence" => "transition",
+                            k => k,
+                        };
+                        body["type"] = json!(kind);
+                        serde_json::from_value(body)
+                            .map(|data| Reply::Data { data })
+                            .map_err(|_| InternalError)
+                    })
             }
         };
         let mut data = serde_json::to_vec(&Response {
-            protocol_version: 1,
+            protocol_version: VERSION,
             request_id,
             result,
         })
         .ok()?;
         if data.len() > RESPONSE {
             data = serde_json::to_vec(&Response {
-                protocol_version: 1,
+                protocol_version: VERSION,
                 request_id,
                 result: Err(Failure::ResponseTooLarge),
             })
@@ -438,7 +461,7 @@ async fn dispatch(app: &AppHandle, peer: &Arc<Peer>, op: Operation) -> Result<Va
                         },
                     )
                     .await
-                    .map_err(preparation_error)?;
+                    .map_err(|e| e.code)?;
                 }
                 Operation::PrepareRuntime(r) => {
                     let mut config = json!(r);
@@ -453,7 +476,7 @@ async fn dispatch(app: &AppHandle, peer: &Arc<Peer>, op: Operation) -> Result<Va
                             .map_err(|_| InvalidInput)?;
                     super::runtime_lab::prepare_job(request, &project, &host, &state, origin)
                         .await
-                        .map_err(preparation_error)?;
+                        .map_err(|e| e.code)?;
                 }
                 _ => unreachable!(),
             }
@@ -562,18 +585,4 @@ fn current(lab: &super::Lab, peer: &Arc<Peer>, key: super::ResourceId) -> Result
     Ok(
         json!({"planId":key,"family":if runtime{"runtime"}else{"mutation"},"state":if preparing{"preparing"}else if lab.active.is_some(){"running"}else{"prepared"},"authorization":auth,"reviewRequested":*peer.review.lock().map_err(|_|InternalError)?==Some(key)}),
     )
-}
-
-fn preparation_error(message: String) -> Failure {
-    if message == super::BUSY {
-        Busy
-    } else if message == super::STALE {
-        StalePlan
-    } else if message.contains("Recover") {
-        RecoveryRequired
-    } else if message.contains("dependenc") {
-        DependenciesRequired
-    } else {
-        OutcomeUnknown
-    }
 }
