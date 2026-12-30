@@ -2,10 +2,7 @@ use super::{IsolationState, Origin, Peer};
 use crate::project::ProjectState;
 use havoc_agent_protocol::*;
 use std::{
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex, atomic::AtomicBool},
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, Manager, State, WebviewWindow};
@@ -31,7 +28,7 @@ struct Connection {
 impl Control {
     fn revoke(&mut self) {
         if let Some(c) = self.connection.take() {
-            c.peer.revoked.store(true, Ordering::Release);
+            c.peer.revoke();
         }
     }
 }
@@ -250,7 +247,7 @@ async fn listen(app: &AppHandle, id: Uuid) -> Result<(), ()> {
             _=serve(app,&mut pipe,&peer)=>{},
             _=async{while origin.valid(&project){tokio::time::sleep(Duration::from_millis(100)).await;}}=>{}
             }
-            peer.revoked.store(true, Ordering::Release);
+            peer.revoke();
             if let Ok(mut b) = broker.0.lock()
                 && b.listener == Some(id)
             {

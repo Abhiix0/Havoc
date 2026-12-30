@@ -55,12 +55,19 @@ pub(crate) struct Binding {
 }
 impl Binding {
     pub fn current(&self, state: &ProjectState) -> bool {
-        state.lock().is_ok_and(|s| {
-            s.generation == self.generation
-                && s.selection.as_ref().is_some_and(|r| {
-                    Arc::ptr_eq(r, &self.root) && r.project_id().as_ref() == Some(&self.id)
-                })
-        })
+        self.with_current(state, || ()).is_some()
+    }
+    pub(crate) fn with_current<T>(
+        &self,
+        state: &ProjectState,
+        action: impl FnOnce() -> T,
+    ) -> Option<T> {
+        let s = state.lock().ok()?;
+        (s.generation == self.generation
+            && s.selection.as_ref().is_some_and(|r| {
+                Arc::ptr_eq(r, &self.root) && r.project_id().as_ref() == Some(&self.id)
+            }))
+        .then(action)
     }
 }
 

@@ -22,3 +22,9 @@ export function validAgent(value: unknown): value is Agent {
     (a.operation===null ? a.family===null && !a.review :
      a.state==="paired" && uuid(a.operation) && (a.family==="runtime"||a.family==="mutation"));
 }
+export function agentConfig(path: string | null) {
+  if (!path || !/^[a-z]:\\(?:[^\\/:*?"<>|]+\\)*havoc-mcp\.exe$/i.test(path) ||
+      path.split("\\").some(part => part === "." || part === ".." || /[. ]$/.test(part)) ||
+      Array.from(path).some(c => c.charCodeAt(0)<32 || c.charCodeAt(0)===127)) return null;
+  return "[mcp_servers.havoc]\ncommand = " + JSON.stringify(path);
+}

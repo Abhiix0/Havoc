@@ -493,15 +493,18 @@ pub async fn authorize_runtime(
     let plan = lab.runtime.current(request.id)?.plan();
     lab.origin.review_label(&project, request.id)?;
     if accepted {
-        lab.runtime
-            .approvals
-            .record_native_approval(plan)
-            .map_err(|e| e.to_string())?;
-        lab.registry
-            .as_ref()
-            .ok_or("Local isolation storage is unavailable.")?
-            .record_experiment_approval(plan.id())
-            .map_err(|error| error.to_string())?;
+        lab.origin.admit(&project, request.id, || {
+            lab.runtime
+                .approvals
+                .record_native_approval(plan)
+                .map_err(|e| e.to_string())?;
+            lab.registry
+                .as_ref()
+                .ok_or("Local isolation storage is unavailable.")?
+                .record_experiment_approval(plan.id())
+                .map_err(|error| error.to_string())?;
+            Ok(())
+        })?;
     } else {
         let registry = lab
             .registry
@@ -544,10 +547,11 @@ pub async fn start_runtime(
     let docker = Docker::open(&registry).map_err(|e| e.to_string())?;
     let _review = state.review.try_lock().map_err(|_| BUSY)?;
     lab.origin.review_label(&project, request.id)?;
-    let run = lab
-        .experiments
-        .admit_runtime(&lab.runtime.approvals, prepared)
-        .map_err(|e| e.to_string())?;
+    let run = lab.origin.admit(&project, request.id, || {
+        lab.experiments
+            .admit_runtime(&lab.runtime.approvals, prepared)
+            .map_err(|e| e.to_string())
+    })?;
     lab.runtime.active = Some(plan.clone());
     let prepared = lab.runtime.prepared.take().ok_or(STALE)?;
     let (cancel, requests) = watch::channel(false);

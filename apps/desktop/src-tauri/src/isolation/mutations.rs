@@ -482,15 +482,18 @@ pub async fn authorize_mutation(
     lab.origin.review_label(&project, request.id)?;
     if accepted {
         lab.mutations.check_scope(&project)?;
-        lab.mutations
-            .approvals
-            .record_native_approval(plan)
-            .map_err(|error| error.to_string())?;
-        lab.registry
-            .as_ref()
-            .ok_or("Local isolation storage is unavailable.")?
-            .record_experiment_approval(plan.id())
-            .map_err(|error| error.to_string())?;
+        lab.origin.admit(&project, request.id, || {
+            lab.mutations
+                .approvals
+                .record_native_approval(plan)
+                .map_err(|error| error.to_string())?;
+            lab.registry
+                .as_ref()
+                .ok_or("Local isolation storage is unavailable.")?
+                .record_experiment_approval(plan.id())
+                .map_err(|error| error.to_string())?;
+            Ok(())
+        })?;
     } else {
         let registry = lab
             .registry
@@ -535,10 +538,11 @@ pub async fn start_mutation(
     let provider = Docker::open(&registry).map_err(|error| error.to_string())?;
     let _review = state.review.try_lock().map_err(|_| BUSY)?;
     lab.origin.review_label(&project, request.id)?;
-    let run = lab
-        .experiments
-        .admit_mutation(&lab.mutations.approvals, plan)
-        .map_err(|error| error.to_string())?;
+    let run = lab.origin.admit(&project, request.id, || {
+        lab.experiments
+            .admit_mutation(&lab.mutations.approvals, plan)
+            .map_err(|error| error.to_string())
+    })?;
     let (cancel, requests) = watch::channel(false);
     let (complete, done) = watch::channel(false);
     let (progress, reading) = watch::channel(Progress {

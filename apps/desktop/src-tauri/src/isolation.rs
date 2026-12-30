@@ -696,7 +696,37 @@ pub(super) struct Peer {
     pub expires: std::sync::Mutex<std::time::Instant>,
 }
 
+impl Peer {
+    fn revoke(&self) {
+        let _guard = self.expires.lock().unwrap_or_else(|e| e.into_inner());
+        self.revoked.store(true, Ordering::Release);
+    }
+}
 impl Origin {
+    // Hold session and selection locks through the synchronous approval or permit consumption.
+    fn admit<T>(
+        &self,
+        project: &crate::project::ProjectState,
+        id: ResourceId,
+        action: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        let Self::Agent(peer) = self else {
+            return action();
+        };
+        let expires = peer.expires.lock().map_err(|_| STALE)?;
+        peer.binding
+            .with_current(project, || {
+                if peer.revoked.load(Ordering::Acquire)
+                    || *expires <= std::time::Instant::now()
+                    || !peer.review.lock().is_ok_and(|r| *r == Some(id))
+                {
+                    return Err(STALE.into());
+                }
+                action()
+            })
+            .ok_or(STALE)?
+    }
+
     fn valid(&self, project: &crate::project::ProjectState) -> bool {
         match self {
             Self::Desktop => true,
@@ -820,7 +850,24 @@ async fn session_review_and_cancellation_are_scoped_to_the_initiating_connection
     lab.cancel_owned(&owner, id, true).await.unwrap();
     assert!(!*rx.borrow());
     lab.runtime.preparing = Some(id);
-    owner.revoked.store(true, Ordering::Release);
+    assert!(lab.origin.admit(&project, id, || Ok(())).is_ok());
+    *owner.expires.lock().unwrap() = Instant::now();
+    assert!(
+        lab.origin
+            .admit(&project, id, || -> Result<(), String> {
+                panic!("expired approval")
+            })
+            .is_err()
+    );
+    *owner.expires.lock().unwrap() = Instant::now() + Duration::from_secs(60);
+    owner.revoke();
+    assert!(
+        lab.origin
+            .admit(&project, id, || -> Result<(), String> {
+                panic!("revoked approval")
+            })
+            .is_err()
+    );
     assert!(lab.origin.review_label(&project, id).is_err());
     lab.cancel_owned(&owner, id, true).await.unwrap();
     assert!(*rx.borrow());

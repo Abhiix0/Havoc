@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Panel } from "./Ghost";
-import { validAgent, type Agent } from "./agentContract";
+import { agentConfig, validAgent, type Agent } from "./agentContract";
 
 export function useAgent(refresh: React.Dispatch<React.SetStateAction<number>>) {
   const [status, set] = useState<Agent>();
@@ -23,7 +23,11 @@ export function useAgent(refresh: React.Dispatch<React.SetStateAction<number>>) 
     return () => { disposed = true; clearTimeout(timer); };
   }, [busy, revision]);
   const operation = status?.operation;
-  useEffect(() => { if (operation !== undefined) refresh(n => n + 1); }, [operation, status?.review, refresh]);
+  const previous = useRef(operation);
+  useEffect(() => {
+    if (operation || previous.current) refresh(n => n + 1);
+    previous.current = operation;
+  }, [operation, status?.review, refresh]);
   async function act(action: "enable"|"disable"|"pair"|"reject"|"revoke") {
     block(true);
     try {
@@ -38,10 +42,18 @@ export function useAgent(refresh: React.Dispatch<React.SetStateAction<number>>) 
 }
 export function AgentSettings({agent}: {agent: ReturnType<typeof useAgent>}) {
   const {status:s, act, busy, failed} = agent;
+  const config=agentConfig(s?.executable ?? null);
+  const [copy,setCopy]=useState("");
+  async function copyConfig(value:string) {
+    try { await navigator.clipboard.writeText(value); setCopy("Copied"); }
+    catch { setCopy("Select and copy the configuration above."); }
+  }
   return <Panel title="MCP Integration">
     <p>Windows x64 - {s?.state ?? "Status unavailable"} - Off at launch</p>
     <p>Open a trusted project first. Pairing lets one local coding agent read project metadata, mutation locations, history and evidence. Its provider may receive this data. It can prepare plans and cancel its own work. You must authorize each plan and press Start in Ghost.</p>
-    {s?.executable && <pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{'[mcp_servers.havoc]\\ncommand = ' + JSON.stringify(s.executable)}</pre>}
+    {config && <><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{config}</pre>
+      <button onClick={()=>void copyConfig(config)}>Copy configuration</button>
+      <span role="status">{copy}</span></>}
     {s?.id && <p>Local MCP client (untrusted) - {s.project} - {s.code ? "Match code " + s.code + " within two minutes" : "Expires after 15 minutes idle or one hour total"}</p>}
     {s?.operation && <p>{s.review ? "Review requested" : "Agent operation"} - {s.family} - {s.operation}</p>}
     {failed && <p role="alert">Request failed. Check the connection and selected project.</p>}
