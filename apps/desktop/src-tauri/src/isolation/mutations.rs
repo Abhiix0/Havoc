@@ -25,7 +25,7 @@ pub(super) struct MutationLab {
     project: Option<Arc<ProjectRoot>>,
     results: Option<Report>,
     pub(super) approvals: MutationAuthorizations,
-    progress: Option<watch::Receiver<Progress>>,
+    pub(super) progress: Option<watch::Receiver<Progress>>,
     pub(super) preparing: Option<ResourceId>,
 }
 

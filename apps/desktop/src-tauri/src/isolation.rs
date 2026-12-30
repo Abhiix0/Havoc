@@ -690,6 +690,7 @@ pub(super) enum Origin {
 pub(super) struct Peer {
     pub binding: crate::project::Binding,
     pub revoked: AtomicBool,
+    pub cancellation: std::sync::Mutex<Option<ResourceId>>,
     pub failure: std::sync::Mutex<Option<(ResourceId, havoc_agent_protocol::Failure)>>,
     pub review: std::sync::Mutex<Option<ResourceId>>,
     pub expires: std::sync::Mutex<std::time::Instant>,
@@ -782,6 +783,7 @@ async fn session_review_and_cancellation_are_scoped_to_the_initiating_connection
         Arc::new(Peer {
             binding: project.binding().unwrap(),
             revoked: AtomicBool::new(false),
+            cancellation: Default::default(),
             failure: Default::default(),
             review: Default::default(),
             expires: std::sync::Mutex::new(Instant::now() + Duration::from_secs(60)),

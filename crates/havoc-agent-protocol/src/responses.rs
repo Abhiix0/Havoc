@@ -37,12 +37,11 @@ dto!(Span {
     start: usize,
     end: usize
 });
-dto!(Live {
-    plan_id: String,
-    family: String,
-    state: String,
-    authorization: String,
-    review_requested: bool
+dto!(Live{plan_id:String,family:String,state:String,authorization:String,review_requested:bool,lifecycle:Option<Lifecycle>,runtime_progress:Option<String>,mutation_progress:Option<MutationProgress>});
+dto!(MutationProgress {
+    baseline_finished: bool,
+    finished: usize,
+    total: usize
 });
 dto!(Cancellation {
     experiment_id: String,

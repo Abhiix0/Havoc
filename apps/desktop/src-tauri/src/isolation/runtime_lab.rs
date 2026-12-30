@@ -24,7 +24,7 @@ pub(super) struct RuntimeLab {
     project: Option<std::sync::Weak<havoc_core::project::ProjectRoot>>,
     pub(super) preparing: Option<ResourceId>,
     pub(super) approvals: RuntimeAuthorizations,
-    progress: Option<watch::Receiver<RuntimeProgress>>,
+    pub(super) progress: Option<watch::Receiver<RuntimeProgress>>,
     report: Option<Report>,
 }
 

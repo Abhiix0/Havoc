@@ -180,7 +180,7 @@ impl Registry {
         self.latest_lifecycle(id).map(|lifecycle| lifecycle.state())
     }
 
-    fn latest_lifecycle(&self, id: ResourceId) -> Result<Lifecycle, RegistryError> {
+    pub fn latest_lifecycle(&self, id: ResourceId) -> Result<Lifecycle, RegistryError> {
         let encoded: String = self.db()?.query_row(
             "SELECT lifecycle FROM experiment_lifecycle WHERE experiment_id=?1 ORDER BY sequence DESC LIMIT 1",
             [id.to_string()], |row| row.get(0),

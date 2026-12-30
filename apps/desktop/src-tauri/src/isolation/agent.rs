@@ -228,6 +228,7 @@ async fn listen(app: &AppHandle, id: Uuid) -> Result<(), ()> {
             let peer = Arc::new(Peer {
                 binding,
                 revoked: AtomicBool::new(false),
+                cancellation: Default::default(),
                 failure: Default::default(),
                 review: Default::default(),
                 expires: Mutex::new(Instant::now() + Duration::from_secs(120)),
@@ -423,6 +424,12 @@ async fn dispatch(app: &AppHandle, peer: &Arc<Peer>, op: Operation) -> Result<Va
             if !origin.valid(&project) {
                 return Err(SessionRevoked);
             }
+            if let Operation::Cancel(v) = &op
+                && let Some(key) = *peer.cancellation.lock().map_err(|_| InternalError)?
+                && json!(key) == v.experiment_id
+            {
+                return Ok(json!({"experimentId":key,"cancelRequested":true}));
+            }
             let key = lab.owned_operation(peer).ok_or(StalePlan)?;
             match op {
                 Operation::Review(r) if lab.active.is_none() && json!(key) == r.plan_id => {
@@ -432,7 +439,9 @@ async fn dispatch(app: &AppHandle, peer: &Arc<Peer>, op: Operation) -> Result<Va
                 Operation::Cancel(v) if json!(key) == v.experiment_id => {
                     lab.cancel_owned(peer, key, false)
                         .await
-                        .map_err(|_| OutcomeUnknown)?;
+                        .map_err(|_| RecoveryRequired)?;
+                    *peer.cancellation.lock().map_err(|_| InternalError)? = Some(key);
+                    *peer.review.lock().map_err(|_| InternalError)? = None;
                     Ok(json!({"experimentId":key,"cancelRequested":true}))
                 }
                 _ => Err(StalePlan),
@@ -591,7 +600,27 @@ fn current(lab: &super::Lab, peer: &Arc<Peer>, key: super::ResourceId) -> Result
                 .map_err(|_| InternalError)?
         )
     };
+    let review = *peer.review.lock().map_err(|_| InternalError)? == Some(key);
+    let lifecycle = lab
+        .registry
+        .as_ref()
+        .and_then(|r| r.latest_lifecycle(key).ok());
+    let cancelling = lab.active.as_ref().is_some_and(|a| *a.cancel.borrow());
+    let recorded = json!(lifecycle);
+    let phase = match recorded["state"].as_str() {
+        Some(s @ ("terminal" | "cleaningUp")) => s,
+        _ if cancelling => "cancelling",
+        _ if preparing => "preparing",
+        Some(s) if lab.active.is_some() => s,
+        _ if lab.active.is_some() => "unknown",
+        _ if auth == "approved" => "awaitingStart",
+        _ if auth == "expired" => "expired",
+        _ if review => "awaitingAuthorization",
+        _ => "awaitingReview",
+    };
     Ok(
-        json!({"planId":key,"family":if runtime{"runtime"}else{"mutation"},"state":if preparing{"preparing"}else if lab.active.is_some(){"running"}else{"prepared"},"authorization":auth,"reviewRequested":*peer.review.lock().map_err(|_|InternalError)?==Some(key)}),
+        json!({"planId":key,"family":if runtime{"runtime"}else{"mutation"},"state":phase,"authorization":auth,"reviewRequested":review&&lab.active.is_none(),"lifecycle":recorded,
+ "runtimeProgress":lab.runtime.progress.as_ref().map(|p|*p.borrow()),
+ "mutationProgress":lab.mutations.progress.as_ref().map(|p|*p.borrow())}),
     )
 }
