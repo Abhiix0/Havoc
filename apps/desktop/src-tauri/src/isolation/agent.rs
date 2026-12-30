@@ -390,7 +390,9 @@ fn projection(row: ResolvedEvidence) -> Value {
             let v = json!(s);
             let e = &v["evidence"];
             let observation = &e["observation"];
-            json!({"stage":v["stage"],"evidenceId":v["evidenceId"],"recordedAt":v["recordedAt"],"verdict":e["verdict"],"durationMs":e["durationMs"],"completeness":e["completeness"],"cleanupVerified":e.get("cleanupVerified").unwrap_or(&observation["cleanupVerified"]),"runtimeVerdict":observation["verdict"],"metrics":observation["metrics"],"http":observation["http"],"restoration":e["restoration"],"timeline":observation["timeline"]})
+            let mutation = &e["diff"]["mutation"];
+            let identity=mutation["path"].as_str().filter(|p|clean(p)).map(|path|json!({"path":path,"id":mutation["id"],"operator":mutation["operator"],"location":mutation["location"]}));
+            json!({"approvedFault":e["approvedFault"]["fault"],"mutation":identity,"stage":v["stage"],"evidenceId":v["evidenceId"],"recordedAt":v["recordedAt"],"verdict":e["verdict"],"durationMs":e["durationMs"],"completeness":e["completeness"],"cleanupVerified":e.get("cleanupVerified").unwrap_or(&observation["cleanupVerified"]),"runtimeVerdict":observation["verdict"],"metrics":observation["metrics"],"http":observation["http"],"restoration":e["restoration"],"timeline":observation["timeline"]})
         }
     }
 }
@@ -570,7 +572,7 @@ async fn dispatch(app: &AppHandle, peer: &Arc<Peer>, op: Operation) -> Result<Va
  return e.resolve(&detail).map(projection).ok_or(NotFound)
  }
  let r=InvestigationReport::derive(&detail);
- let findings:Vec<_>=r.findings.iter().map(|f|json!({"id":f.id,"rule":f.rule,"category":f.category,"severity":f.severity,"confidence":f.confidence,"completeness":f.completeness,"interpretation":f.interpretation,"evidence":f.evidence,"limitation":f.limitation})).collect();
+ let findings:Vec<_>=r.findings.iter().map(|f|json!({"id":f.id,"rule":f.rule,"category":f.category,"severity":f.severity,"confidence":f.confidence,"completeness":f.completeness,"interpretation":f.interpretation,"evidence":f.evidence,"limitation":f.limitation,"guidance":f.guidance,"location":f.location.as_ref().filter(|l|clean(&l.path))})).collect();
  Ok(json!({"experimentId":r.experiment_id,"ruleSetVersion":r.rule_set_version,"conclusion":r.recorded_conclusion,"outcome":r.execution_outcome,"completeness":r.completeness,"cleanup":r.cleanup,"unresolvedResources":r.unresolved_resources,"mutationScore":r.mutation_score,"findings":findings,"omitted":r.omitted,"limitations":r.limitations}))
  }).await.map_err(|_|InternalError)?
         }
@@ -623,4 +625,20 @@ fn current(lab: &super::Lab, peer: &Arc<Peer>, key: super::ResourceId) -> Result
  "runtimeProgress":lab.runtime.progress.as_ref().map(|p|*p.borrow()),
  "mutationProgress":lab.mutations.progress.as_ref().map(|p|*p.borrow())}),
     )
+}
+
+#[test]
+fn evidence_locations_are_relative() {
+    assert!(clean("src/service.py"));
+    for path in [
+        "../canary",
+        "/root",
+        "D:/canary",
+        "a\\canary",
+        "a/.env",
+        "a//b",
+        "secret\n",
+    ] {
+        assert!(!clean(path))
+    }
 }

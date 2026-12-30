@@ -88,13 +88,29 @@ dto!(Counts {
     inconclusive: usize,
     not_run: usize
 });
-dto!(Finding{id:String,rule:String,category:String,severity:String,confidence:String,completeness:String,interpretation:String,evidence:Vec<Reference>,limitation:String});
+dto!(Finding{id:String,rule:String,category:String,severity:String,confidence:String,completeness:String,interpretation:String,evidence:Vec<Reference>,limitation:String,location:Option<SourceLocation>,guidance:Guidance});
+dto!(SourceLocation {
+    path: String,
+    location: Position
+});
+dto!(Guidance {
+    investigate: String,
+    why: String,
+    verify: String,
+    resolved: String
+});
+dto!(MutationIdentity {
+    id: String,
+    operator: String,
+    path: String,
+    location: Position
+});
 dto!(Transition {
     sequence: u8,
     observed_at: i64,
     lifecycle: Lifecycle
 });
-dto!(Stage{stage:u8,evidence_id:String,recorded_at:i64,verdict:Option<String>,duration_ms:Option<u64>,completeness:String,cleanup_verified:Option<bool>,runtime_verdict:Option<String>,metrics:Option<Metrics>,http:Option<Http>,restoration:Option<String>,timeline:Option<Timeline>});
+dto!(Stage{mutation:Option<MutationIdentity>,approved_fault:Option<String>,stage:u8,evidence_id:String,recorded_at:i64,verdict:Option<String>,duration_ms:Option<u64>,completeness:String,cleanup_verified:Option<bool>,runtime_verdict:Option<String>,metrics:Option<Metrics>,http:Option<Http>,restoration:Option<String>,timeline:Option<Timeline>});
 dto!(Http{reason:String,ready_ms:Option<u32>,rows:Vec<HttpRow>});
 dto!(HttpRow{index:u8,kind:String,status:Option<u16>,started_ms:u32,duration_ms:u32,alive:bool,dependency:bool,activation_ms:Option<u32>,removed_ms:Option<u32>});
 dto!(Timeline{requests:Vec<Attempt>,faults:Vec<Activation>,application:Vec<String>,restorations:Vec<Restoration>});
