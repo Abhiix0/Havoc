@@ -177,7 +177,26 @@ impl Coordinator {
         runner: Option<crate::compatibility::Runner<'_>>,
         control: Option<&crate::snapshot::Preparation>,
     ) -> Result<runtime::PreparedRuntime, runtime::RuntimeError> {
-        let id = prepare_intent(registry)?;
+        Self::prepare_application_tracked(
+            registry,
+            project,
+            config,
+            fault,
+            runner,
+            control,
+            ResourceId::new(),
+        )
+    }
+    pub fn prepare_application_tracked(
+        registry: &Registry,
+        project: &crate::project::ProjectRoot,
+        config: runtime::Configuration,
+        fault: runtime::Fault,
+        runner: Option<crate::compatibility::Runner<'_>>,
+        control: Option<&crate::snapshot::Preparation>,
+        id: ResourceId,
+    ) -> Result<runtime::PreparedRuntime, runtime::RuntimeError> {
+        registry.advance_experiment(id, Event::Prepare, Instant::now())?;
         let plan =
             runtime::prepare_application(registry, id, project, config, fault, runner, control);
         complete_preparation(registry, id, plan.is_ok())?;

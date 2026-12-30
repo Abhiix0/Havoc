@@ -228,6 +228,7 @@ async fn listen(app: &AppHandle, id: Uuid) -> Result<(), ()> {
             let peer = Arc::new(Peer {
                 binding,
                 revoked: AtomicBool::new(false),
+                failure: Default::default(),
                 review: Default::default(),
                 expires: Mutex::new(Instant::now() + Duration::from_secs(120)),
             });
@@ -410,6 +411,11 @@ async fn dispatch(app: &AppHandle, peer: &Arc<Peer>, op: Operation) -> Result<Va
         {
             return current(&lab, peer, key);
         }
+        if let Some((key, error)) = *peer.failure.lock().map_err(|_| InternalError)?
+            && json!(key) == v.experiment_id
+        {
+            return Err(error);
+        }
     }
     match op {
         Operation::Review(_) | Operation::Cancel(_) => {
@@ -438,7 +444,7 @@ async fn dispatch(app: &AppHandle, peer: &Arc<Peer>, op: Operation) -> Result<Va
             }
             let host = app.state::<crate::lab::LabState>();
             let reserved = Instant::now();
-            match op {
+            let (key, family) = match op {
                 Operation::PrepareMutation(m) => {
                     let ids = m.selected_ids;
                     let discovery = match m.runner {
@@ -447,7 +453,7 @@ async fn dispatch(app: &AppHandle, peer: &Arc<Peer>, op: Operation) -> Result<Va
                             serde_json::from_value(json!(discovery)).map_err(|_| InvalidInput)?,
                         ),
                     };
-                    super::mutations::prepare_imported_job(
+                    let admission = super::mutations::prepare_imported_job(
                         origin,
                         &host,
                         &state,
@@ -462,6 +468,7 @@ async fn dispatch(app: &AppHandle, peer: &Arc<Peer>, op: Operation) -> Result<Va
                     )
                     .await
                     .map_err(|e| e.code)?;
+                    (admission.id, "mutation")
                 }
                 Operation::PrepareRuntime(r) => {
                     let mut config = json!(r);
@@ -474,14 +481,14 @@ async fn dispatch(app: &AppHandle, peer: &Arc<Peer>, op: Operation) -> Result<Va
                     let request =
                         serde_json::from_value(json!({"application":config,"fault":fault}))
                             .map_err(|_| InvalidInput)?;
-                    super::runtime_lab::prepare_job(request, &project, &host, &state, origin)
-                        .await
-                        .map_err(|e| e.code)?;
+                    let admission =
+                        super::runtime_lab::prepare_job(request, &project, &host, &state, origin)
+                            .await
+                            .map_err(|e| e.code)?;
+                    (admission.id, "runtime")
                 }
                 _ => unreachable!(),
-            }
-            let lab = state.inner.lock().await;
-            let key = lab.owned_operation(peer).ok_or(OutcomeUnknown)?;
+            };
             let inner = state.inner.clone();
             let owner = peer.clone();
             tauri::async_runtime::spawn(async move {
@@ -492,7 +499,9 @@ async fn dispatch(app: &AppHandle, peer: &Arc<Peer>, op: Operation) -> Result<Va
                     let _ = lab.cancel_owned(&owner, key, true).await;
                 }
             });
-            current(&lab, peer, key)
+            Ok(
+                json!({"planId":key,"family":family,"state":"preparing","authorization":"required","reviewRequested":false}),
+            )
         }
 
         Operation::Status {} => Ok(

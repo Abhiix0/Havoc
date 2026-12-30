@@ -690,6 +690,7 @@ pub(super) enum Origin {
 pub(super) struct Peer {
     pub binding: crate::project::Binding,
     pub revoked: AtomicBool,
+    pub failure: std::sync::Mutex<Option<(ResourceId, havoc_agent_protocol::Failure)>>,
     pub review: std::sync::Mutex<Option<ResourceId>>,
     pub expires: std::sync::Mutex<std::time::Instant>,
 }
@@ -781,6 +782,7 @@ async fn session_review_and_cancellation_are_scoped_to_the_initiating_connection
         Arc::new(Peer {
             binding: project.binding().unwrap(),
             revoked: AtomicBool::new(false),
+            failure: Default::default(),
             review: Default::default(),
             expires: std::sync::Mutex::new(Instant::now() + Duration::from_secs(60)),
         })
@@ -858,5 +860,28 @@ impl PreparationError {
             Registry(_) => Failure::InternalError,
         };
         Self::new(code, e)
+    }
+}
+
+struct Admission<T> {
+    id: ResourceId,
+    task: tauri::async_runtime::JoinHandle<Result<T, PreparationError>>,
+}
+impl<T: Send + 'static> Admission<T> {
+    async fn finish(self) -> Result<T, String> {
+        self.task
+            .await
+            .map_err(|_| "Preparation interrupted.")?
+            .map_err(|e| e.native)
+    }
+}
+impl Lab {
+    fn failed_preparation(&self, id: ResourceId, e: PreparationError) -> PreparationError {
+        if let Origin::Agent(peer) = &self.origin
+            && let Ok(mut failure) = peer.failure.lock()
+        {
+            *failure = Some((id, e.code));
+        }
+        e
     }
 }

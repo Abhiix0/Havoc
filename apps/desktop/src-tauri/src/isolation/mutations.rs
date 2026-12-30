@@ -185,7 +185,9 @@ pub async fn prepare_mutation(
             },
         )
         .await
-        .map_err(|e| e.native);
+        .map_err(|e| e.native)?
+        .finish()
+        .await;
     }
     let mut lab = state.inner.lock().await;
     if state.exiting.load(Ordering::Acquire)
@@ -261,7 +263,7 @@ pub(super) async fn prepare_imported_job(
         source_scope,
         selected,
     }: ImportedSelection,
-) -> Result<MutationView, PreparationError> {
+) -> Result<super::Admission<MutationView>, PreparationError> {
     use havoc_agent_protocol::Failure as F;
     let mut lab = state.inner.lock().await;
     if lab.recovery_pending {
@@ -319,7 +321,7 @@ pub(super) async fn prepare_imported_job(
     lab.mutations.results = None;
     let inner = Arc::clone(&state.inner);
     drop(lab);
-    async_runtime::spawn(async move {
+    let task = async_runtime::spawn(async move {
         let result = async {
             Docker::open(&registry)
                 .map_err(|e| PreparationError::new(F::IsolationUnavailable, e))?
@@ -391,14 +393,15 @@ pub(super) async fn prepare_imported_job(
                 .map_or(true, |records| !records.is_empty());
         }
         complete.send_replace(true);
-        result.and_then(|()| {
-            lab.mutations
-                .view(lab.recovery_pending)
-                .map_err(|e| PreparationError::new(F::InternalError, e))
-        })
-    })
-    .await
-    .map_err(|_| PreparationError::new(F::InternalError, "Mutation preparation was interrupted."))?
+        result
+            .map_err(|e| lab.failed_preparation(id, e))
+            .and_then(|()| {
+                lab.mutations
+                    .view(lab.recovery_pending)
+                    .map_err(|e| PreparationError::new(F::InternalError, e))
+            })
+    });
+    Ok(super::Admission { id, task })
 }
 
 #[tauri::command]

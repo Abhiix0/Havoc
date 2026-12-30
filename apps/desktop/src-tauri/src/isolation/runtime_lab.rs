@@ -247,7 +247,9 @@ pub async fn prepare_runtime(
     }
     prepare_job(request, &project, &host, &state, super::Origin::Desktop)
         .await
-        .map_err(|e| e.native)
+        .map_err(|e| e.native)?
+        .finish()
+        .await
 }
 
 pub(super) async fn prepare_job(
@@ -256,7 +258,7 @@ pub(super) async fn prepare_job(
     host: &LabState,
     state: &IsolationState,
     origin: super::Origin,
-) -> Result<View, PreparationError> {
+) -> Result<super::Admission<View>, PreparationError> {
     use havoc_agent_protocol::Failure as F;
     let mut lab = state.inner.lock().await;
     if !origin.valid(project)
@@ -313,7 +315,7 @@ pub(super) async fn prepare_job(
     drop(lab);
     let inner = state.inner.clone();
     let project = project.clone();
-    async_runtime::spawn(async move {
+    let task = async_runtime::spawn(async move {
         let storage = registry.clone();
         let scope = root.clone();
         let control = havoc_core::snapshot::Preparation::new(requests.clone());
@@ -342,13 +344,14 @@ pub(super) async fn prepare_job(
                     fault,
                 ),
                 PrepareRequest::Imported { application, fault } => {
-                    Coordinator::prepare_application(
+                    Coordinator::prepare_application_tracked(
                         &storage,
                         scope.as_ref().ok_or(RuntimeError::Configuration)?,
                         application,
                         fault,
                         selected.as_ref().map(runner),
                         Some(&control),
+                        id,
                     )
                 }
             })
@@ -374,9 +377,12 @@ pub(super) async fn prepare_job(
                     plan.discard(&registry)
                 })
                 .is_err();
-            return Err(PreparationError::new(
-                F::PreparationCancelled,
-                "Preparation cancelled or project changed.",
+            return Err(lab.failed_preparation(
+                id,
+                PreparationError::new(
+                    F::PreparationCancelled,
+                    "Preparation cancelled or project changed.",
+                ),
             ));
         }
         match prepared {
@@ -399,19 +405,18 @@ pub(super) async fn prepare_job(
                     RuntimeError::Integrity => F::ProjectChanged,
                     _ => F::InternalError,
                 };
-                return Err(PreparationError::new(code, error));
+                return Err(lab.failed_preparation(id, PreparationError::new(code, error)));
             }
             Err(error) => {
                 lab.recovery_pending = registry.pending().map_or(true, |rows| !rows.is_empty());
-                return Err(error);
+                return Err(lab.failed_preparation(id, error));
             }
         }
         lab.runtime
             .view(lab.recovery_pending)
             .map_err(|e| PreparationError::new(F::InternalError, e))
-    })
-    .await
-    .map_err(|_| PreparationError::new(F::InternalError, "Runtime preparation interrupted."))?
+    });
+    Ok(super::Admission { id, task })
 }
 
 #[tauri::command]
