@@ -22,7 +22,7 @@ python.exe -I -B fixtures/compatibility/create_runtime.py
 npm.cmd run tauri --prefix apps/desktop -- dev
 ```
 
-For a debug server use `cargo build --locked -p havoc-mcp` and the debug subdirectory. Open a trusted project with Ghost's picker, for example a disposable copy of `fixtures/unittest-project`. Enable **Settings > MCP Integration** for this launch. Copy the displayed command into your local [Codex configuration](https://developers.openai.com/codex/mcp/) manually. Replace this example path with the printed executable path.
+For a debug server use `cargo build --locked -p havoc-mcp` and the debug subdirectory. Open a trusted project with Ghost's picker, for example a disposable copy of `fixtures/unittest-project`. Enable **Settings > MCP Integration** for this launch. Use **Copy configuration** to copy the two-line TOML block into your local [Codex configuration](https://developers.openai.com/codex/mcp/) manually. Replace this example path with the printed executable path.
 
 ```toml
 [mcp_servers.havoc]
@@ -32,10 +32,10 @@ command = "D:\\work\\HAVOC\\target\\release\\havoc-mcp.exe"
 1. Start a fresh Codex session. Call `havoc_status` with `{}`. Match the six digits against Ghost, verify the project and choose Pair or Reject. Example pending response shape is `{"state":"pairingRequired","code":"123456"}`.
 2. Use `havoc_project` with `{}`, then `havoc_discover_mutations` with `{"scope":{"kind":"project"},"runner":"unittest"}`. For file or directory scope include a safe relative `path`. Node uses `nodeTest`. Resolve missing offline dependencies in Ghost.
 3. Call `havoc_prepare_mutation` with the same scope, `runner` set to `{"kind":"unittest","discovery":"projectRoot"}` or `{"kind":"nodeTest"}`, and `selectedIds` containing one to six distinct selectable IDs. Unittest also supports `testsDirectory`. For `havoc_prepare_runtime` use the imported HTTP configuration below with the tool schema's entry, profile, port, variable, readinessPath, readinessStatus, readinessMs, pollMs, path, method, expectedStatus, assertion, requestMs, count and fault. Ghost supplies project identity.
-4. Pass the returned `data.planId` as `planId` to `havoc_request_review`. In Ghost choose **Review agent experiment**, inspect the exact plan, authorize in the native dialog and separately press **Start**. Pairing and review alone cannot run a workload.
+4. Preparation returns an admitted `data.planId`. Poll `havoc_get_experiment` with that ID as `experimentId`. Wait for `awaitingReview` before passing it as `planId` to `havoc_request_review`. Check the lifecycle outcome and cleanup separately. In Ghost choose **Review agent experiment**, inspect the exact plan, authorize in the native dialog and separately press **Start**. Pairing and review alone cannot run a workload.
 5. Use `experimentId` for `havoc_get_experiment`, `havoc_get_report` and `havoc_get_evidence` (also supply a returned `reference`, e.g. `{"kind":"stage","index":0}`). `havoc_list_history` accepts offset up to 10000, limit 1 to 20 and optional family sourceMutation or runtimeFault. Only `havoc_cancel_experiment` with the initiating session's experimentId can request agent cancellation. Check cleanup separately in Ghost. Fix code with your own editor, rediscover and obtain fresh approval.
 
-If unavailable, check Ghost, project selection, executable location and listener state. Reconnect and pair again after disconnect. Inspect unknown outcomes in Ghost before retrying. See [safety](docs/SAFETY.md) for disclosure and revocation. The CLI configuration parser and stdio harness were tested separately. Live paired client execution still needs owner acceptance.
+If unavailable, check Ghost, project selection, executable location and listener state. Reconnect and pair again after disconnect. Inspect unknown outcomes in Ghost before retrying. See [safety](docs/SAFETY.md) for disclosure and revocation. Codex CLI reached pending pairing with the release server and native Ghost. Paired execution still needs owner acceptance.
 
 ## Development
 
