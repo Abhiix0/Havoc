@@ -181,6 +181,31 @@ pub fn mcp_pair(
     *c.peer.expires.lock().map_err(|_| ())? = now + Duration::from_secs(900);
     Ok(())
 }
+fn renew(expiry: &mut Instant, paired: Instant, now: Instant) -> bool {
+    let absolute = paired + Duration::from_secs(3600);
+    if now >= *expiry || now >= absolute {
+        return false;
+    }
+    *expiry = (now + Duration::from_secs(900)).min(absolute);
+    true
+}
+#[test]
+fn idle_and_absolute_deadlines_cannot_be_revived() {
+    let start = Instant::now();
+    let mut expiry = start + Duration::from_secs(900);
+    let idle = expiry;
+    assert!(!renew(&mut expiry, start, idle));
+    for seconds in [890, 1780, 2670, 3560] {
+        assert!(renew(
+            &mut expiry,
+            start,
+            start + Duration::from_secs(seconds)
+        ))
+    }
+    assert_eq!(expiry, start + Duration::from_secs(3600));
+    let absolute = expiry;
+    assert!(!renew(&mut expiry, start, absolute));
+}
 fn remove(
     window: WebviewWindow,
     broker: State<Broker>,
@@ -225,6 +250,7 @@ async fn listen(app: &AppHandle, id: Uuid) -> Result<(), ()> {
             let peer = Arc::new(Peer {
                 binding,
                 revoked: AtomicBool::new(false),
+                admitted: Default::default(),
                 cancellation: Default::default(),
                 failure: Default::default(),
                 review: Default::default(),
@@ -283,13 +309,32 @@ async fn serve(
             pipe.read_exact(&mut header[1..]).await.ok()?;
             let mut data = vec![0; length(header, REQUEST).ok()?];
             pipe.read_exact(&mut data).await.ok()?;
-            Request::parse(&data, request_id).ok()
+            Some(Request::parse(&data, request_id))
         })
         .await
         .ok()??;
         if !origin.valid(&project) {
             return None;
         }
+        let request = match request {
+            Ok(request) => request,
+            Err(error) => {
+                let bytes = serde_json::to_vec(&Response {
+                    protocol_version: VERSION,
+                    request_id,
+                    result: Err(error),
+                })
+                .ok()?;
+                timeout(Duration::from_secs(3), async {
+                    pipe.write_u32_le(bytes.len() as u32).await?;
+                    pipe.write_all(&bytes).await
+                })
+                .await
+                .ok()?
+                .ok()?;
+                return None;
+            }
+        };
         let pending = {
             let broker = app.state::<Broker>();
             let b = broker.0.lock().ok()?;
@@ -298,8 +343,9 @@ async fn serve(
                 .as_ref()
                 .filter(|c| Arc::ptr_eq(&c.peer, peer))?;
             if let Some(start) = c.paired {
-                *peer.expires.lock().ok()? = (Instant::now() + Duration::from_secs(900))
-                    .min(start + Duration::from_secs(3600));
+                if !renew(&mut *peer.expires.lock().ok()?, start, Instant::now()) {
+                    return None;
+                }
                 None
             } else {
                 Some(c.code.clone())
@@ -354,6 +400,11 @@ fn convert<T: serde::de::DeserializeOwned>(value: impl serde::Serialize) -> Resu
 fn summary(e: &Entry) -> Result<Record, Failure> {
     Ok(Record {
         experiment_id: e.plan.id().to_string(),
+        family: match e.plan.selection() {
+            havoc_core::experiment::Selection::SourceMutation { .. } => "mutation",
+            havoc_core::experiment::Selection::RuntimeFault { .. } => "runtime",
+        }
+        .into(),
         created_at: e.created_at,
         completed_at: e.completed_at,
         lifecycle: convert(&e.lifecycle)?,
@@ -362,13 +413,7 @@ fn summary(e: &Entry) -> Result<Record, Failure> {
         unresolved_resources: e.unresolved_resources,
     })
 }
-fn clean(s: &str) -> bool {
-    !s.is_empty()
-        && s.len() <= 256
-        && !s.chars().any(char::is_control)
-        && !s.contains([':', char::from(92)])
-        && s.split('/').all(|v| !v.is_empty() && !v.starts_with('.'))
-}
+use havoc_agent_protocol::safe_relative as clean;
 fn projection(row: ResolvedEvidence) -> Result<Data, Failure> {
     use havoc_core::experiment::observations::StageEvidence;
     match row {
@@ -432,6 +477,19 @@ fn projection(row: ResolvedEvidence) -> Result<Data, Failure> {
         }
     }
 }
+fn cancellation(lab: &super::Lab, key: super::ResourceId) -> Result<Data, Failure> {
+    let lifecycle = lab
+        .registry
+        .as_ref()
+        .and_then(|r| r.latest_lifecycle(key).ok());
+    let lifecycle: Option<Lifecycle> = convert(lifecycle)?;
+    let terminal = lifecycle.as_ref().is_some_and(|l| l.state == "terminal");
+    Ok(Data::Cancel(Cancellation {
+        experiment_id: key.to_string(),
+        cancel_requested: !terminal,
+        lifecycle,
+    }))
+}
 async fn dispatch(app: &AppHandle, peer: &Arc<Peer>, op: Operation) -> Result<Data, Failure> {
     let state = app.state::<IsolationState>();
     let project = app.state::<ProjectState>();
@@ -450,10 +508,43 @@ async fn dispatch(app: &AppHandle, peer: &Arc<Peer>, op: Operation) -> Result<Da
         {
             return current(&lab, peer, key).map(Data::Experiment);
         }
-        if let Some((key, error)) = *peer.failure.lock().map_err(|_| InternalError)?
-            && json!(key) == v.experiment_id
-        {
-            return Err(error);
+        let last = *peer.admitted.lock().map_err(|_| InternalError)?;
+        if let Some(plan) = last.filter(|p| p.id.to_string() == v.experiment_id) {
+            let registry = lab.registry.as_ref().ok_or(IsolationUnavailable)?;
+            let failure = peer
+                .failure
+                .lock()
+                .map_err(|_| InternalError)?
+                .filter(|(id, _)| *id == plan.id)
+                .map(|(_, error)| error);
+            // Failed preparation and discarded plans may have a lifecycle without a history entry.
+            if failure.is_some()
+                || plan.expired
+                || registry
+                    .experiment_detail(plan.id)
+                    .map_err(|_| InternalError)?
+                    .is_none()
+            {
+                let lifecycle: Option<Lifecycle> =
+                    convert(registry.latest_lifecycle(plan.id).ok())?;
+                let state = if plan.expired {
+                    "expired"
+                } else {
+                    lifecycle.as_ref().map_or("unknown", |l| l.state.as_str())
+                };
+                return Ok(Data::Experiment(Live {
+                    plan_id: v.experiment_id.clone(),
+                    family: plan.family.into(),
+                    state: state.into(),
+                    authorization: "unavailable".into(),
+                    review_requested: false,
+                    plan_valid_ms: None,
+                    lifecycle,
+                    failure,
+                    mutation_progress: None,
+                    runtime_progress: None,
+                }));
+            }
         }
     }
     match op {
@@ -466,14 +557,13 @@ async fn dispatch(app: &AppHandle, peer: &Arc<Peer>, op: Operation) -> Result<Da
                 && let Some(key) = *peer.cancellation.lock().map_err(|_| InternalError)?
                 && json!(key) == v.experiment_id
             {
-                return Ok(Data::Cancel(Cancellation {
-                    experiment_id: key.to_string(),
-                    cancel_requested: true,
-                }));
+                return cancellation(&lab, key);
             }
             let key = lab.owned_operation(peer).ok_or(StalePlan)?;
             match op {
-                Operation::Review(r) if lab.active.is_none() && json!(key) == r.plan_id => {
+                Operation::Review(r)
+                    if lab.active.is_none() && peer.reviewable(key) && json!(key) == r.plan_id =>
+                {
                     *peer.review.lock().map_err(|_| InternalError)? = Some(key);
                     current(&lab, peer, key).map(Data::Review)
                 }
@@ -483,10 +573,7 @@ async fn dispatch(app: &AppHandle, peer: &Arc<Peer>, op: Operation) -> Result<Da
                         .map_err(|_| RecoveryRequired)?;
                     *peer.cancellation.lock().map_err(|_| InternalError)? = Some(key);
                     *peer.review.lock().map_err(|_| InternalError)? = None;
-                    Ok(Data::Cancel(Cancellation {
-                        experiment_id: key.to_string(),
-                        cancel_requested: true,
-                    }))
+                    cancellation(&lab, key)
                 }
                 _ => Err(StalePlan),
             }
@@ -496,7 +583,7 @@ async fn dispatch(app: &AppHandle, peer: &Arc<Peer>, op: Operation) -> Result<Da
                 return Err(RecoveryRequired);
             }
             let host = app.state::<crate::lab::LabState>();
-            let reserved = Instant::now();
+
             let (key, family) = match op {
                 Operation::PrepareMutation(m) => {
                     let ids = m.selected_ids;
@@ -542,13 +629,22 @@ async fn dispatch(app: &AppHandle, peer: &Arc<Peer>, op: Operation) -> Result<Da
                 }
                 _ => unreachable!(),
             };
+            let deadline = peer.deadline(key).ok_or(InternalError)?;
             let inner = state.inner.clone();
             let owner = peer.clone();
             tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(Duration::from_secs(120).saturating_sub(reserved.elapsed()))
-                    .await;
+                tokio::time::sleep_until(deadline.into()).await;
                 let mut lab = inner.lock().await;
-                if lab.active.is_none() && lab.owned_operation(&owner) == Some(key) {
+                if lab.owned_operation(&owner) == Some(key)
+                    && (lab.active.is_none()
+                        || lab.mutations.preparing == Some(key)
+                        || lab.runtime.preparing == Some(key))
+                {
+                    if let Ok(mut last) = owner.admitted.lock()
+                        && let Some(plan) = last.as_mut().filter(|p| p.id == key)
+                    {
+                        plan.expired = true;
+                    }
                     let _ = lab.cancel_owned(&owner, key, true).await;
                 }
             });
@@ -558,6 +654,8 @@ async fn dispatch(app: &AppHandle, peer: &Arc<Peer>, op: Operation) -> Result<Da
                 state: "preparing".into(),
                 authorization: "required".into(),
                 review_requested: false,
+                failure: None,
+                plan_valid_ms: Some(remaining(deadline)),
                 lifecycle: None,
                 mutation_progress: None,
                 runtime_progress: None,
@@ -749,6 +847,12 @@ async fn dispatch(app: &AppHandle, peer: &Arc<Peer>, op: Operation) -> Result<Da
     }
 }
 
+fn remaining(deadline: Instant) -> u64 {
+    deadline
+        .saturating_duration_since(Instant::now())
+        .as_millis() as u64
+}
+
 fn current(lab: &super::Lab, peer: &Arc<Peer>, key: super::ResourceId) -> Result<Live, Failure> {
     let runtime = lab.runtime.prepared.is_some()
         || lab.runtime.preparing == Some(key)
@@ -794,8 +898,13 @@ fn current(lab: &super::Lab, peer: &Arc<Peer>, key: super::ResourceId) -> Result
         plan_id: key.to_string(),
         family: if runtime { "runtime" } else { "mutation" }.into(),
         state: phase.into(),
+        failure: None,
+        review_requested: review && lab.active.is_none() && auth == "required",
         authorization: convert(auth)?,
-        review_requested: review && lab.active.is_none(),
+        plan_valid_ms: peer
+            .deadline(key)
+            .filter(|_| preparing || lab.active.is_none())
+            .map(remaining),
         lifecycle: convert(recorded)?,
         runtime_progress: convert(lab.runtime.progress.as_ref().map(|p| *p.borrow()))?,
         mutation_progress: convert(lab.mutations.progress.as_ref().map(|p| *p.borrow()))?,

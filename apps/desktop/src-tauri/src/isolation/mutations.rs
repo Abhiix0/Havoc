@@ -307,7 +307,8 @@ pub(super) async fn prepare_imported_job(
             "Runner changed. Rediscover the active project.",
         ));
     }
-    let id = ResourceId::new();
+    let ticket = origin.reserve(&project, &lab, "mutation", registry.clone())?;
+    let id = ticket.id();
     let (cancel, requests) = watch::channel(false);
     let (complete, done) = watch::channel(false);
     lab.origin = origin;
@@ -332,29 +333,27 @@ pub(super) async fn prepare_imported_job(
                 })
                 .await
                 .map_err(|e| PreparationError::new(F::IsolationUnavailable, e))?;
-            let storage = Arc::clone(&registry);
             let source = Arc::clone(&scope);
             let control = Preparation::new(requests.clone());
             async_runtime::spawn_blocking(move || {
-                Coordinator::prepare_imported_mutation_tracked(
-                    &storage,
-                    &source,
-                    match discovery {
-                        Some(d) => wheels
-                            .as_ref()
-                            .map_or_else(|| d.into(), |w| w.ready.runner(d, &w.folder)),
-                        None => wheels
-                            .as_ref()
-                            .map_or_else(havoc_core::compatibility::Runner::node_test, |w| {
-                                w.ready.runner(Discovery::ProjectRoot, &w.folder)
-                            }),
-                    },
-                    &selected,
-                    source_scope,
-                    id,
-                    Some(&control),
-                )
-                .map_err(PreparationError::mutation)
+                ticket
+                    .mutation(
+                        &source,
+                        match discovery {
+                            Some(d) => wheels
+                                .as_ref()
+                                .map_or_else(|| d.into(), |w| w.ready.runner(d, &w.folder)),
+                            None => wheels
+                                .as_ref()
+                                .map_or_else(havoc_core::compatibility::Runner::node_test, |w| {
+                                    w.ready.runner(Discovery::ProjectRoot, &w.folder)
+                                }),
+                        },
+                        &selected,
+                        source_scope,
+                        &control,
+                    )
+                    .map_err(PreparationError::mutation)
             })
             .await
             .map_err(|_| {

@@ -37,7 +37,7 @@ dto!(Span {
     start: usize,
     end: usize
 });
-dto!(Live{plan_id:String,family:String,state:String,authorization:String,review_requested:bool,lifecycle:Option<Lifecycle>,runtime_progress:Option<String>,mutation_progress:Option<MutationProgress>});
+dto!(Live{failure:Option<Failure>,plan_id:String,family:String,state:String,authorization:String,review_requested:bool,plan_valid_ms:Option<u64>,lifecycle:Option<Lifecycle>,runtime_progress:Option<String>,mutation_progress:Option<MutationProgress>});
 dto!(MutationProgress {
     baseline_finished: bool,
     finished: usize,
@@ -45,10 +45,10 @@ dto!(MutationProgress {
 });
 dto!(Cancellation {
     experiment_id: String,
-    cancel_requested: bool
+    lifecycle:Option<Lifecycle>,cancel_requested: bool
 });
 dto!(Page{rows:Vec<Record>,has_more:bool});
-dto!(Record{experiment_id:String,created_at:i64,completed_at:Option<i64>,lifecycle:Option<Lifecycle>,conclusion:Option<Conclusion>,interrupted:bool,unresolved_resources:u32});
+dto!(Record{experiment_id:String,family:String,created_at:i64,completed_at:Option<i64>,lifecycle:Option<Lifecycle>,conclusion:Option<Conclusion>,interrupted:bool,unresolved_resources:u32});
 dto!(Lifecycle{state:String,outcome:Option<String>,cleanup:String});
 #[derive(Serialize, Deserialize)]
 #[serde(
@@ -188,7 +188,14 @@ fn bounded(value: &serde_json::Value) -> bool {
     match value {
         String(s) => s.len() <= 2048 && !s.chars().any(char::is_control),
         Array(v) => v.len() <= 128 && v.iter().all(bounded),
-        Object(o) => o.values().all(bounded),
+        Object(o) => o.iter().all(|(key, value)| {
+            if matches!(key.as_str(), "path" | "untrustedName")
+                && let Some(path) = value.as_str()
+            {
+                return safe_relative(path);
+            }
+            bounded(value)
+        }),
         _ => true,
     }
 }
@@ -203,4 +210,85 @@ fn correlated_frames() {
     assert!(Response::parse(&vec![0; RESPONSE + 1], 1, &op).is_err());
     let bad = String::from_utf8_lossy(b).replace("true,", "true,\"permit\":0,");
     assert!(Response::parse(bad.as_bytes(), 1, &op).is_err());
+}
+
+pub fn safe_relative(path: &str) -> bool {
+    !path.is_empty()
+        && path.len() <= 256
+        && !path.chars().any(char::is_control)
+        && !path.contains([':', char::from(92)])
+        && path
+            .split('/')
+            .all(|s| !s.is_empty() && !s.starts_with('.'))
+}
+#[test]
+fn all_error_codes_roundtrip_without_internal_text() {
+    use Failure::*;
+    for error in [
+        InvalidInput,
+        UnsupportedProfile,
+        DependenciesRequired,
+        IsolationUnavailable,
+        RecoveryRequired,
+        Busy,
+        StalePlan,
+        ProjectChanged,
+        SessionRevoked,
+        AuthorizationRequired,
+        PreparationCancelled,
+        DeadlineExceeded,
+        OutcomeUnknown,
+        InternalError,
+        ResponseTooLarge,
+        ProtocolMismatch,
+        DesktopUnavailable,
+        NotFound,
+        PairingRequired,
+    ] {
+        let frame = Response {
+            protocol_version: VERSION,
+            request_id: 7,
+            result: Err(error),
+        };
+        let bytes = serde_json::to_vec(&frame).unwrap();
+        let decoded = Response::parse(&bytes, 7, &Operation::Status {}).unwrap();
+        assert_eq!(decoded.result.err(), Some(error));
+        assert!(!error.action().is_empty());
+    }
+}
+#[test]
+fn project_paths_and_response_limits_are_enforced() {
+    let op = Operation::Project(Empty {});
+    let frame = |path: &str| {
+        serde_json::to_vec(&Response {
+            protocol_version: VERSION,
+            request_id: 1,
+            result: Ok(Reply::Data {
+                data: Box::new(Data::Project(ProjectData {
+                    project_id: "fixture".into(),
+                    untrusted_name: None,
+                    entries: vec![File {
+                        path: path.into(),
+                        profile: "python".into(),
+                    }],
+                    incomplete: false,
+                    verified_selection: false,
+                    recovery_required: false,
+                    engine_checked: true,
+                })),
+            }),
+        })
+        .unwrap()
+    };
+    for path in ["D:/secret", "../key", "/root", "abc/.env", "a\\b"] {
+        assert!(Response::parse(&frame(path), 1, &op).is_err())
+    }
+    let mut bytes = frame("src/server.py");
+    bytes.resize(RESPONSE, b' ');
+    assert!(Response::parse(&bytes, 1, &op).is_ok());
+    bytes.push(b' ');
+    assert!(matches!(
+        Response::parse(&bytes, 1, &op),
+        Err(Failure::ResponseTooLarge)
+    ));
 }

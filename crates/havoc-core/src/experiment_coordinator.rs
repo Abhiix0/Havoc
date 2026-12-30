@@ -131,6 +131,25 @@ impl Coordinator {
         control: Option<&crate::snapshot::Preparation>,
     ) -> Result<mutation_plan::Plan, mutation_plan::PlanError> {
         registry.advance_experiment(id, Event::Prepare, Instant::now())?;
+        Self::build_mutation(
+            registry,
+            project,
+            discovery,
+            selected,
+            source_scope,
+            id,
+            control,
+        )
+    }
+    fn build_mutation<'a>(
+        registry: &Registry,
+        project: &crate::project::ProjectRoot,
+        discovery: impl Into<crate::compatibility::Runner<'a>>,
+        selected: &[String],
+        source_scope: crate::source::Scope,
+        id: ResourceId,
+        control: Option<&crate::snapshot::Preparation>,
+    ) -> Result<mutation_plan::Plan, mutation_plan::PlanError> {
         let plan = mutation_plan::Plan::prepare_imported(
             registry,
             project,
@@ -177,17 +196,17 @@ impl Coordinator {
         runner: Option<crate::compatibility::Runner<'_>>,
         control: Option<&crate::snapshot::Preparation>,
     ) -> Result<runtime::PreparedRuntime, runtime::RuntimeError> {
-        Self::prepare_application_tracked(
+        Self::build_application(
             registry,
             project,
             config,
             fault,
             runner,
             control,
-            ResourceId::new(),
+            prepare_intent(registry)?,
         )
     }
-    pub fn prepare_application_tracked(
+    fn build_application(
         registry: &Registry,
         project: &crate::project::ProjectRoot,
         config: runtime::Configuration,
@@ -196,10 +215,23 @@ impl Coordinator {
         control: Option<&crate::snapshot::Preparation>,
         id: ResourceId,
     ) -> Result<runtime::PreparedRuntime, runtime::RuntimeError> {
-        registry.advance_experiment(id, Event::Prepare, Instant::now())?;
         let plan =
             runtime::prepare_application(registry, id, project, config, fault, runner, control);
-        complete_preparation(registry, id, plan.is_ok())?;
+        use crate::snapshot::SnapshotError;
+        match &plan {
+            Err(runtime::RuntimeError::Snapshot(
+                e @ (SnapshotError::Cancelled | SnapshotError::Deadline),
+            )) => {
+                let outcome = if *e == SnapshotError::Cancelled {
+                    Outcome::Cancelled
+                } else {
+                    Outcome::TimedOut
+                };
+                registry.stop_experiment(id, outcome)?;
+                registry.record_experiment_cleanup(id, registry.pending()?.is_empty())?;
+            }
+            _ => complete_preparation(registry, id, plan.is_ok())?,
+        }
         plan
     }
     pub fn prepare_runtime(
@@ -281,7 +313,90 @@ impl Coordinator {
     }
 }
 
+/// Single-use reservation spanning Docker preflight and the existing tracked builder.
+pub struct PreparationTicket {
+    registry: Arc<Registry>,
+    id: ResourceId,
+    _reservation: Reservation,
+    preflight: bool,
+}
+
+impl Drop for PreparationTicket {
+    fn drop(&mut self) {
+        // A failed preflight never reached a builder and created no workload.
+        if self.preflight {
+            let _ = complete_preparation(&self.registry, self.id, false);
+        }
+    }
+}
+impl PreparationTicket {
+    pub fn id(&self) -> ResourceId {
+        self.id
+    }
+    pub fn mutation<'a>(
+        mut self,
+        project: &crate::project::ProjectRoot,
+        runner: impl Into<crate::compatibility::Runner<'a>>,
+        selected: &[String],
+        scope: crate::source::Scope,
+        control: &crate::snapshot::Preparation,
+    ) -> Result<mutation_plan::Plan, mutation_plan::PlanError> {
+        self.preflight = false;
+        Coordinator::build_mutation(
+            &self.registry,
+            project,
+            runner,
+            selected,
+            scope,
+            self.id,
+            Some(control),
+        )
+    }
+    pub fn application(
+        mut self,
+        project: &crate::project::ProjectRoot,
+        config: runtime::Configuration,
+        fault: runtime::Fault,
+        runner: Option<crate::compatibility::Runner<'_>>,
+        control: &crate::snapshot::Preparation,
+    ) -> Result<runtime::PreparedRuntime, runtime::RuntimeError> {
+        self.preflight = false;
+        Coordinator::build_application(
+            &self.registry,
+            project,
+            config,
+            fault,
+            runner,
+            Some(control),
+            self.id,
+        )
+    }
+    pub fn diagnostic(
+        mut self,
+        fixture: runtime::Fixture,
+        fault: runtime::Fault,
+    ) -> Result<runtime::PreparedRuntime, runtime::RuntimeError> {
+        self.preflight = false;
+        let plan =
+            runtime::PreparedRuntime::prepare_with_id(&self.registry, fixture, fault, self.id);
+        complete_preparation(&self.registry, self.id, plan.is_ok())?;
+        plan
+    }
+}
 impl Coordinator {
+    pub fn admit_preparation(
+        &self,
+        registry: Arc<Registry>,
+    ) -> Result<PreparationTicket, AdmissionError> {
+        let reservation = self.reserve()?;
+        let id = prepare_intent(&registry)?;
+        Ok(PreparationTicket {
+            registry,
+            id,
+            _reservation: reservation,
+            preflight: true,
+        })
+    }
     fn reserve(&self) -> Result<Reservation, AdmissionError> {
         self.active
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -428,6 +543,30 @@ impl RuntimeRun {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preparation_is_exclusive_and_recorded_before_docker_preflight() {
+        let store = tempfile::tempdir().unwrap();
+        let registry = Arc::new(Registry::open(store.path()).unwrap());
+        let coordinator = Coordinator::default();
+        let ticket = coordinator.admit_preparation(registry.clone()).unwrap();
+        let id = ticket.id();
+        assert_eq!(
+            registry.latest_lifecycle(id).unwrap().state(),
+            State::Preparing
+        );
+        assert!(matches!(
+            coordinator.admit_preparation(registry.clone()),
+            Err(AdmissionError::Busy)
+        ));
+        drop(ticket);
+        drop(registry);
+        let reopened = Arc::new(Registry::open(store.path()).unwrap());
+        assert_eq!(
+            reopened.latest_lifecycle(id).unwrap().outcome(),
+            Some(Outcome::Failed)
+        );
+        assert!(coordinator.admit_preparation(reopened).is_ok());
+    }
 
     #[cfg(windows)]
     #[test]

@@ -687,9 +687,17 @@ pub(super) enum Origin {
     Agent(Arc<Peer>),
 }
 
+#[derive(Clone, Copy)]
+struct AgentPlan {
+    id: ResourceId,
+    family: &'static str,
+    until: std::time::Instant,
+    expired: bool,
+}
 pub(super) struct Peer {
     pub binding: crate::project::Binding,
     pub revoked: AtomicBool,
+    admitted: std::sync::Mutex<Option<AgentPlan>>,
     pub cancellation: std::sync::Mutex<Option<ResourceId>>,
     pub failure: std::sync::Mutex<Option<(ResourceId, havoc_agent_protocol::Failure)>>,
     pub review: std::sync::Mutex<Option<ResourceId>>,
@@ -697,12 +705,59 @@ pub(super) struct Peer {
 }
 
 impl Peer {
+    fn deadline(&self, id: ResourceId) -> Option<std::time::Instant> {
+        self.admitted
+            .lock()
+            .ok()?
+            .filter(|p| p.id == id)
+            .map(|p| p.until)
+    }
+    fn reviewable(&self, id: ResourceId) -> bool {
+        self.deadline(id)
+            .is_some_and(|until| until > std::time::Instant::now())
+    }
+
     fn revoke(&self) {
         let _guard = self.expires.lock().unwrap_or_else(|e| e.into_inner());
         self.revoked.store(true, Ordering::Release);
     }
 }
 impl Origin {
+    fn reserve(
+        &self,
+        project: &crate::project::ProjectState,
+        lab: &Lab,
+        family: &'static str,
+        registry: Arc<Registry>,
+    ) -> Result<havoc_core::experiment::coordinator::PreparationTicket, PreparationError> {
+        let reserve = || {
+            lab.experiments
+                .admit_preparation(registry)
+                .map_err(PreparationError::admission)
+        };
+        let Self::Agent(peer) = self else {
+            return reserve();
+        };
+        let stale = || PreparationError::new(Failure::SessionRevoked, STALE);
+        let expires = peer.expires.lock().map_err(|_| stale())?;
+        peer.binding
+            .with_current(project, || {
+                if peer.revoked.load(Ordering::Acquire) || *expires <= std::time::Instant::now() {
+                    return Err(stale());
+                }
+                let mut admitted = peer.admitted.lock().map_err(|_| stale())?;
+                let ticket = reserve()?;
+                *admitted = Some(AgentPlan {
+                    id: ticket.id(),
+                    family,
+                    until: std::time::Instant::now() + std::time::Duration::from_secs(120),
+                    expired: false,
+                });
+                Ok(ticket)
+            })
+            .ok_or_else(stale)?
+    }
+
     // Hold session and selection locks through the synchronous approval or permit consumption.
     fn admit<T>(
         &self,
@@ -718,6 +773,7 @@ impl Origin {
             .with_current(project, || {
                 if peer.revoked.load(Ordering::Acquire)
                     || *expires <= std::time::Instant::now()
+                    || !peer.reviewable(id)
                     || !peer.review.lock().is_ok_and(|r| *r == Some(id))
                 {
                     return Err(STALE.into());
@@ -748,7 +804,9 @@ impl Origin {
         match self {
             Self::Desktop => Ok(""),
             Self::Agent(peer)
-                if self.valid(project) && peer.review.lock().is_ok_and(|v| *v == Some(id)) =>
+                if self.valid(project)
+                    && peer.reviewable(id)
+                    && peer.review.lock().is_ok_and(|v| *v == Some(id)) =>
             {
                 Ok("Requested by paired local coding agent\n")
             }
@@ -813,6 +871,7 @@ async fn session_review_and_cancellation_are_scoped_to_the_initiating_connection
         Arc::new(Peer {
             binding: project.binding().unwrap(),
             revoked: AtomicBool::new(false),
+            admitted: Default::default(),
             cancellation: Default::default(),
             failure: Default::default(),
             review: Default::default(),
@@ -834,6 +893,12 @@ async fn session_review_and_cancellation_are_scoped_to_the_initiating_connection
         ..Default::default()
     };
     assert!(lab.origin.review_label(&project, id).is_err());
+    *owner.admitted.lock().unwrap() = Some(AgentPlan {
+        id,
+        family: "runtime",
+        until: Instant::now() + Duration::from_secs(120),
+        expired: false,
+    });
     *owner.review.lock().unwrap() = Some(id);
     assert!(lab.origin.review_label(&project, id).is_ok());
     assert!(
@@ -860,6 +925,19 @@ async fn session_review_and_cancellation_are_scoped_to_the_initiating_connection
             .is_err()
     );
     *owner.expires.lock().unwrap() = Instant::now() + Duration::from_secs(60);
+    *owner.admitted.lock().unwrap() = Some(AgentPlan {
+        id,
+        family: "runtime",
+        until: Instant::now(),
+        expired: false,
+    });
+    assert!(lab.origin.admit(&project, id, || Ok(())).is_err());
+    *owner.admitted.lock().unwrap() = Some(AgentPlan {
+        id,
+        family: "runtime",
+        until: Instant::now() + Duration::from_secs(120),
+        expired: false,
+    });
     owner.revoke();
     assert!(
         lab.origin
@@ -881,6 +959,15 @@ struct PreparationError {
     native: String,
 }
 impl PreparationError {
+    fn admission(error: havoc_core::experiment::coordinator::AdmissionError) -> Self {
+        use havoc_core::experiment::coordinator::AdmissionError;
+        let code = match error {
+            AdmissionError::Busy => Failure::Busy,
+            AdmissionError::Rejected(_) => Failure::AuthorizationRequired,
+            AdmissionError::Registry(_) => Failure::InternalError,
+        };
+        Self::new(code, error)
+    }
     fn new(code: Failure, message: impl ToString) -> Self {
         Self {
             code,

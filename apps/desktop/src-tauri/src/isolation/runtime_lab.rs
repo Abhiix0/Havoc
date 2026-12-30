@@ -300,7 +300,8 @@ pub(super) async fn prepare_job(
         None
     };
     let selected = root.as_ref().and_then(|r| lab.dependencies.selected(r));
-    let id = ResourceId::new();
+    let ticket = origin.reserve(project, &lab, "runtime", registry.clone())?;
+    let id = ticket.id();
     let (cancel, requests) = watch::channel(false);
     let (finished, done) = watch::channel(false);
     lab.origin = origin;
@@ -335,25 +336,20 @@ pub(super) async fn prepare_job(
                 .await
                 .map_err(|e| PreparationError::new(F::IsolationUnavailable, e))?;
             async_runtime::spawn_blocking(move || match request {
-                PrepareRequest::Diagnostic { fixture, fault } => Coordinator::prepare_runtime(
-                    &storage,
+                PrepareRequest::Diagnostic { fixture, fault } => ticket.diagnostic(
                     match fixture {
                         Diagnostic::Defensive => Fixture::Defensive,
                         Diagnostic::Fragile => Fixture::Fragile,
                     },
                     fault,
                 ),
-                PrepareRequest::Imported { application, fault } => {
-                    Coordinator::prepare_application_tracked(
-                        &storage,
-                        scope.as_ref().ok_or(RuntimeError::Configuration)?,
-                        application,
-                        fault,
-                        selected.as_ref().map(runner),
-                        Some(&control),
-                        id,
-                    )
-                }
+                PrepareRequest::Imported { application, fault } => ticket.application(
+                    scope.as_ref().ok_or(RuntimeError::Configuration)?,
+                    application,
+                    fault,
+                    selected.as_ref().map(runner),
+                    &control,
+                ),
             })
             .await
             .map_err(|_| PreparationError::new(F::InternalError, "Runtime preparation interrupted"))
