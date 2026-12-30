@@ -121,7 +121,7 @@ impl StageEvidence {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ApprovedFault {
-    pub(crate) fault: Fault,
+    pub fault: Fault,
     pub(crate) requests: Vec<u8>,
     pub(crate) delay_ms: u16,
     pub(crate) restore_service: bool,
@@ -141,10 +141,10 @@ impl From<Schedule> for ApprovedFault {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Observation {
-    evidence_id: String,
-    pub(crate) stage: u8,
-    recorded_at: i64,
-    pub(crate) evidence: StageEvidence,
+    pub evidence_id: String,
+    pub stage: u8,
+    pub recorded_at: i64,
+    pub evidence: StageEvidence,
 }
 
 #[derive(Clone, Debug, Serialize)]

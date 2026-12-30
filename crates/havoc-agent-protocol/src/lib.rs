@@ -33,7 +33,7 @@ pub struct Response {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields, tag = "state", rename_all = "camelCase")]
 pub enum Reply {
-    Data { data: Data },
+    Data { data: Box<Data> },
     PairingRequired { code: String },
 }
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -368,3 +368,38 @@ fn mutation_permissions_and_selection() {
 
 mod responses;
 pub use responses::*;
+
+impl Failure {
+    pub fn action(self) -> &'static str {
+        use Failure::*;
+        match self {
+            InvalidInput => "Check the tool arguments against the schema.",
+            UnsupportedProfile => "Choose a supported runner or HTTP entry in Ghost.",
+            DependenciesRequired => "Verify matching offline dependencies in Ghost.",
+            IsolationUnavailable => "Check Docker in Ghost Recovery.",
+            RecoveryRequired => "Resolve pending recovery in Ghost before preparing.",
+            Busy => "Wait for the current operation to finish.",
+            StalePlan | ProjectChanged => {
+                "Rediscover the selected project and prepare a fresh plan."
+            }
+            SessionRevoked | PairingRequired => {
+                "Ask the owner to pair the current project in Ghost."
+            }
+            AuthorizationRequired => {
+                "Request review. The owner must authorize and press Start in Ghost."
+            }
+            PreparationCancelled => "Preparation was cancelled. Inspect cleanup in Ghost.",
+            DeadlineExceeded => {
+                "The deadline elapsed. Inspect recorded progress and recovery in Ghost."
+            }
+            OutcomeUnknown => {
+                "The outcome is unknown. Inspect Ghost before retrying. Do not automatically resubmit."
+            }
+            ProtocolMismatch => "Use matching desktop and MCP builds.",
+            DesktopUnavailable => "Open Ghost, select a project and enable MCP Integration.",
+            InternalError => "Inspect the operation and recovery status in Ghost.",
+            NotFound => "Check the identifier and the paired project.",
+            ResponseTooLarge => "Reduce the requested scope or inspect the full record in Ghost.",
+        }
+    }
+}

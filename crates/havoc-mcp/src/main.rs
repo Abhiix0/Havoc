@@ -133,7 +133,7 @@ impl Havoc {
         match result {
             Ok(reply) => CallToolResult::structured(serde_json::json!(reply)),
             Err(error) => CallToolResult::structured_error(
-                serde_json::json!({"error":error,"action":"Check Ghost MCP Integration and operation state before retrying."}),
+                serde_json::json!({"error":error,"action":error.action()}),
             ),
         }
     }

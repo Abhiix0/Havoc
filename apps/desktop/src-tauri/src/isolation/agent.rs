@@ -309,31 +309,11 @@ async fn serve(
             (Some(code), Operation::Status {}) => Ok(Reply::PairingRequired { code }),
             (Some(_), _) => Err(Failure::PairingRequired),
             (None, op) => {
-                let kind = match &op {
-                    Operation::Status {} => "status",
-                    Operation::Project(_) => "project",
-                    Operation::Discover(_) => "discover",
-                    Operation::PrepareMutation(_) | Operation::PrepareRuntime(_) => "preparation",
-                    Operation::Review(_) => "review",
-                    Operation::Cancel(_) => "cancel",
-                    Operation::History(_) => "history",
-                    Operation::Experiment(_) => "experiment",
-                    Operation::Report(_) => "report",
-                    Operation::Evidence(_) => "evidence",
-                };
-                tokio::select! { _=pipe.read_u8()=>return None, r=dispatch(app,peer,op)=>r }
-                    .and_then(|mut body| {
-                        let kind = match kind {
-                            "experiment" if body.get("createdAt").is_some() => "recorded",
-                            "evidence" if body.get("stage").is_some() => "stage",
-                            "evidence" => "transition",
-                            k => k,
-                        };
-                        body["type"] = json!(kind);
-                        serde_json::from_value(body)
-                            .map(|data| Reply::Data { data })
-                            .map_err(|_| InternalError)
-                    })
+                tokio::select! { _=pipe.read_u8()=>return None, r=dispatch(app,peer,op)=>r }.map(
+                    |data| Reply::Data {
+                        data: Box::new(data),
+                    },
+                )
             }
         };
         let mut data = serde_json::to_vec(&Response {
@@ -366,9 +346,21 @@ async fn serve(
 
 use super::{Entry, FindingEvidence, InvestigationReport, ResolvedEvidence};
 use Failure::*;
-use serde_json::{Value, json};
-fn summary(e: &Entry) -> Value {
-    json!({"experimentId":e.plan.id(),"createdAt":e.created_at,"completedAt":e.completed_at,"lifecycle":e.lifecycle,"conclusion":e.conclusion,"interrupted":e.interrupted,"unresolvedResources":e.unresolved_resources})
+use serde_json::json;
+fn convert<T: serde::de::DeserializeOwned>(value: impl serde::Serialize) -> Result<T, Failure> {
+    serde_json::from_value(serde_json::to_value(value).map_err(|_| InternalError)?)
+        .map_err(|_| InternalError)
+}
+fn summary(e: &Entry) -> Result<Record, Failure> {
+    Ok(Record {
+        experiment_id: e.plan.id().to_string(),
+        created_at: e.created_at,
+        completed_at: e.completed_at,
+        lifecycle: convert(&e.lifecycle)?,
+        conclusion: convert(&e.conclusion)?,
+        interrupted: e.interrupted,
+        unresolved_resources: e.unresolved_resources,
+    })
 }
 fn clean(s: &str) -> bool {
     !s.is_empty()
@@ -377,23 +369,70 @@ fn clean(s: &str) -> bool {
         && !s.contains([':', char::from(92)])
         && s.split('/').all(|v| !v.is_empty() && !v.starts_with('.'))
 }
-fn projection(row: ResolvedEvidence) -> Value {
+fn projection(row: ResolvedEvidence) -> Result<Data, Failure> {
+    use havoc_core::experiment::observations::StageEvidence;
     match row {
-        ResolvedEvidence::Transition(t) => {
-            let v = json!(t);
-            json!({"sequence":v["sequence"],"observedAt":v["observedAt"],"lifecycle":v["lifecycle"]})
-        }
+        ResolvedEvidence::Transition(t) => Ok(Data::Transition(convert(t)?)),
         ResolvedEvidence::Stage(s) => {
-            let v = json!(s);
-            let e = &v["evidence"];
-            let observation = &e["observation"];
-            let mutation = &e["diff"]["mutation"];
-            let identity=mutation["path"].as_str().filter(|p|clean(p)).map(|path|json!({"path":path,"id":mutation["id"],"operator":mutation["operator"],"location":mutation["location"]}));
-            json!({"approvedFault":e["approvedFault"]["fault"],"mutation":identity,"stage":v["stage"],"evidenceId":v["evidenceId"],"recordedAt":v["recordedAt"],"verdict":e["verdict"],"durationMs":e["durationMs"],"completeness":e["completeness"],"cleanupVerified":e.get("cleanupVerified").unwrap_or(&observation["cleanupVerified"]),"runtimeVerdict":observation["verdict"],"metrics":observation["metrics"],"http":observation["http"],"restoration":e["restoration"],"timeline":observation["timeline"]})
+            let mut stage = Stage {
+                stage: s.stage,
+                recorded_at: s.recorded_at,
+                evidence_id: s.evidence_id,
+                completeness: String::new(),
+                verdict: None,
+                duration_ms: None,
+                cleanup_verified: None,
+                mutation: None,
+                approved_fault: None,
+                runtime_verdict: None,
+                metrics: None,
+                http: None,
+                restoration: None,
+                timeline: None,
+            };
+            match s.evidence {
+                StageEvidence::SourceMutation {
+                    diff,
+                    verdict,
+                    duration_ms,
+                    cleanup_verified,
+                    completeness,
+                    ..
+                } => {
+                    stage.completeness = convert(completeness)?;
+                    stage.verdict = Some(convert(verdict)?);
+                    stage.duration_ms = duration_ms;
+                    stage.cleanup_verified = cleanup_verified;
+                    if let Some(m) = diff.map(|d| d.mutation).filter(|m| clean(&m.path)) {
+                        stage.mutation = Some(MutationIdentity {
+                            id: m.id,
+                            path: m.path,
+                            location: convert(m.location)?,
+                            operator: convert(m.operator)?,
+                        });
+                    }
+                }
+                StageEvidence::RuntimeFault {
+                    approved_fault,
+                    observation,
+                    restoration,
+                    completeness,
+                } => {
+                    stage.completeness = convert(completeness)?;
+                    stage.approved_fault = convert(approved_fault.map(|a| a.fault))?;
+                    stage.runtime_verdict = Some(convert(observation.verdict)?);
+                    stage.cleanup_verified = observation.cleanup_verified;
+                    stage.metrics = convert(observation.metrics)?;
+                    stage.http = convert(observation.http)?;
+                    stage.timeline = convert(observation.timeline)?;
+                    stage.restoration = Some(convert(restoration)?);
+                }
+            }
+            Ok(Data::Stage(Box::new(stage)))
         }
     }
 }
-async fn dispatch(app: &AppHandle, peer: &Arc<Peer>, op: Operation) -> Result<Value, Failure> {
+async fn dispatch(app: &AppHandle, peer: &Arc<Peer>, op: Operation) -> Result<Data, Failure> {
     let state = app.state::<IsolationState>();
     let project = app.state::<ProjectState>();
     let id = peer.binding.id.clone();
@@ -409,7 +448,7 @@ async fn dispatch(app: &AppHandle, peer: &Arc<Peer>, op: Operation) -> Result<Va
             .owned_operation(peer)
             .filter(|k| json!(k) == v.experiment_id)
         {
-            return current(&lab, peer, key);
+            return current(&lab, peer, key).map(Data::Experiment);
         }
         if let Some((key, error)) = *peer.failure.lock().map_err(|_| InternalError)?
             && json!(key) == v.experiment_id
@@ -427,13 +466,16 @@ async fn dispatch(app: &AppHandle, peer: &Arc<Peer>, op: Operation) -> Result<Va
                 && let Some(key) = *peer.cancellation.lock().map_err(|_| InternalError)?
                 && json!(key) == v.experiment_id
             {
-                return Ok(json!({"experimentId":key,"cancelRequested":true}));
+                return Ok(Data::Cancel(Cancellation {
+                    experiment_id: key.to_string(),
+                    cancel_requested: true,
+                }));
             }
             let key = lab.owned_operation(peer).ok_or(StalePlan)?;
             match op {
                 Operation::Review(r) if lab.active.is_none() && json!(key) == r.plan_id => {
                     *peer.review.lock().map_err(|_| InternalError)? = Some(key);
-                    current(&lab, peer, key)
+                    current(&lab, peer, key).map(Data::Review)
                 }
                 Operation::Cancel(v) if json!(key) == v.experiment_id => {
                     lab.cancel_owned(peer, key, false)
@@ -441,7 +483,10 @@ async fn dispatch(app: &AppHandle, peer: &Arc<Peer>, op: Operation) -> Result<Va
                         .map_err(|_| RecoveryRequired)?;
                     *peer.cancellation.lock().map_err(|_| InternalError)? = Some(key);
                     *peer.review.lock().map_err(|_| InternalError)? = None;
-                    Ok(json!({"experimentId":key,"cancelRequested":true}))
+                    Ok(Data::Cancel(Cancellation {
+                        experiment_id: key.to_string(),
+                        cancel_requested: true,
+                    }))
                 }
                 _ => Err(StalePlan),
             }
@@ -507,21 +552,63 @@ async fn dispatch(app: &AppHandle, peer: &Arc<Peer>, op: Operation) -> Result<Va
                     let _ = lab.cancel_owned(&owner, key, true).await;
                 }
             });
-            Ok(
-                json!({"planId":key,"family":family,"state":"preparing","authorization":"required","reviewRequested":false}),
-            )
+            Ok(Data::Preparation(Live {
+                plan_id: key.to_string(),
+                family: family.into(),
+                state: "preparing".into(),
+                authorization: "required".into(),
+                review_requested: false,
+                lifecycle: None,
+                mutation_progress: None,
+                runtime_progress: None,
+            }))
         }
-
-        Operation::Status {} => Ok(
-            json!({"paired":true,"projectId":id,"recoveryRequired":recovery,"engineChecked":engine,"operation":state.inner.lock().await.owned_operation(peer)}),
-        ),
+        Operation::Status {} => Ok(Data::Status(havoc_agent_protocol::Connection {
+            paired: true,
+            project_id: id,
+            recovery_required: recovery,
+            engine_checked: engine,
+            operation: state
+                .inner
+                .lock()
+                .await
+                .owned_operation(peer)
+                .map(|k| k.to_string()),
+        })),
         Operation::Project(_) => {
             let dependencies = state.wheels(&root).await.is_some();
-            tauri::async_runtime::spawn_blocking(move||{
- let r=root.inspect();
- let entries:Vec<_>=r.entries.iter().filter(|e|matches!(e.kind,havoc_core::project::EntryKind::File)&&clean(&e.path)).filter_map(|e|havoc_core::runtime::Profile::from_entry(&e.path).map(|profile|json!({"path":e.path,"profile":profile}))).take(65).collect();
- json!({"projectId":id,"untrustedName":clean(&r.name).then_some(r.name),"entries":&entries[..entries.len().min(64)],"incomplete":!r.complete||entries.len()>64,"verifiedSelection":dependencies,"recoveryRequired":recovery,"engineChecked":engine})
- }).await.map_err(|_|InternalError)
+            tauri::async_runtime::spawn_blocking(move || {
+                let r = root.inspect();
+                let mut entries = Vec::new();
+                let mut incomplete = !r.complete;
+                for e in r
+                    .entries
+                    .iter()
+                    .filter(|e| matches!(e.kind, havoc_core::project::EntryKind::File))
+                {
+                    if let Some(profile) = havoc_core::runtime::Profile::from_entry(&e.path) {
+                        if entries.len() == 64 || !clean(&e.path) {
+                            incomplete = true;
+                            continue;
+                        }
+                        entries.push(File {
+                            path: e.path.clone(),
+                            profile: convert(profile)?,
+                        })
+                    }
+                }
+                Ok(Data::Project(ProjectData {
+                    project_id: id,
+                    untrusted_name: clean(&r.name).then_some(r.name),
+                    entries,
+                    incomplete,
+                    verified_selection: dependencies,
+                    recovery_required: recovery,
+                    engine_checked: engine,
+                }))
+            })
+            .await
+            .map_err(|_| InternalError)?
         }
         Operation::Discover(d) => {
             let scope = serde_json::from_value(json!(d.scope)).map_err(|_| InvalidInput)?;
@@ -530,11 +617,44 @@ async fn dispatch(app: &AppHandle, peer: &Arc<Peer>, op: Operation) -> Result<Va
                 .await
                 .map_err(|_| InvalidInput)?
                 .ok_or(SessionRevoked)?;
-            let candidates:Vec<_>=r.discovery.candidates.iter().filter(|c|clean(&c.path)).take(64).map(|c|json!({"id":c.id,"language":c.language,"operator":c.operator,"path":c.path,"range":c.range,"location":c.location,"selectable":r.selectable_ids.contains(&c.id)})).collect();
-            let profiles:Vec<_>=r.profiles.iter().map(|p|json!({"runner":p.runner,"state":p.state,"reason":p.reason,"extensions":p.extensions})).collect();
-            Ok(
-                json!({"profiles":profiles,"candidates":candidates,"incomplete":r.discovery.source.incomplete||r.discovery.source.rejected||r.discovery.truncated||candidates.len()!=r.discovery.candidates.len()}),
-            )
+            let candidates = r
+                .discovery
+                .candidates
+                .iter()
+                .filter(|c| clean(&c.path))
+                .take(64)
+                .map(|c| {
+                    Ok(Candidate {
+                        id: c.id.clone(),
+                        language: convert(c.language)?,
+                        operator: convert(c.operator)?,
+                        path: c.path.clone(),
+                        range: convert(&c.range)?,
+                        location: convert(c.location)?,
+                        selectable: r.selectable_ids.contains(&c.id),
+                    })
+                })
+                .collect::<Result<Vec<_>, Failure>>()?;
+            let profiles = r
+                .profiles
+                .iter()
+                .map(|p| {
+                    Ok(Support {
+                        runner: p.runner.into(),
+                        state: convert(p.state)?,
+                        reason: p.reason.into(),
+                        extensions: p.extensions.into(),
+                    })
+                })
+                .collect::<Result<Vec<_>, Failure>>()?;
+            Ok(Data::Discover(DiscoveryData {
+                profiles,
+                incomplete: r.discovery.source.incomplete
+                    || r.discovery.source.rejected
+                    || r.discovery.truncated
+                    || candidates.len() != r.discovery.candidates.len(),
+                candidates,
+            }))
         }
         op => {
             let registry = state
@@ -544,39 +664,92 @@ async fn dispatch(app: &AppHandle, peer: &Arc<Peer>, op: Operation) -> Result<Va
                 .registry
                 .clone()
                 .ok_or(IsolationUnavailable)?;
-            tauri::async_runtime::spawn_blocking(move||{
- let (raw,reference,report)=match op{
- Operation::History(h)=>{
- let filter: havoc_core::experiment::history::HistoryFilter=serde_json::from_value(json!({"family":h.family})).map_err(|_|InvalidInput)?;
- let rows=registry.filtered_experiment_history(h.offset,filter.for_project(id.clone())).map_err(|_|InternalError)?;
- if rows.iter().any(|e|e.project_id.as_ref()!=Some(&id)){return Err(InternalError)}
- let limit=usize::from(h.limit);
- return Ok(json!({"rows":rows.iter().take(limit).map(summary).collect::<Vec<_>>(),"hasMore":rows.len()>limit}))
- }
- Operation::Experiment(v)=>(v.experiment_id,None,false),
- Operation::Report(v)=>(v.experiment_id,None,true),
- Operation::Evidence(v)=>(v.experiment_id,Some(v.reference),false),
- _=>return Err(InvalidInput)
- };
- let key=serde_json::from_value(json!(raw)).map_err(|_|InvalidInput)?;
- if !report&&reference.is_none(){
- let e=registry.experiment_detail(key).map_err(|_|NotFound)?.filter(|e|e.project_id.as_ref()==Some(&id)).ok_or(NotFound)?;
- return Ok(summary(&e))
- }
- let detail=registry.project_evidence(key,&id).map_err(|_|NotFound)?.ok_or(NotFound)?;
- if let Some(reference)=reference{
- let e:FindingEvidence=serde_json::from_value(json!(reference)).map_err(|_|InvalidInput)?;
- return e.resolve(&detail).map(projection).ok_or(NotFound)
- }
- let r=InvestigationReport::derive(&detail);
- let findings:Vec<_>=r.findings.iter().map(|f|json!({"id":f.id,"rule":f.rule,"category":f.category,"severity":f.severity,"confidence":f.confidence,"completeness":f.completeness,"interpretation":f.interpretation,"evidence":f.evidence,"limitation":f.limitation,"guidance":f.guidance,"location":f.location.as_ref().filter(|l|clean(&l.path))})).collect();
- Ok(json!({"experimentId":r.experiment_id,"ruleSetVersion":r.rule_set_version,"conclusion":r.recorded_conclusion,"outcome":r.execution_outcome,"completeness":r.completeness,"cleanup":r.cleanup,"unresolvedResources":r.unresolved_resources,"mutationScore":r.mutation_score,"findings":findings,"omitted":r.omitted,"limitations":r.limitations}))
- }).await.map_err(|_|InternalError)?
+            tauri::async_runtime::spawn_blocking(move || {
+                let (raw, reference, report) = match op {
+                    Operation::History(h) => {
+                        let filter: havoc_core::experiment::history::HistoryFilter =
+                            serde_json::from_value(json!({"family":h.family}))
+                                .map_err(|_| InvalidInput)?;
+                        let rows = registry
+                            .filtered_experiment_history(h.offset, filter.for_project(id.clone()))
+                            .map_err(|_| InternalError)?;
+                        if rows.iter().any(|e| e.project_id.as_ref() != Some(&id)) {
+                            return Err(InternalError);
+                        }
+                        let limit = usize::from(h.limit);
+                        return Ok(Data::History(Page {
+                            rows: rows
+                                .iter()
+                                .take(limit)
+                                .map(summary)
+                                .collect::<Result<_, _>>()?,
+                            has_more: rows.len() > limit,
+                        }));
+                    }
+                    Operation::Experiment(v) => (v.experiment_id, None, false),
+                    Operation::Report(v) => (v.experiment_id, None, true),
+                    Operation::Evidence(v) => (v.experiment_id, Some(v.reference), false),
+                    _ => return Err(InvalidInput),
+                };
+                let key = serde_json::from_value(json!(raw)).map_err(|_| InvalidInput)?;
+                if !report && reference.is_none() {
+                    let e = registry
+                        .experiment_detail(key)
+                        .map_err(|_| NotFound)?
+                        .filter(|e| e.project_id.as_ref() == Some(&id))
+                        .ok_or(NotFound)?;
+                    return summary(&e).map(Data::Recorded);
+                }
+                let detail = registry
+                    .project_evidence(key, &id)
+                    .map_err(|_| NotFound)?
+                    .ok_or(NotFound)?;
+                if let Some(reference) = reference {
+                    let e: FindingEvidence =
+                        serde_json::from_value(json!(reference)).map_err(|_| InvalidInput)?;
+                    return projection(e.resolve(&detail).ok_or(NotFound)?);
+                }
+                let r = InvestigationReport::derive(&detail);
+                let findings = r
+                    .findings
+                    .into_iter()
+                    .map(|f| {
+                        Ok(Finding {
+                            id: f.id,
+                            rule: convert(f.rule)?,
+                            category: convert(f.category)?,
+                            severity: convert(f.severity)?,
+                            confidence: convert(f.confidence)?,
+                            completeness: convert(f.completeness)?,
+                            interpretation: f.interpretation.into(),
+                            evidence: convert(f.evidence)?,
+                            limitation: f.limitation.into(),
+                            guidance: convert(f.guidance)?,
+                            location: convert(f.location.filter(|l| clean(&l.path)))?,
+                        })
+                    })
+                    .collect::<Result<Vec<_>, Failure>>()?;
+                Ok(Data::Report(Investigation {
+                    experiment_id: r.experiment_id.to_string(),
+                    rule_set_version: r.rule_set_version,
+                    conclusion: convert(r.recorded_conclusion)?,
+                    outcome: convert(r.execution_outcome)?,
+                    completeness: convert(r.completeness)?,
+                    cleanup: convert(r.cleanup)?,
+                    unresolved_resources: r.unresolved_resources,
+                    mutation_score: convert(r.mutation_score)?,
+                    findings,
+                    omitted: r.omitted,
+                    limitations: r.limitations.into_iter().map(String::from).collect(),
+                }))
+            })
+            .await
+            .map_err(|_| InternalError)?
         }
     }
 }
 
-fn current(lab: &super::Lab, peer: &Arc<Peer>, key: super::ResourceId) -> Result<Value, Failure> {
+fn current(lab: &super::Lab, peer: &Arc<Peer>, key: super::ResourceId) -> Result<Live, Failure> {
     let runtime = lab.runtime.prepared.is_some()
         || lab.runtime.preparing == Some(key)
         || lab
@@ -617,11 +790,16 @@ fn current(lab: &super::Lab, peer: &Arc<Peer>, key: super::ResourceId) -> Result
         _ if review => "awaitingAuthorization",
         _ => "awaitingReview",
     };
-    Ok(
-        json!({"planId":key,"family":if runtime{"runtime"}else{"mutation"},"state":phase,"authorization":auth,"reviewRequested":review&&lab.active.is_none(),"lifecycle":recorded,
- "runtimeProgress":lab.runtime.progress.as_ref().map(|p|*p.borrow()),
- "mutationProgress":lab.mutations.progress.as_ref().map(|p|*p.borrow())}),
-    )
+    Ok(Live {
+        plan_id: key.to_string(),
+        family: if runtime { "runtime" } else { "mutation" }.into(),
+        state: phase.into(),
+        authorization: convert(auth)?,
+        review_requested: review && lab.active.is_none(),
+        lifecycle: convert(recorded)?,
+        runtime_progress: convert(lab.runtime.progress.as_ref().map(|p| *p.borrow()))?,
+        mutation_progress: convert(lab.mutations.progress.as_ref().map(|p| *p.borrow()))?,
+    })
 }
 
 #[test]

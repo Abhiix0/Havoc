@@ -155,7 +155,7 @@ impl Response {
                     && code.len() == 6
                     && code.bytes().all(|b| b.is_ascii_digit())
             }
-            Ok(Reply::Data { data }) => match (op, data) {
+            Ok(Reply::Data { data }) => match (op, data.as_ref()) {
                 (O::Status {}, D::Status(c)) => c.paired,
                 (O::Project(_), D::Project(p)) => p.entries.len() <= 64,
                 (O::Discover(_), D::Discover(d)) => d.candidates.len() <= 64,
