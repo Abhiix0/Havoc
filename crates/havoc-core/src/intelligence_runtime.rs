@@ -365,6 +365,98 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
+    fn malformed_body_failure_requires_the_recorded_request_and_activation() {
+        use crate::{
+            experiment::{PlanRef, coordinator::Coordinator},
+            registry::Registry,
+            runtime_results::FaultObservation,
+        };
+        let store = tempfile::tempdir().unwrap();
+        let registry = Registry::open(store.path()).unwrap();
+        let fault = Fault::MalformedBody;
+        let prepared = Coordinator::prepare_runtime(&registry, Fixture::Fragile, fault).unwrap();
+        let identity = PlanRef::RuntimeFault(prepared.plan()).identity().unwrap();
+        registry
+            .begin_experiment(&identity, &prepared.resource_ids())
+            .unwrap();
+        for stage in [0, 1] {
+            let mut timeline = Timeline {
+                requests: (1..=crate::runtime::REQUESTS)
+                    .map(|index| RequestObservation {
+                        index,
+                        attempt: 1,
+                        status: Some(200),
+                        kind: RequestKind::Ok,
+                        duration_ms: 1,
+                    })
+                    .collect(),
+                application: vec![Availability::Available; usize::from(crate::runtime::REQUESTS)],
+                faults: Vec::new(),
+                restorations: Vec::new(),
+            };
+            if stage == 1 {
+                timeline.requests[1].kind = RequestKind::Invalid;
+                timeline.application[1] = Availability::Failed;
+                timeline.faults = (1..=crate::runtime::REQUESTS)
+                    .map(|request| FaultObservation {
+                        request,
+                        state: if request == 2 {
+                            Activation::Activated
+                        } else {
+                            Activation::Skipped
+                        },
+                        lifecycle: None,
+                    })
+                    .collect();
+            }
+            let observation = Stage {
+                http: None,
+                metrics: Some(timeline_metrics(&timeline)),
+                timeline: Some(timeline),
+                verdict: if stage == 1 {
+                    Verdict::Failed
+                } else {
+                    Verdict::Resilient
+                },
+                cleanup_verified: Some(true),
+            };
+            registry
+                .record_stage(
+                    identity.id(),
+                    stage,
+                    &StageEvidence::runtime((stage == 1).then(|| fault.schedule()), observation),
+                )
+                .unwrap();
+        }
+        let mut detail = registry
+            .experiment_evidence(identity.id())
+            .unwrap()
+            .unwrap();
+        assert!(
+            signals(&detail)
+                .iter()
+                .any(|s| s.rule == Rule::RuntimeFailed)
+        );
+        // Damage only the in-memory copy. The original registry evidence remains immutable.
+        let StageEvidence::RuntimeFault { observation, .. } = &mut detail.observations[1].evidence
+        else {
+            panic!()
+        };
+        observation.timeline.as_mut().unwrap().faults.clear();
+        assert!(
+            signals(&detail)
+                .iter()
+                .all(|s| s.rule != Rule::RuntimeFailed)
+        );
+        assert!(
+            signals(&detail)
+                .iter()
+                .any(|s| s.rule == Rule::FaultUnverified)
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
     fn a_scheduled_but_unapplied_fault_cannot_support_a_behaviour_finding() {
         use crate::{
             experiment::{PlanRef, coordinator::Coordinator},
