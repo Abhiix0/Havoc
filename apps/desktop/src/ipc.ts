@@ -300,7 +300,28 @@ export function dependencyAction(action: DependencyAction, projectId: string, id
   return invoke<void>(action,{request: action === "prepare_dependencies" ? {projectId,profile} : {projectId,id}});
 }
 
-export async function checkEnvironment() {
+type ImageChecks = { python: boolean; node: boolean };
+let pendingEnvironment: Promise<ImageChecks> | undefined;
+
+export function checkEnvironment(): Promise<ImageChecks> {
+  pendingEnvironment ??= readEnvironment().finally(() => { pendingEnvironment = undefined; });
+  return pendingEnvironment;
+}
+
+const diagnosticReasons = new Map([
+  ["Install or repair Docker Desktop at its standard Windows location.", "Cannot verify the standard Docker Desktop executable. Check its installation and access."],
+  ["Start Docker Desktop with the Linux engine selected.", "Cannot reach Docker Desktop. Check Linux engine mode and local access."],
+  ["The Linux engine must support built-in seccomp and cgroup v2 CPU, memory and PID limits.", "Unsupported engine. Check Linux x64, seccomp and cgroup v2 resource controls."],
+  ["Another isolation operation is in progress.", "An isolation operation is busy. Retry when it finishes."],
+  ["Registry unavailable", "The local registry is unavailable. Inspect Recovery."],
+]);
+
+export function diagnosticReason(cause: unknown) {
+  return (typeof cause === "string" && diagnosticReasons.get(cause)) ||
+    "Cannot verify Docker. Check Docker Desktop Linux mode and retry when idle.";
+}
+
+async function readEnvironment() {
   const result = await invoke<unknown>("check_environment", { request: {} });
   if (!Array.isArray(result) || result.length !== 2 ||
       typeof result[0] !== "boolean" || typeof result[1] !== "boolean")

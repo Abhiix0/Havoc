@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { beforeEach, expect, test, vi } from "vitest";
-import { checkEnvironment, cancelLabRun, getLabRun, listLabFixtures, startLabFixture } from "./ipc";
+import { checkEnvironment, diagnosticReason, cancelLabRun, getLabRun, listLabFixtures, startLabFixture } from "./ipc";
 import type { LabSnapshot } from "./executionContract";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -63,4 +63,13 @@ test("fresh diagnostics preserve independent image states and reject missing che
   expect(bridge).toHaveBeenCalledWith("check_environment", {request:{}});
   bridge.mockResolvedValueOnce([true]);
   await expect(checkEnvironment()).rejects.toThrow();
+});
+
+test("concurrent diagnostics share a single request and expose only safe guidance", async () => {
+  bridge.mockResolvedValueOnce([true, false]);
+  const first = checkEnvironment();
+  expect(checkEnvironment()).toBe(first);
+  expect(await first).toEqual({python:true, node:false});
+  expect(diagnosticReason("Registry unavailable")).toContain("Recovery");
+  expect(diagnosticReason("private path")).not.toContain("private path");
 });

@@ -1,6 +1,6 @@
 import {AgentSettings,type useAgent} from "./AgentSettings";
 import { useEffect, useState, type ReactNode } from "react";
-import { checkEnvironment, type AppInfo } from "./ipc";
+import { checkEnvironment, diagnosticReason, type AppInfo } from "./ipc";
 import { Brand, Choices, Facts, Panel } from "./Ghost";
 import { defaults, type Preferences } from "./workspace";
 import { recentProjects, rememberProject } from "./Overview";
@@ -199,7 +199,7 @@ export function Settings({
 function Diagnostics({disabled, check}: {disabled:boolean; check:()=>void}) {
   const [busy, wait] = useState(false);
   const [images, show] = useState<Awaited<ReturnType<typeof checkEnvironment>>>();
-  const [error, fail] = useState(false);
+  const [error, fail] = useState("");
   useEffect(() => {
     if (!images) return;
     const timer = window.setTimeout(() => show(undefined), 30000);
@@ -208,15 +208,15 @@ function Diagnostics({disabled, check}: {disabled:boolean; check:()=>void}) {
   async function probe() {
     wait(true);
     show(undefined);
-    fail(false);
+    fail("");
     try { show(await checkEnvironment()); check(); }
-    catch { fail(true); }
+    catch (cause) { fail(diagnosticReason(cause)); }
     finally { wait(false); }
   }
   const image = (verified:boolean) => verified ? "Verified" : "Could not verify. Check the local pinned image.";
   return <>
     <button disabled={disabled || busy} onClick={probe}>{busy ? "Checking…" : "Check again"}</button>
-    {error && <p role="alert">Cannot verify Docker. Check Docker Desktop Linux mode and retry when idle.</p>}
+    {error && <p role="alert">{error}</p>}
     {!images && !busy && !error && <p>Fresh checks unavailable. Check again to verify the engine and pinned images.</p>}
     {images && <Facts values={{"Linux engine at last check":"Verified", "Pinned Python":image(images.python), "Pinned Node":image(images.node)}}/>}
     <small>Checks do not clear recovery. Use Recovery to recheck admission and reconcile owned resources.</small>
