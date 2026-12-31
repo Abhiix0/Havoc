@@ -317,17 +317,17 @@ export function MutationLab({
           <code>{result.id}</code>
           {dock.results?.(result.id, again)}
           <div className="stack" aria-label="Mutation experiment results">
-            <h3>Baseline</h3>
+            <h3>Original code check</h3>
             <Result observation={result.baseline} />
             {result.stop && (
               <p>Batch stopped: {result.stop.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)}.</p>
             )}
-            <h3>Mutation score</h3>
+            <h3>Mutation detection rate</h3><small>Measures detection of selected changes, not line or branch coverage.</small>
             <p>
-              {result.score.percent === null ? "Unavailable" : `${result.score.percent.toFixed(1)}%`} (
-              {result.score.counts.killed} killed / {result.score.denominator} conclusive)
+              {!result.score.denominator || result.score.percent === null ? "Unavailable" : `${result.score.percent.toFixed(1)}%`} (
+              {result.score.counts.killed} detected / {result.score.denominator} conclusive)
             </p>
-            <p>{result.score.counts.survived} survived</p>
+            <p>{result.score.counts.survived} missed</p>
             <p>
               Excluded: {result.score.counts.invalid} invalid, {result.score.counts.timedOut} timed out,{" "}
               {result.score.counts.cancelled} cancelled, {result.score.counts.inconclusive} inconclusive,{" "}

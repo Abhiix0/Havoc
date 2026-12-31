@@ -41,6 +41,7 @@ import type { ApplicationConfig } from "./runtimeContract";
 export function RuntimeLab({ dock = {},projectId,projectName,dependencies }: { dock?: Dock;projectId?:string;projectName?:string;dependencies?:()=>void }) {
   const [selection,select]=useState<string>();
   const [configuration,set]=useState<ApplicationConfig>();
+  const [confirmed, confirmConfig] = useState<ApplicationConfig>();
   const imported=!!projectId && projectId===selection;
   const config=imported && configuration?.projectId===projectId?configuration:undefined;
   const check=useCompatibility(imported?projectId:undefined,config);
@@ -77,13 +78,17 @@ export function RuntimeLab({ dock = {},projectId,projectName,dependencies }: { d
       {message}
       {!plan && !result && (
         <>
-          <h2>Configure · Runtime Chaos</h2>
+          <h2>Configure · Application resilience</h2>
           <label>Target mode <select disabled={locked} value={imported?"application":"fixture"}
             onChange={e=>{select(e.target.value==="application"?projectId:undefined);set(undefined);}}>
             <option value="fixture">Diagnostic fixture</option>
             <option value="application" disabled={!projectId}>Imported application {projectName}</option>
           </select></label>
-          {imported?<fieldset disabled={locked}><ApplicationFields projectId={projectId} config={config} set={set} check={check} dependencies={dependencies}/></fieldset>:<>
+          {imported?<fieldset disabled={locked}><ApplicationFields projectId={projectId} config={config} set={set} check={check} dependencies={dependencies}/>
+            {config && <label><input type="checkbox" checked={confirmed === config}
+              onChange={e => confirmConfig(e.target.checked ? config : undefined)}/>
+              The defaults are unverified examples. I checked the port, dependency variable, probes and expected response against this application.
+            </label>}</fieldset>:<>
           <p>
             <label htmlFor="runtime-fixture">Application </label>
             <select
@@ -129,7 +134,7 @@ export function RuntimeLab({ dock = {},projectId,projectName,dependencies }: { d
           )}
           <button
             className="primary"
-            disabled={!canPrepare || !options || (imported && (!config || check.status?.state!=="ready" || !!check.error))}
+            disabled={!canPrepare || !options || (imported && (!config || confirmed !== config || check.status?.state!=="ready" || !!check.error))}
             onClick={() => void action("Preparing", () => imported && config ? prepareApplication(config,fault):prepareRuntime(fixture, fault))}
           >
             Prepare runtime plan

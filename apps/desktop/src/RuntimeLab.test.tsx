@@ -103,6 +103,9 @@ test("requires a current application check and explicit approval", async()=>{
   ready=true;
   await user.click(screen.getByText("Recheck prerequisites"));
   await screen.findByText("Ready for review");
+  expect(prepare).toHaveProperty("disabled",true);
+  await user.click(screen.getByLabelText(/defaults are unverified/));
+
   await user.click(prepare);
   expect(await screen.findByText("Start runtime experiment")).toHaveProperty("disabled",true);
   await user.click(screen.getByText("Request runtime approval"));
