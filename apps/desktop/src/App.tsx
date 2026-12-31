@@ -163,7 +163,10 @@ export function App() {
   }
   function close(id: string) {
     setTabs((old) => old.filter((t) => tabId(t) !== id));
-    if (active === id) activate("");
+    if (active === id) {
+      activate("");
+      requestAnimationFrame(() => document.getElementById("workspace")?.focus());
+    }
   }
   function reveal(name: Bottom) {
     hideOutput(false);
@@ -552,6 +555,12 @@ export function App() {
             </div>
           )}
           <main id="workspace" tabIndex={-1}>
+            {agent.status?.review && screen !== "Experiments" && (
+              <div className="row" role="status">
+                Agent review requested <code>{agent.status.operation}</code>
+                <button onClick={() => configure(agent.status?.family === "runtime" ? "Runtime Chaos" : "Source Mutation")}>Open review</button>
+              </div>
+            )}
             {welcome && (
               <Welcome
                 opener={opener}
