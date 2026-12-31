@@ -61,3 +61,17 @@ test("rejects malformed history responses", async () => {
   expect(await screen.findByRole("alert")).toBeTruthy();
   expect(screen.queryByRole("button", { name: /Runtime fault/ })).toBeNull();
 });
+
+test("rejects unrelated project rows and keeps recovery inspection available", async () => {
+  bridge.mockImplementation(async command => command === "experiment_history"
+    ? [{...entry, projectId:"b".repeat(64)}]
+    : {blocked:true, blockers:[], issue:null});
+  const recover = vi.fn();
+  const user = userEvent.setup();
+  render(<ExperimentHistory projectId={"a".repeat(64)} locked recover={recover}/>);
+  await user.click(screen.getByText("Load history"));
+  expect(await screen.findByRole("alert")).toBeTruthy();
+  expect(screen.queryByText(/01234567/)).toBeNull();
+  await user.click(screen.getByText("Inspect Recovery"));
+  expect(recover).toHaveBeenCalledOnce();
+});

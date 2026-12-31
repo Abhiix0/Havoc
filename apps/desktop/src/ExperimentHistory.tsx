@@ -121,6 +121,10 @@ export function ExperimentHistory(props: Props) {
       .then(
         (entries) => {
           if (live) {
+            if (scope === "Current project" && entries.some(row => !projectId || row.projectId !== projectId)) {
+              fail(true);
+              return;
+            }
             set(entries);
           }
         },
@@ -188,7 +192,7 @@ export function ExperimentHistory(props: Props) {
         <div className="row recovery">
           Recovery required
           <button
-            disabled={props.locked}
+            disabled={!props.recover && props.locked}
             onClick={() =>
               props.recover
                 ? props.recover()
@@ -206,7 +210,7 @@ export function ExperimentHistory(props: Props) {
         Page {offset / 20 + 1} · {visible.length} matching records {rows.length > 20 && "· More available"}
       </small>
       {busy && <progress aria-label="Loading history" />}
-      {!busy && !error && !visible.length && <Empty>No investigations match these filters.</Empty>}
+      {!busy && !error && !visible.length && <Empty>{query || family || workload || clean ? "No investigations match these filters." : "No investigations recorded in this scope."}</Empty>}
       {!!visible.length && (
         <table className="history">
           <thead>
@@ -231,8 +235,11 @@ export function ExperimentHistory(props: Props) {
                       fail(false);
                       const token = ++detailRequest.current;
                       void experimentDetail(e.plan.id)
-                        .then(value => { if (token === detailRequest.current) select(value); },
-                              () => { if (token === detailRequest.current) fail(true); })
+                        .then(value => {
+                          if (token !== detailRequest.current) return;
+                          if ((value.projectId ?? null) !== (e.projectId ?? null)) fail(true);
+                          else select(value);
+                        }, () => { if (token === detailRequest.current) fail(true); })
                         .finally(() => { if (token === detailRequest.current) wait(false); });
                     }}
                   >
