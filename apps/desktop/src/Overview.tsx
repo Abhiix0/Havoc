@@ -5,7 +5,7 @@ import { experimentHistory, investigationReport } from "./ipc";
 import type { InvestigationReport } from "./intelligenceContract";
 import type { Screen } from "./workspace";
 
-type Recent = { id: string; root: string };
+type Recent = { id: string; root: string; lastOpened?: number };
 const key = "havoc.recent.1";
 export function recentProjects(): Recent[] {
   try {
@@ -16,7 +16,8 @@ export function recentProjects(): Recent[] {
             (item) =>
               item &&
               typeof item.root === "string" &&
-              item.root.length <= 32768 &&
+              item.root.trim().length > 0 && item.root.length <= 32768 &&
+              (item.lastOpened === undefined || (Number.isSafeInteger(item.lastOpened) && item.lastOpened > 0 && item.lastOpened <= 8640000000000000)) &&
               typeof item.id === "string" &&
               /^[a-f0-9]{64}$/.test(item.id),
           )
@@ -34,7 +35,7 @@ export function rememberProject(project?: ProjectReport) {
         key,
         JSON.stringify(
           [
-            { id: project.projectId, root: project.root },
+            { id: project.projectId, root: project.root, lastOpened: Date.now() },
             ...recentProjects().filter((p) => p.id !== project.projectId),
           ].slice(0, 5),
         ),
@@ -59,18 +60,35 @@ export function Welcome({
   disabled: boolean;
   remember: boolean;
 }) {
+  const [examples, toggle] = useState(false);
+  const [error, warn] = useState("");
+  const [, refresh] = useState(0);
+  function remove(id: string) {
+    try {
+      localStorage.setItem(key, JSON.stringify(recentProjects().filter(item => item.id !== id)));
+      refresh(n => n + 1);
+    } catch { warn("Could not update recent projects. Check local storage access."); }
+  }
   const recent = remember ? recentProjects() : [];
   return (
     <div className="welcome stack">
       <h1 aria-label="Welcome to HAVOC">
-        <Brand />
+        Welcome to <Brand />
       </h1>
-      <p className="tagline">The IDE for breaking software.</p>
+      <p className="tagline">Break things. Understand failures. Build better software.</p>
+      <p>Inspect a project, safely simulate failures and learn what your tests miss. Explore without Docker.</p>
       <div className="row">
         {opener}
-        <button onClick={fixtures}>Explore Diagnostic Fixtures</button>
+        <button aria-expanded={examples} onClick={() => toggle(!examples)}>Try an example</button>
       </div>
+      {examples && <Panel title="Try a controlled experiment">
+        <p>Test coverage ? copy fixtures/unittest-project outside the repository. Open the copy, then discover and select both changes in Analysis.</p>
+        <p>Application resilience ? choose a diagnostic fixture and simulate HTTP 503. Review the plan before authorizing and starting.</p>
+        <button disabled={disabled} onClick={fixtures}>Open runtime configuration</button>
+      </Panel>}
+      {error && <p role="alert">{error}</p>}
       <div className="welcomeGrid">
+        {!!recent.length && <>
         <section className="stack">
           <h2>Recent projects</h2>
           {!recent.length && (
@@ -79,17 +97,16 @@ export function Welcome({
             </p>
           )}
           {recent.map((item) => (
-            <button className="quiet recent" disabled={disabled} key={item.id} onClick={() => reopen(item.id)}>
+            <div key={item.id} className="row">
+            <button title={item.root} className="quiet recent" disabled={disabled} onClick={() => reopen(item.id)}>
               {item.root.split(/[\\/]/).at(-1)}
-              <small>{item.root}</small>
+              <small><span>{item.root.slice(-50)}</span> {item.lastOpened && new Date(item.lastOpened).toLocaleDateString()}</small>
             </button>
+            <button onClick={() => remove(item.id)}>Remove</button></div>
           ))}
           {!!recent.length && <small>Confirm the same folder in the native picker to reopen it.</small>}
-        </section>
-        <section className="stack">
-          <h2>Environment</h2>
-          {environment}
-        </section>
+        </section></>}
+        <details><summary>Execution environment</summary>{environment}</details>
       </div>
     </div>
   );

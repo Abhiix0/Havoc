@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, test, vi } from "vitest";
 import { fireEvent, render } from "@testing-library/react";
-import { Splitter } from "./Ghost";
+import { Splitter, displayTerm } from "./Ghost";
 
 test("inspector resizing is directional and bounded", () => {
   const change = vi.fn();
@@ -12,4 +12,25 @@ test("inspector resizing is directional and bounded", () => {
   fireEvent.keyDown(handle, { key: "ArrowLeft" });
   fireEvent.keyDown(handle, { key: "Home" });
   expect(change.mock.calls).toEqual([[480], [260]]);
+});
+
+test("presentation keeps unknown outcomes distinct", () => {
+  expect(displayTerm("killed")).toBe("Detected by tests");
+  expect(displayTerm("inconclusive")).toBe("Not enough evidence");
+  expect(displayTerm("completed")).toBe("completed");
+});
+
+import { recentProjects, Welcome } from "./Overview";
+
+test("legacy recents require native confirmation and can be forgotten", () => {
+  const id = "a".repeat(64);
+  localStorage.setItem("havoc.recent.1", JSON.stringify([{id, root:"sample"}, {id, root:5}]));
+  expect(recentProjects()).toHaveLength(1);
+  const reopen = vi.fn();
+  const view = render(<Welcome opener={null} environment={null} fixtures={vi.fn()} disabled={false} remember reopen={reopen}/>);
+  fireEvent.click(view.getByTitle("sample"));
+  expect(reopen).toHaveBeenCalledWith(id);
+  fireEvent.click(view.getByText("Remove"));
+  expect(recentProjects()).toEqual([]);
+  view.unmount();
 });
