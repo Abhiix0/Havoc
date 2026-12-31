@@ -343,9 +343,9 @@ export function App() {
     : environmentState === "stale" ? "Docker status stale"
       : environmentState === "unavailable" ? "Docker status unavailable"
         : isolation?.engine
-    ? "Docker " + isolation.engine.version
+    ? "Last verified Docker " + isolation.engine.version
     : isolation
-      ? "Docker unavailable"
+      ? "Docker admission unavailable"
       : "Docker unknown";
   const problems = (
     <>
@@ -594,7 +594,7 @@ export function App() {
                     recovery?.blocked
                       ? "Recovery required."
                       : isolation && !isolation.engine
-                        ? "Docker unavailable."
+                        ? "Execution prerequisites unverified."
                         : undefined
                   }
                 />
@@ -645,7 +645,7 @@ export function App() {
                 </div>
                 {isolation && !isolation.engine && (
                   <p className="attention">
-                    Docker unavailable. Open Recovery to check the engine before preparing.
+                    Execution prerequisites unverified. Check Environment, then open Recovery to recheck admission.
                   </p>
                 )}
                 <div hidden={mode !== "Source Mutation"}>

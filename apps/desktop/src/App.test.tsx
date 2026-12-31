@@ -161,7 +161,7 @@ test("StrictMode discards obsolete diagnostics and failed refresh marks verified
   await act(async () => requests[1](verified));
   await act(async () => requests[0]({ ...verified, engine: null }));
   const status = within(document.querySelector("footer")!);
-  expect(status.getByText("Docker current-engine")).toBeTruthy();
+  expect(status.getByText("Last verified Docker current-engine")).toBeTruthy();
   fireEvent.click(status.getByText("Recovery clear"));
   fireEvent.click(screen.getByText("Recheck Docker and recover owned resources"));
   await status.findByText("Recovery status stale");
@@ -210,4 +210,17 @@ test.each(["pair","reject","revoke"] as const)("MCP %s uses the displayed connec
  fireEvent.click(screen.getByRole("button",{name:action.charAt(0).toUpperCase()+action.slice(1)}));
  expect(bridge).toHaveBeenCalledWith("mcp_"+action,{id});
  expect(bridge.mock.calls.some(([name])=>/^(start|authorize)_/.test(name))).toBe(false);
+});
+
+test("Check again independently verifies images without requesting recovery", async () => {
+  const original = bridge.getMockImplementation()!;
+  bridge.mockImplementation(async (cmd,args) => cmd === "check_environment" ? [true,false] : original(cmd,args));
+  render(<App/>);
+  await screen.findByText("Connected to Rust");
+  fireEvent.click(screen.getByLabelText("Settings"));
+  fireEvent.click(screen.getByRole("button", {name:"Environment"}));
+  fireEvent.click(screen.getByText("Check again"));
+  expect(await screen.findByText(/Could not verify. Check the local pinned image/)).toBeTruthy();
+  expect(bridge.mock.calls.filter(([cmd]) => cmd === "check_environment")).toHaveLength(1);
+  expect(bridge.mock.calls.some(([cmd]) => cmd === "recover_isolation")).toBe(false);
 });
