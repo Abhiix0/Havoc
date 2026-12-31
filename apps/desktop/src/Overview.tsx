@@ -134,11 +134,11 @@ export function Score({ score }: { score: NonNullable<InvestigationReport["mutat
   return (
     <div>
       <p>
-        Mutation score {score.percent == null ? "unavailable" : score.percent.toFixed(1) + "%"} · {c.killed}{" "}
-        killed / {score.denominator} conclusive · {c.survived} survived
+        Mutation detection rate {!score.denominator || score.percent == null ? "unavailable" : score.percent.toFixed(1) + "%"} · {c.killed}{" "}
+        detected / {score.denominator} conclusive · {c.survived} missed
       </p>
       <small>
-        Excluded · {c.invalid} invalid · {c.timedOut} timed out · {c.cancelled} cancelled · {c.inconclusive}{" "}
+        This measures mutation detection, not line or branch coverage. Excluded · {c.invalid} invalid · {c.timedOut} timed out · {c.cancelled} cancelled · {c.inconclusive}{" "}
         inconclusive · {c.notRun} not run
       </small>
     </div>
@@ -163,6 +163,7 @@ export function Outcomes({ report: r }: { report: InvestigationReport }) {
   );
 }
 export function Overview({
+  coverage, resilience,
   scan,
   project,
   go,
@@ -172,6 +173,8 @@ export function Overview({
 }: {
   project: ProjectReport;
   go: (screen: Screen) => void;
+  coverage: () => void;
+  resilience: () => void;
   scan?: import("./mutationContract").Discovery;
   latest?: string;
   findings: (id: string) => void;
@@ -218,7 +221,12 @@ export function Overview({
         title="Project capabilities"
         actions={<button onClick={() => go("Analysis")}>Open Analysis</button>}
       >
-        <Capabilities project={project} />
+        <p>{project.intelligence.ecosystems.map(e => e.name).join(", ") || "No ecosystem detected"}</p>
+        <div className="row">
+          <button className="primary" onClick={coverage}>Test your test coverage</button>
+          <button onClick={resilience}>Test application resilience</button>
+        </div>
+        <details><summary>Detected runners and runtime restrictions</summary><Capabilities project={project} /></details>
         <p>{scan?.profiles?.find(p => p.runner === (scan.runner ? "node:test" : "unittest"))?.reason ??
           "Choose a scope in Analysis and discover mutations to check runner prerequisites."}</p>
         <p className="muted">

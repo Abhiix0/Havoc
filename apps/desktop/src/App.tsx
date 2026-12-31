@@ -580,6 +580,8 @@ export function App() {
               screen === "Overview" &&
               (report ? (
                 <Overview scan={scan}
+                  coverage={() => { choose("Mutations"); go("Analysis"); }}
+                  resilience={() => configure("Runtime Chaos")}
                   key={report.projectId ?? report.root}
                   project={report}
                   go={go}
