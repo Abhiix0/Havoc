@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, test, vi } from "vitest";
 import { fireEvent, render } from "@testing-library/react";
-import { Splitter, displayTerm } from "./Ghost";
+import { BrowserPreview, Splitter, displayTerm } from "./Ghost";
 
 test("inspector resizing is directional and bounded", () => {
   const change = vi.fn();
@@ -43,4 +43,14 @@ test("layout preserves explicit run preferences and bounded source sizes", () =>
   localStorage.setItem("havoc.ghost.1", JSON.stringify({font:25,autoOutput:"false"}));
   expect(preferences()).toMatchObject({font:13, autoOutput:true});
   localStorage.removeItem("havoc.ghost.1");
+});
+
+test("browser preview offers no privileged controls or recent paths", () => {
+  localStorage.setItem("havoc.recent.1", JSON.stringify([{id:"b".repeat(64), root:"private"}]));
+  const view = render(<BrowserPreview/>);
+  expect(view.getByText("Open Project")).toHaveProperty("disabled", true);
+  expect(view.container.querySelector("button:enabled")).toBeNull();
+  expect(view.container.textContent).not.toContain("private");
+  view.unmount();
+  localStorage.removeItem("havoc.recent.1");
 });

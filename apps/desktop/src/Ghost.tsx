@@ -9,6 +9,15 @@ export function Brand() {
   );
 }
 
+export function BrowserPreview() {
+  return <main className="welcome stack">
+    <h1>Welcome to <Brand /></h1>
+    <p>Break things. Understand failures. Build better software.</p>
+    <p role="status">Browser preview. Open the Windows desktop app to select a project, inspect evidence or run an experiment.</p>
+    <button disabled>Open Project</button>
+  </main>;
+}
+
 export function Choices<T extends string>({
   items,
   value,
