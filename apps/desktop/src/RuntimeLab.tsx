@@ -27,6 +27,16 @@ export const faultNames: Record<Fault, string> = {
   intermittent: "Deterministic intermittent failure",
 };
 
+const effects: Record<Fault, string> = {
+  latency: "Delay the dependency response for the scheduled request.",
+  unavailableResponse: "Return HTTP 503 instead of the expected response.",
+  interruptedConnection: "Close the connection before the response completes.",
+  malformedBody: "Return an unexpected response body.",
+  dependencyUnavailable: "Make the private dependency unavailable during the scheduled request.",
+  terminateService: "Stop the managed dependency. HAVOC restores it before the next observation.",
+  intermittent: "Return HTTP errors at fixed request positions.",
+};
+
 const recoveryNames = {
   havocRestoration: "Expected responses returned after HAVOC restored the dependency.",
   observedAfterFault: "Expected responses returned after the observed loss.",
@@ -126,6 +136,7 @@ export function RuntimeLab({ dock = {},projectId,projectName,dependencies }: { d
               ))}
             </select>
           </p>
+          <p>{effects[fault]}</p>
           {schedule && (
             <p>
               Proxy requests {schedule.requests.join(", ")} · {schedule.delayMs} ms delay · restoration{" "}
@@ -208,14 +219,14 @@ export function RuntimeLab({ dock = {},projectId,projectName,dependencies }: { d
       )}
       {result && (
         <>
-          <h2>Results · Runtime Chaos</h2>
+          <h2>Results · Application resilience</h2>
           <code>{result.id}</code>
           <p>
             {result.fixture} · {faultNames[result.schedule.fault]}
           </p>
           {dock.results?.(result.id, again)}
-          <Stage heading="Baseline" stage={result.baseline} />
-          <Stage heading="Fault workload" stage={result.fault} />
+          <Stage heading="Original code check" stage={result.baseline} />
+          <Stage heading="Simulated failure" stage={result.fault} />
           <p>{recoveryNames[result.recovery]}</p>
           <p>Cleanup: {result.cleanupVerified ? "Verified" : "Recovery required"}</p>
         </>

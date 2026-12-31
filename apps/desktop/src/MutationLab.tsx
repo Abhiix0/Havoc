@@ -114,7 +114,7 @@ export function MutationLab({
       {!view && <p role="status">Loading mutation fixtures…</p>}
       {!plan && !result && (
         <>
-          <h2>Configure · Source Mutation</h2>
+          <h2>Configure · Test coverage</h2>
           <p>Linux containers · pinned image · no external network or original source mounts.</p>
           {project ? (
             <>
@@ -313,7 +313,7 @@ export function MutationLab({
       )}
       {result && (
         <>
-          <h2>Results · Source Mutation</h2>
+          <h2>Results · Test coverage</h2>
           <code>{result.id}</code>
           {dock.results?.(result.id, again)}
           <div className="stack" aria-label="Mutation experiment results">

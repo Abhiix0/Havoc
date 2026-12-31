@@ -125,6 +125,10 @@ export function App() {
           Inspect Evidence
         </button>
         <button onClick={() => go("History")}>Open History</button>
+        <details>
+          <summary>Improve with AI</summary>
+          <p>Inspect Findings and copy an investigation prompt for the change you want to investigate. Review any test edits in your editor. Rediscover the same changes and request fresh approval before starting again.</p>
+        </details>
         <button onClick={again}>Configure Another Experiment</button>
         {job?.recovery && <button onClick={() => reveal("Recovery")}>Inspect Recovery</button>}
       </div>
@@ -132,6 +136,12 @@ export function App() {
   }
   const [revision, refreshed] = useState(0);
   const agent=useAgent(refreshed);
+  const [notice, notify] = useState("");
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => notify(""), 2800);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
   const dock = {
     results,
     reset,
@@ -212,6 +222,7 @@ export function App() {
     if (state.status === "ready" && state.report === lastReport) return;
     if (state.status === "ready" || state.status === "idle") {
       retain(state.report);
+      notify(state.report ? "Project inspection complete" : "");
       visit({});
       readHistory(undefined);
       readFinding(undefined);
@@ -229,6 +240,7 @@ export function App() {
     }
     if (state.status === "error") {
       retain(null);
+      notify("");
       visit({});
       readHistory(undefined);
       readFinding(undefined);
@@ -444,7 +456,7 @@ export function App() {
           <Brand />
         </button>
         <span className="crumb">{report?.name ?? "Local workspace"}</span>
-        <span className="muted">{status}</span>
+        <span aria-live="polite" className="muted">{status || notice}</span>
         <button
           className="quiet"
           title="Toggle bottom panel (Ctrl+J)"
