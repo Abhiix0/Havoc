@@ -4,8 +4,8 @@
 
 HAVOC is a local Windows desktop IDE for investigating how software responds to controlled failures. Rust enforces execution policy, prepares isolated snapshots, records observations in SQLite and derives findings and reports. The Ghost workspace supports read-only discovery for Python and JavaScript/TypeScript projects without Docker.
 
-- **Source Mutation** discovers syntax-aware edits. Execution supports HAVOC-owned Python, JavaScript and TypeScript fixtures and trusted local Python unittest and Node test projects. Both imported runners can use separately approved offline dependencies.
-- **Runtime Chaos** applies seven bounded faults to HAVOC-owned defensive and fragile applications. For selected local HTTP applications, see [imported runtime acceptance](#imported-runtime-acceptance).
+- **Test coverage** discovers syntax-aware edits. Execution supports HAVOC-owned Python, JavaScript and TypeScript fixtures and trusted local Python unittest and Node test projects. Both imported runners can use separately approved offline dependencies.
+- **Application resilience** applies seven bounded faults to HAVOC-owned defensive and fragile applications. For selected local HTTP applications, see [imported runtime acceptance](#imported-runtime-acceptance).
 - **Findings** and **History** link investigations to recorded evidence. Workload outcomes and cleanup status are independent.
 
 ## Local MCP in Ghost (Windows x64, acceptance pending)
@@ -22,7 +22,7 @@ python.exe -I -B fixtures/compatibility/create_runtime.py
 npm.cmd run tauri --prefix apps/desktop -- dev
 ```
 
-For a debug server use `cargo build --locked -p havoc-mcp` and the debug subdirectory. Open a trusted project with Ghost's picker, for example a disposable copy of `fixtures/unittest-project`. Enable **Settings > MCP Integration** for this launch. Use **Copy configuration** to copy the two-line TOML block into your local [Codex configuration](https://developers.openai.com/codex/mcp/) manually. Replace this example path with the printed executable path.
+For a debug server use `cargo build --locked -p havoc-mcp` and the debug subdirectory. Open a trusted project with Ghost's picker, for example a disposable copy of `fixtures/unittest-project`. Enable **Settings > AI Agent Connections** for this launch. Use **Copy configuration** to copy the two-line TOML block into your local [Codex configuration](https://developers.openai.com/codex/mcp/) manually. Replace this example path with the printed executable path.
 
 ```toml
 [mcp_servers.havoc]
@@ -46,7 +46,17 @@ npm.cmd ci --prefix apps/desktop
 npm.cmd run tauri --prefix apps/desktop -- dev
 ```
 
-On **Welcome**, choose **Open Project** and select `fixtures/unittest-project` in the Windows folder picker. **Overview** shows capabilities and retrieves the latest persisted investigation associated with the project identity. **History** applies project and investigation filters before pagination. In **Analysis**, inspect source, open **Mutations**, choose a project, directory, or file scope, and select eligible candidates before using **Configure Experiment**. Rust verifies the complete execution snapshot independently of the discovery scope. Python discovery uses `test_*.py` at the root or in `tests/`. Node discovery accepts up to 16 root or `tests/` files named `*.test.*` or `*.spec.*` using `node:test`. See the [environment audit](docs/development/ENVIRONMENT.md) for Windows prerequisites.
+For a disposable practice project, run this once from the repository root in PowerShell.
+
+```powershell
+$sample = Join-Path $env:TEMP ("havoc-sample-" + [guid]::NewGuid())
+Copy-Item -LiteralPath fixtures/unittest-project -Destination $sample -Recurse
+Write-Output $sample
+```
+
+On **Welcome**, choose **Open Project** and confirm the printed folder in the Windows picker. Use **Settings > Environment > Check again** to verify the Linux engine and pinned images independently. This check does not reconcile resources. If admission is blocked, inspect **Recovery** and the owned resource records before retrying recovery.
+
+**Overview** shows capabilities and retrieves the latest persisted investigation associated with the project identity. **History** applies project and investigation filters before pagination. In **Analysis**, inspect source, open **Testing Opportunities**, choose a project, directory, or file scope, and select eligible candidates before using **Review experiment**. Rust verifies the complete execution snapshot independently of the discovery scope. Python discovery uses `test_*.py` at the root or in `tests/`. Node discovery accepts up to 16 root or `tests/` files named `*.test.*` or `*.spec.*` using `node:test`. See the [environment audit](docs/development/ENVIRONMENT.md) for Windows prerequisites.
 
 For execution, start Docker Desktop in Linux container mode and make the appropriate pinned image available locally. HAVOC does not pull images or fall back to host execution. Python and runtime fixtures use the Python image. JavaScript and TypeScript fixtures use the Node image.
 
@@ -71,9 +81,9 @@ cargo build --locked -p havoc-desktop --features custom-protocol
 
 In **Experiments**, choose **Prepare Experiment**. Review the snapshot, selected edits or fault schedule, execution sequence and isolation limits. Request native approval, confirm in Windows and then explicitly start the experiment. A changed plan requires fresh approval. Imported snapshot preparation and active execution have separate cancellation controls. If cleanup remains unresolved, inspect **Recovery**, resolve the blocker and choose **Recheck Docker and recover owned resources**.
 
-For a built-in scenario, use **Explore Diagnostic Fixtures**. In **Runtime Chaos**, choose the defensive or fragile application and a fault. Baseline and fault workloads use independent containers and snapshots.
+For a built-in scenario, use **Explore Diagnostic Fixtures**. In **Application resilience**, choose the defensive or fragile application and a fault. Baseline and fault workloads use independent containers and snapshots.
 
-Inspect **Results** for the baseline, workload and cleanup. Mutation scores use killed and surviving mutants as the denominator and show exclusions separately. In **History**, select a record and choose **Open Findings**. Follow evidence references or choose **Open Investigation Report**. Reports use recorded observations. Older records without project identity remain accessible in all-local history.
+Inspect **Results** for the baseline, workload and cleanup. The mutation detection rate counts changes detected by tests out of all detected and missed changes. Exclusions are separate. This is not line or branch coverage. To improve the sample, inspect a missed edit, use **Copy investigation prompt** if helpful, and change only the disposable tests. Rediscover the same edits, review a fresh plan, authorize and explicitly start again. In **History**, select a record and choose **Open Findings**. Follow evidence references or choose **Open Investigation Report**. Reports use recorded observations. Older records without project identity remain accessible in all-local history.
 
 ```powershell
 cargo test --locked -p havoc-core --test runtime -- --ignored --test-threads=1
@@ -122,7 +132,7 @@ npm.cmd run tauri --prefix apps/desktop -- dev
 | npm | server.mjs | tarballs |
 
 1. Open **stdlib** with **Open Project**. Check Overview and recovery status. For a dependency-backed project, first verify the missing dependency message, then use the matching offline setup below and recheck prerequisites.
-2. In **Experiments** open **Runtime Chaos**. Choose **Imported application**, the listed file, port 8080 and `DEPENDENCY_URL`. Keep readiness GET `/ready` at 200 within 3000 ms, polling every 50 ms. Use five GET requests to `/fragile`, expected 200, **Exact synthetic JSON**, 600 ms each. Choose **HTTP 503**.
+2. In **Experiments** open **Application resilience**. Choose **Imported application**, the listed file, port 8080 and `DEPENDENCY_URL`. Keep readiness GET `/ready` at 200 within 3000 ms, polling every 50 ms. Use five GET requests to `/fragile`, expected 200, **Exact synthetic JSON**, 600 ms each. Choose **HTTP 503**. Confirm the example values only after checking the application.
 3. **Prepare runtime plan**, review identities and limits, **Request runtime approval** and decline once. Prepare again. Approve only the reviewed inputs and explicitly **Start runtime experiment** before expiration. Provisioning approval grants no runtime permission.
 4. Check the healthy baseline, confirmed injection on request two, application HTTP 502, removal and subsequent HTTP 200 responses. Inspect Findings, observation references and cleanup separately. Repeat with `/resilient` to observe the fallback. Restart HAVOC, reopen the same folder and check History. Repeat for each row. On another run cancel and wait for verified cleanup. Stop if recovery is blocked.
 5. Compare the original files and Docker inventory. Never remove resources by name. Missing observations leave the assessment inconclusive. Successful native owner acceptance is pending.
@@ -168,9 +178,9 @@ does not acquire artifacts online, run npm lifecycle scripts, load native
 npm dependencies or target external services.
 
 Open one project folder. For a dependency-backed case, complete the matching
-setup below first. In Analysis select Mutations, scope to the subject file
+setup below first. In Analysis select Testing Opportunities, scope to the subject file
 and discover edits. Check the selected runner. Choose the comparison and
-addition edits. Configure Source Mutation, use root discovery for Python,
+addition edits. Configure Test coverage, use root discovery for Python,
 review the test files and dependency identity, decline once and prepare
 again. Authorize the fresh plan and explicitly Start. For the generated
 projects expect a passing boundary test, a killed comparison, a surviving
@@ -184,7 +194,7 @@ Use one exact numeric pin per line in root `requirements.txt`. Blank lines
 and full-line comments are allowed. Keep only `havoc-wheels.lock.json` and its named wheels
 in the artifact directory. Hashes identify bytes and cannot establish trust.
 
-Open the generated `python` folder in the desktop. In **Analysis > Test Candidates**,
+Open the generated `python` folder in the desktop. In **Analysis > Tests & Setup**,
 choose the sibling `wheels` folder. Check the Python version, wheel hashes,
 input digest and quota. Reject the native dialog once and prepare again.
 Authorize the new plan, then select **Provision** within the displayed lifetime.
@@ -228,7 +238,7 @@ below with lowercase SHA-256 of the exact file bytes.
 }
 ```
 
-Use **Analysis > Test Candidates > Choose npm tarball folder**. Review the
+Use **Analysis > Tests & Setup > Choose npm tarball folder**. Review the
 hashes, authorize and explicitly provision. Reselect the folder for a fresh
 verification. Discover mutations, select a compatible edit, review the exact
 files and payload, authorize the experiment and choose Start. The runner uses
