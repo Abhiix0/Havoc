@@ -171,6 +171,23 @@ export function Evidence({ id, reference }: { id: string; reference: EvidenceRef
   );
 }
 
+function CopyReport({report}: {report:Report}) {
+  const [message, say] = useState("");
+  async function copy() {
+    const text = [
+      report.experimentId, "Evidence: " + report.completeness,
+      "Workload: " + (report.executionOutcome ?? "unrecorded"),
+      "Cleanup: " + (report.cleanup ?? "unrecorded"),
+      ...report.findings.map(f => [f.title, f.id, f.observed, f.limitation, f.guidance.verify, JSON.stringify(f.evidence)].join("\n")),
+      ...report.limitations, "Omitted findings: " + report.omitted,
+    ].join("\n\n");
+    if (text.length > 32768) return say("Summary exceeds the copy limit. Copy a single finding instead.");
+    try { await navigator.clipboard.writeText(text); say("Report summary copied."); }
+    catch { say("Clipboard unavailable. Select the report text manually."); }
+  }
+  return <div className="row"><button onClick={copy}>Copy report summary</button><small role="status">{message}</small></div>;
+}
+
 function group(category: Finding["category"]) {
   switch (category) {
     case "infrastructureFailure": case "safetyAndCleanup": return "Environment issues";
@@ -344,6 +361,7 @@ export function InvestigationReport({
           {document ? (
             <>
               <Outcomes report={report} />
+              <CopyReport key={report.experimentId} report={report}/>
               {detail && (
                 <Panel title="Recorded conditions">
                   <Facts

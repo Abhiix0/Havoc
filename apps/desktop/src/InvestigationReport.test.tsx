@@ -57,3 +57,19 @@ test("displays a safe error for missing or mismatched reports", async () => {
   expect(await screen.findByRole("alert")).toBeTruthy();
   expect(screen.queryByText(finding.title)).toBeNull();
 });
+
+test("report summary preserves uncertainty and exact evidence identity", async () => {
+  const user = userEvent.setup();
+  bridge.mockImplementation(async command => command === "investigation_report" ? report : {
+    plan:{id,selection,fingerprint:"sha256:"+"a".repeat(64),schemaVersion:1},
+    createdAt:1, completedAt:2, conclusion:null, interrupted:false, unresolvedResources:1,
+    observations:[], transitions:[],
+  });
+  render(<InvestigationReport document open={vi.fn()} experimentId={id}/>);
+  await user.click(await screen.findByText("Copy report summary"));
+  const text = await navigator.clipboard.readText();
+  expect(text).toContain("Evidence: partial");
+  expect(text).toContain("Cleanup: recoveryRequired");
+  expect(text).toContain(finding.id);
+  expect(text).toContain(JSON.stringify(finding.evidence));
+});
