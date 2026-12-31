@@ -82,30 +82,25 @@ export function Welcome({
         <button aria-expanded={examples} onClick={() => toggle(!examples)}>Try an example</button>
       </div>
       {examples && <Panel title="Try a controlled experiment">
-        <p>Test coverage ? copy fixtures/unittest-project outside the repository. Open the copy, then discover and select both changes in Analysis.</p>
-        <p>Application resilience ? choose a diagnostic fixture and simulate HTTP 503. Review the plan before authorizing and starting.</p>
+        <p>For test coverage, copy fixtures/unittest-project outside the repository. Open the copy, then discover and select both changes in Analysis.</p>
+        <p>For application resilience, choose a diagnostic fixture and simulate HTTP 503. Review the plan before authorizing and starting.</p>
         <button disabled={disabled} onClick={fixtures}>Open runtime configuration</button>
       </Panel>}
       {error && <p role="alert">{error}</p>}
       <div className="welcomeGrid">
-        {!!recent.length && <>
+        {!!recent.length && (
         <section className="stack">
           <h2>Recent projects</h2>
-          {!recent.length && (
-            <p className="muted">
-              {remember ? "Projects you open will appear here." : "Recent projects are disabled."}
-            </p>
-          )}
           {recent.map((item) => (
             <div key={item.id} className="row">
             <button title={item.root} className="quiet recent" disabled={disabled} onClick={() => reopen(item.id)}>
               {item.root.split(/[\\/]/).at(-1)}
               <small><span>{item.root.slice(-50)}</span> {item.lastOpened && new Date(item.lastOpened).toLocaleDateString()}</small>
             </button>
-            <button onClick={() => remove(item.id)}>Remove</button></div>
+            <button title={"Forget " + item.root} onClick={() => remove(item.id)}>Remove</button></div>
           ))}
-          {!!recent.length && <small>Confirm the same folder in the native picker to reopen it.</small>}
-        </section></>}
+          <small>Confirm the same folder in the native picker to reopen it.</small>
+        </section>)}
         <details><summary>Execution environment</summary>{environment}</details>
       </div>
     </div>
@@ -122,8 +117,8 @@ export function Capabilities({ project }: { project: ProjectReport }) {
         Ecosystems: i.ecosystems.map((x) => x.name).join(", ") || "None detected",
         "Test candidates": tests.map((x) => x.name + " · " + x.confidence).join(", ") || "None detected",
         "Source inspection": "Read only · Python, JavaScript, TypeScript and TSX",
-        "Imported execution": project.complete ? "Discover mutations for unittest or node:test in Analysis. Verify Python wheels in Test Candidates." : "Resolve inspection warnings first.",
-        "Runtime chaos": project.projectId?<RuntimeSummary projectId={project.projectId}/>:"Select a local project or use diagnostic fixtures",
+        "Imported execution": project.complete ? "Discover changes for unittest or node:test in Analysis. Verify offline packages in Tests & Setup." : "Resolve inspection warnings first.",
+        "Application resilience": project.projectId?<RuntimeSummary projectId={project.projectId}/>:"Select a local project or use diagnostic fixtures",
       }}
     />
   );

@@ -175,6 +175,8 @@ export function Settings({
               Core: info?.coreVersion,
               License: "MIT · © 2026 Abhiix0",
               Repository: "https://github.com/Abhiix0/Havoc",
+              Documentation: "https://github.com/Abhiix0/Havoc#readme",
+              Issues: "https://github.com/Abhiix0/Havoc/issues",
               Desktop: "Tauri · React · SQLite · Docker",
               Typography: "Fraunces, Inter and JetBrains Mono · SIL Open Font License 1.1",
             }}

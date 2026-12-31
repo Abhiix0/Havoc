@@ -34,6 +34,7 @@ export function useAgent(refresh: React.Dispatch<React.SetStateAction<number>>) 
       if (action === "enable" || action === "disable")
         await invoke("mcp_set_enabled", { enabled: action === "enable" });
       else await invoke("mcp_" + action, { id: status?.id });
+      set(undefined);
       fail(false);
     } catch { fail(true); }
     finally { block(false); reload(n => n+1); }
@@ -64,6 +65,7 @@ export function AgentSettings({agent}: {agent: ReturnType<typeof useAgent>}) {
     <div className="row">
       {s?.state==="pending" && <><button disabled={busy} onClick={()=>void act("pair")}>Pair</button><button disabled={busy} onClick={()=>void act("reject")}>Reject</button></>}
       {s?.state==="paired" && <button disabled={busy} onClick={()=>void act("revoke")}>Revoke</button>}
+      {s?.state === "failed" && <button disabled={busy} onClick={agent.retry}>Retry status</button>}
       {!s ? <button disabled={busy} onClick={agent.retry}>Retry status</button> : s.state==="disabled" ? <button disabled={busy} onClick={()=>void act("enable")}>Enable MCP</button> : <button disabled={busy} onClick={()=>void act("disable")}>Disable MCP</button>}
     </div>
   </Panel>;
