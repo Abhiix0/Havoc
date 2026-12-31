@@ -136,12 +136,14 @@ test("visible selection stops at six and transfers without preparing", async () 
   fireEvent.click(await screen.findByText("Open Analysis"));
   fireEvent.click(screen.getByText("Testing Opportunities"));
   fireEvent.click(screen.getByRole("button", { name: "Discover project mutations" }));
-  fireEvent.click(await screen.findByText(/Select visible/));
+  fireEvent.click(await screen.findByText(/Recommend up to 3/));
+  expect(screen.getByText("3 / 6 selected")).toBeTruthy();
+  fireEvent.click(screen.getByText(/Select visible/));
   expect(screen.getByText("6 / 6 selected")).toBeTruthy();
   expect(screen.getByText(/Inspectable only/)).toBeTruthy();
   expect(screen.getByRole("checkbox", {name: "Select " + candidates[6].id})).toHaveProperty("disabled", true);
   expect(screen.getAllByRole("button", {name: "View diff"})).toHaveLength(7);
-  fireEvent.click(screen.getByText("Configure Experiment"));
+  fireEvent.click(screen.getByText("Review experiment"));
   expect(screen.getByRole("heading", { name: "Experiments" })).toBeTruthy();
   expect(bridge.mock.calls.some(([name]) => name.startsWith("prepare_"))).toBe(false);
 });

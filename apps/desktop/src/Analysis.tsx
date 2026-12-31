@@ -353,7 +353,7 @@ export function Analysis({
               aria-describedby={configureReason ? "configure-mutation-reason" : undefined}
               onClick={transfer}
             >
-              Configure Experiment
+              Review experiment
             </button>
           </div>
           <small>
@@ -414,6 +414,10 @@ export function Analysis({
                 >
                   Select visible (up to 6)
                 </button>
+                <button disabled={Boolean(bulkReason)}
+                  onClick={() => select([...selected, ...recommend(selectable)].slice(0, 6))}>
+                  Recommend up to 3 (variety, not risk)
+                </button>
                 <button disabled={locked || !selected.length} onClick={() => select([])}>
                   Clear
                 </button>
@@ -438,7 +442,7 @@ export function Analysis({
                     }
                   />
                   <button className="quiet file" onClick={() => inspect(<Diff edit={edit} projectId={project.projectId} />)}>
-                    {edit.path}:{edit.location.line}:{edit.location.column} · {words(edit.operator)}
+                    {question(edit)}<br />{edit.path}:{edit.location.line}:{edit.location.column} · {words(edit.operator)}
                     <code>
                       {edit.original} → {edit.replacement}
                     </code>
@@ -454,4 +458,29 @@ export function Analysis({
       )}
     </div>
   );
+}
+
+function question(edit: Mutation) {
+  switch (edit.operator) {
+    case "comparison": return /[<>]/.test(edit.original) ? "Do tests check this boundary?" : "Do tests catch a different comparison?";
+    case "arithmetic": return "Would tests catch a wrong calculation?";
+    case "boolean": return "Would tests catch a changed truth value?";
+    case "negateCondition": return "Would tests catch the opposite decision?";
+    case "booleanReturn": return "Would tests catch an unexpected return value?";
+    default: return "Would tests catch this change?";
+  }
+}
+
+export function recommend(items: Mutation[]) {
+  const pool = [...new Map(items.map(m => [m.id, m])).values()].sort((a,b) =>
+    a.path.localeCompare(b.path, "en") || a.range.start - b.range.start || a.id.localeCompare(b.id, "en"));
+  const picks: Mutation[] = [];
+  const variety = (m: Mutation) => Number(!picks.some(p => p.operator === m.operator)) +
+    Number(!picks.some(p => p.path === m.path));
+  while (pool.length && picks.length < 3) {
+    const next = pool.reduce((a,b) => variety(b) > variety(a) ? b : a);
+    picks.push(next);
+    pool.splice(pool.indexOf(next), 1);
+  }
+  return picks;
 }
