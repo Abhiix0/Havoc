@@ -299,3 +299,11 @@ export type DependencyAction = "prepare_dependencies" | "authorize_dependencies"
 export function dependencyAction(action: DependencyAction, projectId: string, id?: string, profile:"python"|"npm"="python") {
   return invoke<void>(action,{request: action === "prepare_dependencies" ? {projectId,profile} : {projectId,id}});
 }
+
+export async function checkEnvironment() {
+  const result = await invoke<unknown>("check_environment", { request: {} });
+  if (!Array.isArray(result) || result.length !== 2 ||
+      typeof result[0] !== "boolean" || typeof result[1] !== "boolean")
+    throw new Error("Invalid environment response");
+  return { python: result[0], node: result[1] };
+}

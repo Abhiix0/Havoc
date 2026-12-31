@@ -18,6 +18,7 @@
     "allow-start-lab-fixture",
     "allow-get-lab-run",
     "allow-cancel-lab-run",
+    "allow-check-environment",
     "allow-isolation-status",
     "allow-recover-isolation",
     "allow-experiment-recovery",

@@ -245,9 +245,8 @@ export function App() {
     !welcome && (peek === "inspector" || (!peek && p.inspector && width >= 1024 && room - p.right >= 560));
   const left =
     !welcome &&
-    !running &&
     (peek === "explorer" ||
-      (!peek && p.explorer && width >= 1280 && room - p.left - (right ? p.right : 0) >= 560));
+      (!running && !peek && p.explorer && width >= 1280 && room - p.left - (right ? p.right : 0) >= 560));
   const [collapseOutput, hideOutput] = useState(false);
   useEffect(() => {
     hideOutput(false);
@@ -258,9 +257,9 @@ export function App() {
   useEffect(() => {
     document.querySelector('aside[aria-label="Inspector"]')?.scrollTo?.(0, 0);
   }, [active, screen, history, reading, context]);
-  const expanded = running ? !collapseOutput : p.output;
+  const expanded = running && p.autoOutput ? !collapseOutput : p.output;
   function toggleBottom() {
-    if (running) hideOutput(expanded);
+    if (running && p.autoOutput) hideOutput(expanded);
     else change({ output: !expanded });
   }
   useEffect(() => {
@@ -314,6 +313,10 @@ export function App() {
   function toggle(side: "explorer" | "inspector") {
     const visible = side === "explorer" ? left : right;
     if (welcome) go(report ? "Overview" : "Analysis");
+    if (running && side === "explorer") {
+      setPeek(visible ? undefined : side);
+      return;
+    }
     if (width < 1280 || room - p.left - p.right < 560) setPeek(visible ? undefined : side);
     else setPeek(undefined);
     change({ [side]: !visible });

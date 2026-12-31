@@ -232,6 +232,24 @@ impl Docker {
         }
     }
 
+    pub async fn diagnostic_images(&self) -> Result<[bool; 2], IsolationError> {
+        self.engine().await?;
+        let mut verified = [false; 2];
+        for (slot, (reference, id)) in verified.iter_mut().zip([
+            (FIXTURE_IMAGE, FIXTURE_IMAGE_ID),
+            (NODE_IMAGE, NODE_IMAGE_ID),
+        ]) {
+            *slot = self
+                .image(&ImageIdentity {
+                    reference: reference.into(),
+                    id: id.into(),
+                })
+                .await
+                .is_ok();
+        }
+        Ok(verified)
+    }
+
     pub async fn status(&self) -> Result<EngineStatus, IsolationError> {
         let version = self.engine().await?;
         self.image(&ImageIdentity {

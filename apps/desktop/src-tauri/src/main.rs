@@ -41,6 +41,7 @@ fn main() -> ExitCode {
             lab::start_lab_fixture,
             lab::get_lab_run,
             lab::cancel_lab_run,
+            isolation::check_environment,
             isolation::isolation_status,
             isolation::recover_isolation,
             isolation::experiment_recovery,

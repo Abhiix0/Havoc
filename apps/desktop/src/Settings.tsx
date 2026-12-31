@@ -1,6 +1,6 @@
 import {AgentSettings,type useAgent} from "./AgentSettings";
 import { useState, type ReactNode } from "react";
-import type { AppInfo } from "./ipc";
+import { checkEnvironment, type AppInfo } from "./ipc";
 import { Brand, Choices, Facts, Panel } from "./Ghost";
 import { defaults, type Preferences } from "./workspace";
 import { recentProjects, rememberProject } from "./Overview";
@@ -45,8 +45,9 @@ export function Settings({
       <button
         disabled={!count}
         onClick={() => {
+          if (!window.confirm("Forget recent paths? Your files and history will remain.")) return;
           rememberProject();
-          recount(0);
+          recount(recentProjects().length);
         }}
       >
         Clear recent list ({count})
@@ -73,7 +74,7 @@ export function Settings({
             <input
               type="range"
               min={11}
-              max={20}
+              max={24}
               value={p.font}
               onChange={(e) => change({ font: Number(e.target.value) })}
             />
@@ -97,6 +98,7 @@ export function Settings({
             value={p.explorer ? "Default" : p.inspector ? "Split" : "Focus"}
             onChange={(x) => change({ explorer: x === "Default", inspector: x !== "Focus" })}
           />
+          <label><input type="checkbox" checked={p.autoOutput} onChange={e => change({autoOutput:e.target.checked})}/>Expand output during execution</label>
           <p className="muted">Panels collapse when available space is limited.</p>
           {(["explorer", "inspector", "output"] as const).map((key) => (
             <label key={key}>
@@ -113,6 +115,7 @@ export function Settings({
                 explorer: true,
                 inspector: true,
                 output: false,
+                autoOutput: true,
               })
             }
           >
@@ -146,9 +149,7 @@ export function Settings({
             Mutation fixtures · Python, JavaScript and TypeScript. Imported runs use unittest or node:test. Runtime
             fixtures · Defensive and Fragile.
           </p>
-          <button disabled={disabled} onClick={check}>
-            Refresh status
-          </button>
+          <Diagnostics disabled={disabled} check={check}/>
         </Panel>
       )}
       {tab === "Local Data" && (
@@ -180,4 +181,25 @@ export function Settings({
       )}
     </div>
   );
+}
+
+function Diagnostics({disabled, check}: {disabled:boolean; check:()=>void}) {
+  const [busy, wait] = useState(false);
+  const [images, show] = useState<Awaited<ReturnType<typeof checkEnvironment>>>();
+  const [error, fail] = useState(false);
+  async function probe() {
+    wait(true);
+    show(undefined);
+    fail(false);
+    try { show(await checkEnvironment()); check(); }
+    catch { fail(true); }
+    finally { wait(false); }
+  }
+  const image = (verified:boolean) => verified ? "Verified" : "Could not verify. Check the local pinned image.";
+  return <>
+    <button disabled={disabled || busy} onClick={probe}>{busy ? "Checking…" : "Check again"}</button>
+    {error && <p role="alert">Cannot verify Docker. Check Docker Desktop Linux mode and retry when idle.</p>}
+    {images && <Facts values={{"Linux engine at last check":"Verified", "Pinned Python":image(images.python), "Pinned Node":image(images.node)}}/>}
+    <small>Checks do not clear recovery. Use Recovery to recheck admission and reconcile owned resources.</small>
+  </>;
 }

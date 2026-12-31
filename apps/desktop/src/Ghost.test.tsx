@@ -34,3 +34,13 @@ test("legacy recents require native confirmation and can be forgotten", () => {
   expect(recentProjects()).toEqual([]);
   view.unmount();
 });
+
+import { preferences } from "./workspace";
+
+test("layout preserves explicit run preferences and bounded source sizes", () => {
+  localStorage.setItem("havoc.ghost.1", JSON.stringify({font:24,autoOutput:false}));
+  expect(preferences()).toMatchObject({font:24, autoOutput:false});
+  localStorage.setItem("havoc.ghost.1", JSON.stringify({font:25,autoOutput:"false"}));
+  expect(preferences()).toMatchObject({font:13, autoOutput:true});
+  localStorage.removeItem("havoc.ghost.1");
+});

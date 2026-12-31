@@ -348,6 +348,29 @@ impl Lab {
 }
 
 #[tauri::command]
+pub async fn check_environment(
+    state: State<'_, IsolationState>,
+    request: DiagnosticRequest,
+) -> Result<[bool; 2], String> {
+    let DiagnosticRequest {} = request;
+    let lab = state.inner.try_lock().map_err(|_| BUSY.to_owned())?;
+    if lab.active.is_some() || lab.dependencies.pending() {
+        return Err(BUSY.into());
+    }
+    let registry = lab.registry.as_ref().ok_or("Registry unavailable")?;
+    let provider = Docker::open(registry).map_err(|e| e.to_string())?;
+    drop(lab);
+    provider
+        .diagnostic_images()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiagnosticRequest {}
+
+#[tauri::command]
 pub async fn isolation_status(state: State<'_, IsolationState>) -> Result<View, String> {
     state.inner.lock().await.view()
 }
@@ -1020,4 +1043,10 @@ impl Lab {
         }
         e
     }
+}
+
+#[test]
+fn diagnostics_deny_caller_paths() {
+    assert!(serde_json::from_str::<DiagnosticRequest>("{}").is_ok());
+    assert!(serde_json::from_str::<DiagnosticRequest>(r#"{"path":"other"}"#).is_err());
 }

@@ -17,6 +17,7 @@ fn main() {
             "start_lab_fixture",
             "get_lab_run",
             "cancel_lab_run",
+            "check_environment",
             "isolation_status",
             "recover_isolation",
             "experiment_recovery",

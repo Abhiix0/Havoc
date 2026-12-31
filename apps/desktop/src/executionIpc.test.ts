@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { beforeEach, expect, test, vi } from "vitest";
-import { cancelLabRun, getLabRun, listLabFixtures, startLabFixture } from "./ipc";
+import { checkEnvironment, cancelLabRun, getLabRun, listLabFixtures, startLabFixture } from "./ipc";
 import type { LabSnapshot } from "./executionContract";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -55,4 +55,12 @@ test("cancels only the supplied run ID and sanitizes transport errors", async ()
   expect(bridge).toHaveBeenNthCalledWith(1, "cancel_lab_run", { request: { id: 11 } });
   await expect(cancelLabRun(12)).rejects.toThrow("no longer available");
   await expect(cancelLabRun(11)).rejects.toThrow("Could not complete the fixture request.");
+});
+
+test("fresh diagnostics preserve independent image states and reject missing checks", async () => {
+  bridge.mockResolvedValueOnce([false, true]);
+  await expect(checkEnvironment()).resolves.toEqual({python:false, node:true});
+  expect(bridge).toHaveBeenCalledWith("check_environment", {request:{}});
+  bridge.mockResolvedValueOnce([true]);
+  await expect(checkEnvironment()).rejects.toThrow();
 });

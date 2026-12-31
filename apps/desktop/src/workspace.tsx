@@ -49,6 +49,7 @@ export const defaults = {
   explorer: true,
   inspector: true,
   output: false,
+  autoOutput: true,
   scale: 100,
   font: 13,
   reduced: false,
@@ -66,10 +67,10 @@ export function preferences(): Preferences {
       left: bounded(p.left, 180, 360, 240),
       right: bounded(p.right, 260, 480, 320),
       bottom: bounded(p.bottom, 120, 400, 200),
-      font: bounded(p.font, 11, 20, 13),
+      font: bounded(p.font, 11, 24, 13),
       scale: bounded(p.scale, 90, 125, 100),
     };
-    for (const field of ["explorer", "inspector", "output", "reduced", "remember"] as const)
+    for (const field of ["explorer", "inspector", "output", "autoOutput", "reduced", "remember"] as const)
       if (typeof p[field] === "boolean") result[field] = p[field];
     return result;
   } catch {
