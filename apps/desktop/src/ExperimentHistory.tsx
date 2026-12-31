@@ -29,10 +29,13 @@ type Props = {
   inspect?: (value: ReactNode) => void;
   inline?: boolean;
   recover?: () => void;
+  repeat?: (runtime: boolean) => void;
   locked?: boolean;
 };
-function Investigation({ entry: e, findings, open }: Props & { entry: ExperimentDetail }) {
+function Investigation({ entry: e, findings, open, repeat, locked, projectId }: Props & { entry: ExperimentDetail }) {
   const id = e.plan.id;
+  const reason = locked || e.unresolvedResources ? "Finish active work or resolve recovery first."
+    : !projectId || e.projectId !== projectId ? "Open the recorded project to configure another experiment." : "";
   return (
     <section className="stack" aria-label="Experiment details">
       <h2>{label(e)}</h2>
@@ -55,6 +58,10 @@ function Investigation({ entry: e, findings, open }: Props & { entry: Experiment
         Open Findings
       </button>
       <button onClick={() => open?.({ type: "Report", id })}>Investigation Report</button>
+      {repeat && <>
+        <button disabled={!!reason} onClick={() => repeat(e.plan.selection.family === "runtimeFault")}>Prepare similar experiment</button>
+        <small>{reason || "Select the target again and verify a fresh configuration before preparation."}</small>
+      </>}
       <h3>Evidence</h3>
       {!e.observations.length && <small>No stage observations were recorded.</small>}
       {e.observations.map((o) => (
@@ -232,7 +239,7 @@ export function ExperimentHistory(props: Props) {
                     {label(e)} · {e.plan.id.slice(0, 8)}
                   </button>
                 </td>
-                <td>{outcome(e)}</td>
+                <td>{outcome(e)}{!e.projectId && <small> Project not recorded</small>}</td>
                 <td
                   className={
                     cleanup(e) === "Verified" ? "positive" : e.unresolvedResources ? "recovery" : "muted"

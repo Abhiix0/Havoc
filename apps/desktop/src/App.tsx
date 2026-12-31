@@ -674,7 +674,11 @@ export function App() {
                   inline={!right}
                   findings={findings}
                   recover={() => reveal("Recovery")}
-                  locked={locked}
+                  repeat={runtime => {
+                    if (runtime) configure("Runtime Chaos");
+                    else { choose("Mutations"); go("Analysis"); }
+                  }}
+                  locked={locked || !!recovery?.blocked}
                 />
               </div>
             )}
