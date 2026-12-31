@@ -204,8 +204,8 @@ test.each(["pair","reject","revoke"] as const)("MCP %s uses the displayed connec
   return original(name,args);
  });
  render(<App/>);
- fireEvent.click(await screen.findByText(paired?"MCP paired":"MCP pending"));
- fireEvent.click(screen.getByText("AI Agent Connections"));
+ fireEvent.click(await screen.findByText(paired?"Agent connected":"Compare pairing code"));
+ expect(screen.getByRole("button",{name:"AI Agent Connections"}).getAttribute("aria-pressed")).toBe("true");
  expect(bridge).not.toHaveBeenCalledWith("mcp_"+action,{id});
  fireEvent.click(screen.getByRole("button",{name:action.charAt(0).toUpperCase()+action.slice(1)}));
  expect(bridge).toHaveBeenCalledWith("mcp_"+action,{id});

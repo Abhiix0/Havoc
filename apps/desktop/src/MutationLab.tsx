@@ -35,12 +35,12 @@ const operatorName = {
 const verdictName: Record<Verdict, string> = {
   passed: "Passed",
   testFailed: "Test failed",
-  killed: "Killed",
-  survived: "Survived",
+  killed: "Detected by tests (killed)",
+  survived: "Missed by tests (survived)",
   invalid: "Invalid",
   timedOut: "Timed out",
   cancelled: "Cancelled",
-  inconclusive: "Inconclusive",
+  inconclusive: "Not enough evidence (inconclusive)",
   notRun: "Not run",
 };
 type Filter = Operator | "all";

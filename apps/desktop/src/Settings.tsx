@@ -8,6 +8,9 @@ import { recentProjects, rememberProject } from "./Overview";
 const tabs = ["Appearance", "Workspace", "Execution & Safety", "Environment", "Local Data", "MCP Integration", "About"] as const;
 const layouts = ["Default", "Focus", "Split"] as const;
 export function Settings({
+  initialTab,
+  recover,
+  dependencies,
   agent,
   prefs: p,
   change,
@@ -16,6 +19,9 @@ export function Settings({
   check,
   disabled,
 }: {
+  initialTab?: (typeof tabs)[number];
+  recover: () => void;
+  dependencies?: () => void;
   agent: ReturnType<typeof useAgent>;
   prefs: Preferences;
   change: (patch: Partial<Preferences>) => void;
@@ -24,7 +30,7 @@ export function Settings({
   check: () => void;
   disabled: boolean;
 }) {
-  const [tab, set] = useState<(typeof tabs)[number]>("Appearance");
+  const [tab, set] = useState<(typeof tabs)[number]>(initialTab ?? "Appearance");
   const [count, recount] = useState(() => recentProjects().length);
   const recent = (
     <div className="row">
@@ -152,6 +158,7 @@ export function Settings({
             fixtures · Defensive and Fragile.
           </p>
           <Diagnostics disabled={disabled} check={check}/>
+          <button onClick={recover}>Inspect Recovery</button>
         </Panel>
       )}
       {tab === "Local Data" && (
@@ -162,6 +169,8 @@ export function Settings({
             Layout, appearance and up to five recent project paths are stored in this WebView profile. Clearing
             the list leaves history and project files intact.
           </p>
+          <p>History and recovery records are retained. Only idle verified dependency payloads can be removed through Tests & Setup.</p>
+          {dependencies ? <button onClick={dependencies}>Manage offline dependencies</button> : <p>Open a project to manage dependencies.</p>}
           {recent}
         </Panel>
       )}

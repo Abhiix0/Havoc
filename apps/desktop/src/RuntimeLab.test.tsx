@@ -152,6 +152,7 @@ test("shows an evidence gap without inferring a healthy response or activation",
         alive: true, dependency: false, activationMs: null, removedMs: null },
     ] },
   }} />);
+  expect(screen.getByText(/Not enough evidence/)).toBeTruthy();
   expect(screen.getByText(/Incomplete observations/)).toBeTruthy();
   expect(screen.getByRole("listitem").textContent).toContain("No confirmed fault");
   expect(screen.queryByText(/Healthy/)).toBeNull();

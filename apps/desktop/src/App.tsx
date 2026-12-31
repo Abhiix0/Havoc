@@ -23,6 +23,7 @@ const activities = screens.filter((s) => s !== "Welcome");
 
 export function App() {
   const { prefs: p, change, width, error: prefError } = useLayout();
+  const [settingsTarget, targetSettings] = useState<"Environment" | "MCP Integration">();
   const [screen, show] = useState<Screen>("Welcome");
   const [tabs, setTabs] = useState<DocumentTab[]>([]);
   const [active, activate] = useState("");
@@ -699,6 +700,10 @@ export function App() {
             )}
             {!current && screen === "Settings" && (
               <Settings agent={agent}
+                key={settingsTarget}
+                initialTab={settingsTarget}
+                recover={() => reveal("Recovery")}
+                dependencies={report ? () => { choose("Test Candidates"); go("Analysis"); } : undefined}
                 prefs={p}
                 change={change}
                 info={info}
@@ -800,11 +805,16 @@ export function App() {
       <footer>
         <button onClick={() => go(report ? "Overview" : "Welcome")}>{report?.name ?? "No project"}</button>
         {agent.status?.review && <button title={agent.status.operation ?? undefined} onClick={()=>configure(agent.status?.family==="runtime"?"Runtime Chaos":"Source Mutation")}>Review agent experiment</button>}
-        <button onClick={()=>go("Settings")}>MCP {agent.status?.state ?? "unavailable"}</button>
-        <button role="status" onClick={() => go("Settings")}>
+        <button onClick={() => { targetSettings("MCP Integration"); go("Settings"); }}>
+          {agent.status?.state === "paired" ? "Agent connected" :
+            agent.status?.state === "pending" ? "Compare pairing code" :
+            agent.status?.state === "listening" ? "Ready to pair" :
+            agent.status?.state === "disabled" ? "Agent disconnected" : "Agent status unavailable"}
+        </button>
+        <button role="status" onClick={() => { targetSettings("Environment"); go("Settings"); }}>
           {connection}
         </button>
-        <button onClick={() => reveal("Recovery")}>{docker}</button>
+        <button onClick={() => { targetSettings("Environment"); go("Settings"); }}>{docker}</button>
         <button onClick={() => go("Experiments")}>{status || "Experiments"}</button>
         {latest && latest !== investigation && (screen !== "Experiments" || !!current) && (
           <button onClick={() => findings(latest)}>Inspect latest result</button>

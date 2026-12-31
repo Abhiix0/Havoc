@@ -245,7 +245,7 @@ export function Stage({
   return (
     <div>
       <h3>{heading}</h3>
-      <p>{stage.verdict.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)}</p>
+      <p>{stage.verdict === "inconclusive" ? "Not enough evidence (inconclusive)" : stage.verdict.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)}</p>
       {stage.http && <>
         <p>Readiness {stage.http.readyMs===null?"unconfirmed":stage.http.readyMs+" ms"} / {stage.http.reason}</p>
         {(stage.http.reason!=="complete" || stage.verdict==="inconclusive") && <p className="attention">Incomplete observations. No fault attribution.</p>}
