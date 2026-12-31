@@ -171,7 +171,27 @@ export function Evidence({ id, reference }: { id: string; reference: EvidenceRef
   );
 }
 
+function group(category: Finding["category"]) {
+  switch (category) {
+    case "infrastructureFailure": case "safetyAndCleanup": return "Environment issues";
+    case "insufficientEvidence": return "Uncertain results";
+    case "testDetectionObservation": case "observedResilience": return "Positive observations";
+    default: return "Needs investigation";
+  }
+}
+
 function Reading({ finding: f, open }: { finding: Finding; open?: OpenTab }) {
+  const [feedback, say] = useState("");
+  async function copyPrompt() {
+    const prompt = [
+      "HAVOC experiment " + f.experimentId, "Finding " + f.id, JSON.stringify(f.evidence),
+      f.observed, f.limitation, f.guidance.investigate, f.guidance.verify,
+      "Inspect the actual files in your editor. Propose a minimal test change for review. After approval, rediscover the edits and request review of a fresh plan. Do not authorize or start."
+    ].join("\n");
+    if (prompt.length > 8192) return say("Prompt exceeds the copy limit.");
+    try { await navigator.clipboard.writeText(prompt); say("Prompt copied."); }
+    catch { say("Clipboard unavailable. Use the guidance below."); }
+  }
   const [ref, select] = useState<EvidenceReference>();
   return (
     <div className="stack">
@@ -196,6 +216,8 @@ function Reading({ finding: f, open }: { finding: Finding; open?: OpenTab }) {
       <h3>Verification guidance</h3>
       <p>{f.guidance.verify}</p>
       <p>{f.guidance.resolved}</p>
+      <button onClick={copyPrompt}>Copy investigation prompt</button>
+      <small role="status">{feedback}</small>
       <h3>Supporting evidence</h3>
       {!f.evidence.length && <small>No references available.</small>}
       {f.evidence.map((r) => (
@@ -305,7 +327,7 @@ export function InvestigationReport({
       )}
       {error && failure()}
       {missing ? (
-        <Empty>No matching investigation among the latest 20 records. Select a run from History.</Empty>
+        <Empty>No matching investigation in this scope. Select a run from History.</Empty>
       ) : (
         !!request && !report && !error && <p>Reading investigation records…</p>
       )}
@@ -394,7 +416,7 @@ export function InvestigationReport({
                   }
                 }}
               >
-                <strong>{f.title}</strong>
+                <small>{group(f.category)}</small><strong>{f.title}</strong>
                 <br />
                 <small>
                   {labels[f.category]} · {f.severity} · {f.completeness}
