@@ -141,7 +141,7 @@ test("visible selection stops at six and transfers without preparing", async () 
   fireEvent.click(screen.getByText(/Select visible/));
   expect(screen.getByText("6 / 6 selected")).toBeTruthy();
   expect(screen.getByText(/Inspectable only/)).toBeTruthy();
-  expect(screen.getByRole("checkbox", {name: "Select " + candidates[6].id})).toHaveProperty("disabled", true);
+  expect(screen.getByRole("checkbox", {name: new RegExp(candidates[6].id)})).toHaveProperty("disabled", true);
   expect(screen.getAllByRole("button", {name: "View diff"})).toHaveLength(7);
   fireEvent.click(screen.getByText("Review experiment"));
   expect(screen.getByRole("heading", { name: "Experiments" })).toBeTruthy();

@@ -306,12 +306,13 @@ export function InvestigationReport({
   useEffect(() => {
     if (inspect) inspect(selected ? <Reading key={selected.id} finding={selected} open={open} /> : undefined);
   }, [selected, inspect]);
+  const order = ["Environment issues", "Needs investigation", "Uncertain results", "Positive observations"];
   const items =
     report?.findings.filter(
       (f) =>
         (!filter || f.category === filter) &&
         [f.title, f.observed, f.id, f.location?.path].join(" ").toLowerCase().includes(query.toLowerCase()),
-    ) ?? [];
+    ).sort((a,b) => order.indexOf(group(a.category)) - order.indexOf(group(b.category))) ?? [];
   return (
     <section className="stack" aria-label={document ? "Investigation report" : "Investigation findings"}>
       {document && <h1>Investigation report</h1>}

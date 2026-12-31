@@ -343,7 +343,7 @@ export function Analysis({
               ))}
             </select>
           </label>
-          <div className="row">
+          <div className="row selectionTools">
             <button className="primary" disabled={busy || locked} onClick={() => void discover()}>
               {scope.kind === "project" ? "Discover project mutations" : "Discover " + scope.kind + " mutations"}
             </button>
@@ -433,7 +433,7 @@ export function Analysis({
                 <div key={edit.id} className="row candidate">
                   <input
                     type="checkbox"
-                    aria-label={"Select " + edit.id}
+                    aria-label={`Select ${edit.path}:${edit.location.line}:${edit.location.column} (${edit.id})`}
                     checked={ids.has(edit.id)}
                     disabled={Boolean(reason)}
                     aria-describedby={reason ? "eligibility-" + edit.id : undefined}

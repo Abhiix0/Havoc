@@ -468,3 +468,22 @@ button:focus-visible {
     white-space: nowrap;
   }
 }
+
+.ide[data-reduced="true"] * {
+  transition: none !important;
+  animation: none !important;
+}
+.fontPreview { font-size: var(--source-size, 13px); }
+.welcome .recent { min-width: 0; flex: 1; }
+.finding strong { display: block; overflow-wrap: anywhere; }
+.selectionTools {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--graphite);
+  padding-block: 6px;
+  border-bottom: var(--line);
+}
+@media (max-height: 540px) {
+  .selectionTools { position: static; }
+}

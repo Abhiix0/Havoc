@@ -1,5 +1,5 @@
 import {AgentSettings,type useAgent} from "./AgentSettings";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { checkEnvironment, type AppInfo } from "./ipc";
 import { Brand, Choices, Facts, Panel } from "./Ghost";
 import { defaults, type Preferences } from "./workspace";
@@ -62,7 +62,7 @@ export function Settings({
           <label className="appearance-control">
             Interface scale
             <select value={p.scale} onChange={(e) => change({ scale: Number(e.target.value) })}>
-              {[90, 100, 110, 115, 125].map((x) => (
+              {[...new Set([90, 100, 110, 115, 125, p.scale])].sort((a,b) => a-b).map((x) => (
                 <option key={x} value={x}>
                   {x}%
                 </option>
@@ -80,6 +80,8 @@ export function Settings({
             />
             {p.font}px
           </label>
+          <pre className="fontPreview" aria-label="Example comparison diff">{"1  - value > 10\n1  + value >= 10"}</pre>
+          <button onClick={() => change({scale:defaults.scale, font:defaults.font, reduced:defaults.reduced})}>Reset appearance</button>
           <label>
             <input
               type="checkbox"
@@ -187,6 +189,11 @@ function Diagnostics({disabled, check}: {disabled:boolean; check:()=>void}) {
   const [busy, wait] = useState(false);
   const [images, show] = useState<Awaited<ReturnType<typeof checkEnvironment>>>();
   const [error, fail] = useState(false);
+  useEffect(() => {
+    if (!images) return;
+    const timer = window.setTimeout(() => show(undefined), 30000);
+    return () => window.clearTimeout(timer);
+  }, [images]);
   async function probe() {
     wait(true);
     show(undefined);
@@ -199,6 +206,7 @@ function Diagnostics({disabled, check}: {disabled:boolean; check:()=>void}) {
   return <>
     <button disabled={disabled || busy} onClick={probe}>{busy ? "Checking…" : "Check again"}</button>
     {error && <p role="alert">Cannot verify Docker. Check Docker Desktop Linux mode and retry when idle.</p>}
+    {!images && !busy && !error && <p>Fresh checks unavailable. Check again to verify the engine and pinned images.</p>}
     {images && <Facts values={{"Linux engine at last check":"Verified", "Pinned Python":image(images.python), "Pinned Node":image(images.node)}}/>}
     <small>Checks do not clear recovery. Use Recovery to recheck admission and reconcile owned resources.</small>
   </>;

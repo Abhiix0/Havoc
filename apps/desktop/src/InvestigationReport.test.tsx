@@ -40,6 +40,12 @@ test("opens a blocker and resolves its supporting transition", async () => {
   await user.click(await screen.findByRole("button", { name: finding.title }));
   await user.click(await screen.findByRole("button", { name: "Open evidence transition 0" }));
   expect((await screen.findByLabelText("Supporting evidence")).textContent).toContain("recoveryRequired");
+  await user.click(screen.getByRole("button", {name:"Copy investigation prompt"}));
+  const prompt = await navigator.clipboard.readText();
+  expect(prompt).toContain(id);
+  expect(prompt).toContain(finding.id);
+  expect(prompt).toContain(JSON.stringify(finding.evidence));
+  expect(prompt).toContain("Do not authorize or start");
   expect(bridge).toHaveBeenCalledWith("investigation_evidence", { request: { id, reference: finding.evidence[0] } });
 });
 
