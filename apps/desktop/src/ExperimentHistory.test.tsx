@@ -34,6 +34,9 @@ test("opens interrupted history and shows pending recovery without a workload ve
   expect(detail.getByText("1 resource records still require cleanup.")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Retry safe recovery" })).toBeTruthy();
   expect(bridge).toHaveBeenCalledWith("experiment_detail", { request: { id } });
+  await user.click(screen.getByText("Refresh history"));
+  expect(await screen.findByRole("region", {name:"Experiment details"})).toBeTruthy();
+  expect(bridge.mock.calls.filter(([command]) => command === "experiment_detail")).toHaveLength(2);
 });
 
 test("queries persisted history with project and outcome filters", async () => {

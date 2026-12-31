@@ -104,10 +104,13 @@ export function ExperimentHistory(props: Props) {
   const scopes = ["Current project", "All local"] as const;
   const [scope, change] = useState<(typeof scopes)[number]>(projectId ? "Current project" : "All local");
   const detailRequest = useRef(0);
+  const preserve = useRef<string | undefined>(undefined);
   useLayoutEffect(() => () => { detailRequest.current += 1; }, [page, refresh, projectId, scope, query, family, workload, clean]);
   useEffect(() => {
     if (page === undefined) return;
     let live = true;
+    const retained = preserve.current;
+    preserve.current = undefined;
     wait(true);
     fail(false);
     set([]);
@@ -119,13 +122,21 @@ export function ExperimentHistory(props: Props) {
       workload: workload || undefined, cleanup: clean || undefined,
     })
       .then(
-        (entries) => {
+        async (entries) => {
           if (live) {
             if (scope === "Current project" && entries.some(row => !projectId || row.projectId !== projectId)) {
               fail(true);
               return;
             }
             set(entries);
+            const previous = entries.slice(0, 20).find(row => row.plan.id === retained);
+            if (previous) {
+              try {
+                const fresh = await experimentDetail(previous.plan.id);
+                if (live && (fresh.projectId ?? null) === (previous.projectId ?? null)) select(fresh);
+                else if (live) fail(true);
+              } catch { if (live) fail(true); }
+            }
           }
         },
         () => {
@@ -141,7 +152,7 @@ export function ExperimentHistory(props: Props) {
   }, [page, refresh, projectId, scope, query, family, workload, clean]);
   useEffect(() => {
     inspect?.(entry ? <Investigation {...props} entry={entry} /> : undefined);
-  }, [entry, inspect]);
+  }, [entry, inspect, props.locked, projectId]);
   const visible = rows.slice(0, 20);
   const offset = page ?? 0;
   return (
@@ -180,7 +191,8 @@ export function ExperimentHistory(props: Props) {
         <button
           disabled={busy}
           onClick={() => {
-            load(0);
+            preserve.current = entry?.plan.id;
+            load(page ?? 0);
             reload((n) => n + 1);
           }}
         >
