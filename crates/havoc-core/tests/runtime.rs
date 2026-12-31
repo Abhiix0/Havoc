@@ -162,6 +162,10 @@ async fn fragile_application_fails_then_recovers_after_havoc_restoration() {
         .execute(&docker, &registry, plan, receiver, progress)
         .await
         .unwrap();
+    eprintln!(
+        "Termination experiment {report:?}, pending records: {}",
+        registry.pending().unwrap().len()
+    );
     assert_eq!(report.fault.verdict, Verdict::Failed, "{report:?}");
     assert_eq!(report.recovery, Recovery::HavocRestoration);
     let metrics = report.fault.metrics.unwrap();
@@ -214,12 +218,16 @@ async fn fragile_malformed_response_finding_reports_only_the_observed_failure() 
         .execute(&docker, &registry, plan, receiver, progress)
         .await
         .unwrap();
+    eprintln!(
+        "Malformed response experiment {result:?}, pending records: {}",
+        registry.pending().unwrap().len()
+    );
     let record = registry.investigation_report(result.id).unwrap().unwrap();
     let failure = record
         .findings
         .iter()
         .find(|item| item.rule == Rule::RuntimeFailed)
-        .unwrap();
+        .expect("missing RuntimeFailed finding for the recorded malformed response campaign");
     assert!(
         failure
             .observed
