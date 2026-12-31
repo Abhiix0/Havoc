@@ -189,7 +189,7 @@ test("Docker unavailable permits read-only inspection and blocks preparation", a
   await screen.findByText("Docker is unavailable");
   fireEvent.click(screen.getByRole("button", { name: "Open Project" }));
   fireEvent.click(await screen.findByText("Open Analysis"));
-  expect(screen.getByText("Intelligence")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Project" })).toBeTruthy();
   fireEvent.click(screen.getByLabelText("Experiments"));
   expect(screen.getByText("Prepare Experiment")).toHaveProperty("disabled", true);
 });
@@ -205,7 +205,7 @@ test.each(["pair","reject","revoke"] as const)("MCP %s uses the displayed connec
  });
  render(<App/>);
  fireEvent.click(await screen.findByText(paired?"MCP paired":"MCP pending"));
- fireEvent.click(screen.getByText("MCP Integration"));
+ fireEvent.click(screen.getByText("AI Agent Connections"));
  expect(bridge).not.toHaveBeenCalledWith("mcp_"+action,{id});
  fireEvent.click(screen.getByRole("button",{name:action.charAt(0).toUpperCase()+action.slice(1)}));
  expect(bridge).toHaveBeenCalledWith("mcp_"+action,{id});

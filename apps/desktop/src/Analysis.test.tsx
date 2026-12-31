@@ -134,7 +134,7 @@ test("visible selection stops at six and transfers without preparing", async () 
   render(<App />);
   fireEvent.click(screen.getByRole("button", { name: "Open Project" }));
   fireEvent.click(await screen.findByText("Open Analysis"));
-  fireEvent.click(screen.getByText("Mutations"));
+  fireEvent.click(screen.getByText("Testing Opportunities"));
   fireEvent.click(screen.getByRole("button", { name: "Discover project mutations" }));
   fireEvent.click(await screen.findByText(/Select visible/));
   expect(screen.getByText("6 / 6 selected")).toBeTruthy();
@@ -166,7 +166,7 @@ test("switches scopes while discovery is pending and renders only current metada
   render(<App />);
   fireEvent.click(screen.getByRole("button", { name: "Open Project" }));
   fireEvent.click(await screen.findByText("Open Analysis"));
-  fireEvent.click(screen.getByText("Mutations"));
+  fireEvent.click(screen.getByText("Testing Opportunities"));
   fireEvent.click(screen.getByRole("button", { name: "Discover project mutations" }));
   fireEvent.change(screen.getByLabelText("Discovery scope"), {target: {value: "src"}});
   fireEvent.click(screen.getByRole("button", { name: "Discover directory mutations" }));

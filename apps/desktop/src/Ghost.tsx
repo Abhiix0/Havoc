@@ -26,7 +26,7 @@ export function Choices<T extends string>({
     <div className="choices" role="group" aria-label={label}>
       {items.map((item) => (
         <button key={item} disabled={disabled} aria-pressed={item === value} onClick={() => onChange(item)}>
-          {item}
+          {displayTerm(item)}
         </button>
       ))}
     </div>
@@ -124,4 +124,16 @@ export function Splitter({
       }}
     />
   );
+}
+
+const terms = new Map<string, string>([
+  ["Source Mutation", "Test coverage"], ["Runtime Chaos", "Application resilience"],
+  ["Intelligence", "Project"], ["Test Candidates", "Tests & Setup"],
+  ["Mutations", "Testing Opportunities"], ["MCP Integration", "AI Agent Connections"],
+  ["killed", "Detected by tests"], ["survived", "Missed by tests"],
+  ["inconclusive", "Not enough evidence"],
+]);
+
+export function displayTerm(key: string) {
+  return terms.get(key) ?? key;
 }
